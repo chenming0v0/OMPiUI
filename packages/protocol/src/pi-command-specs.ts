@@ -577,6 +577,16 @@ export const PI_COMMAND_SPECS = [
     idempotent: true,
   },
   {
+    name: "subagent.steer",
+    scope: "session",
+    description: "Send a user message to a running native child without prompting the parent",
+    paramsSchema: objectSchema(
+      { subagentId: STRING, message: STRING, sessionFile: STRING },
+      ["subagentId", "message"],
+    ),
+    queue: "immediate",
+  },
+  {
     name: "entries.get",
     scope: "session",
     description: "Read a page of OMP session entries",
@@ -1155,6 +1165,7 @@ export const RUNTIME_TARGETS = {
   "agentsFiles.list": "listAgentsFiles",
   "attachment.get": "getAttachment",
   "subagent.messages": "getSubagentMessages",
+  "subagent.steer": "steerSubagent",
 } as const;
 
 export type RuntimeTarget =

@@ -1,80 +1,74 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
-import { RefreshCw, Users } from 'lucide-react'
+import { Bot, Check, CircleAlert, LoaderCircle } from 'lucide-react'
 import { piBranchStore, piSessionStateStore } from '../../omp/state/index.js'
-import { ompSubagentStore, transcriptItemsFromMessages } from '../../omp/ompSubagentStore'
+import { ompSubagentStore } from '../../omp/ompSubagentStore'
 import { selectPiTimelineItemsCached } from '../../omp/selectors/timelineCache'
-import { getOmpSubagentMessages } from '../../omp/transport/index.js'
 import { serverStore } from '../../store/serverStore'
-import { MarkdownRenderer } from '../../components/MarkdownRenderer'
-import { SubagentSessionPreview } from '../message/tools/renderers/SubagentSessionPreview'
-import { collectSubagentPanelEntries, type SubagentPanelEntry } from './subagentPanelData'
-import { subagentPanelSelection } from './subagentPanelSelection'
+import { collectSubagentPanelEntries } from './subagentPanelData'
+import { layoutStore, type PanelPosition, type PanelTab } from '../../store/layoutStore'
+import { SubagentChat } from './SubagentChat'
 
-export function SubagentPanel({ sessionId }: { sessionId?: string | null }) {
-  const { t } = useTranslation('message')
-  const branch = useSyncExternalStore(piBranchStore.subscribe, useCallback(() => sessionId ? piBranchStore.getData(sessionId) : null, [sessionId]))
-  const parentFile = useSyncExternalStore(piSessionStateStore.subscribe, useCallback(() => sessionId ? piSessionStateStore.getState(sessionId)?.sessionFile : undefined, [sessionId]))
+export function SubagentPanel({ sessionId, target, position = 'right' }: {
+  sessionId?: string | null
+  target?: PanelTab['subagent']
+  position?: PanelPosition
+}) {
+  const { t, i18n } = useTranslation('message')
+  const generation = useSyncExternalStore(useCallback(listener => serverStore.subscribe(listener), []), () => serverStore.getActiveServerGeneration())
+  const currentSessionId = target && target.generation !== generation ? null : sessionId
+  const branch = useSyncExternalStore(piBranchStore.subscribe, useCallback(() => currentSessionId ? piBranchStore.getData(currentSessionId) : null, [currentSessionId]))
+  const parentFile = useSyncExternalStore(piSessionStateStore.subscribe, useCallback(() => currentSessionId ? piSessionStateStore.getState(currentSessionId)?.sessionFile : undefined, [currentSessionId]))
   const snapshot = useSyncExternalStore(ompSubagentStore.subscribe, ompSubagentStore.getSnapshot)
-  const request = useSyncExternalStore(subagentPanelSelection.subscribe, subagentPanelSelection.getSnapshot)
-  const entries = useMemo(() => sessionId ? collectSubagentPanelEntries(sessionId, branch ? selectPiTimelineItemsCached(sessionId, branch) : [],
-    snapshot.runs.filter(run => run.sessionId === sessionId), typeof parentFile === 'string' ? parentFile : undefined) : [], [sessionId, branch, snapshot, parentFile])
-  const [chosen, setChosen] = useState<{ sessionId: string; key: string; request: typeof request } | null>(null)
-  const requested = request && request.sessionId === sessionId && request.generation === serverStore.getActiveServerGeneration()
-    ? entries.find(entry => request.toolCallId ? entry.toolCallId === request.toolCallId && (request.index === undefined || entry.index === request.index) : entry.id === request.id) : undefined
-  const selected = (chosen && chosen.sessionId === sessionId && chosen.request === request ? entries.find(entry => entry.key === chosen.key) : undefined) ?? requested ?? entries[0]
-  const running = entries.filter(entry => entry.outcome.presentationStatus === 'running').length
-  return <section aria-label={t('task.sidebar.title')} className="flex h-full min-h-0 flex-col bg-bg-100">
-    <div className="flex items-center gap-2 border-b border-border-200/50 px-4 py-3 text-[length:var(--fs-sm)] text-text-200">
-      <Users size={16} aria-hidden="true" /><span className="font-medium">{t('task.sidebar.title')}</span>
-      <span className="ml-auto text-text-400">{t('task.sidebar.count', { count: entries.length, running })}</span>
-    </div>
-    {!sessionId || entries.length === 0 ? <p className="px-4 py-8 text-center text-[length:var(--fs-sm)] text-text-400">{t(sessionId ? 'task.sidebar.empty' : 'task.sidebar.noSession')}</p> : <>
-      <div role="list" aria-label={t('task.sidebar.list')} className="max-h-[35%] shrink-0 overflow-y-auto border-b border-border-200/50 p-2 custom-scrollbar">
-        {entries.map(entry => <div role="listitem" key={entry.key}><button type="button" aria-pressed={selected?.key === entry.key}
-          onClick={() => setChosen({ sessionId, key: entry.key, request })}
-          className={`mb-1 w-full rounded-md px-3 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-main-100 ${selected?.key === entry.key ? 'bg-bg-300' : 'hover:bg-bg-200'}`}>
-          <span className="flex items-center gap-2 text-[length:var(--fs-sm)]">
-            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${entry.outcome.presentationStatus === 'running' ? 'animate-pulse bg-accent-main-100' : entry.outcome.presentationStatus === 'error' ? 'bg-danger-100' : entry.outcome.presentationStatus === 'completed' ? 'bg-accent-secondary-100' : 'bg-text-500'}`} />
-            <span className="min-w-0 flex-1 truncate text-text-200">{entry.id}</span>
-            <span className="sr-only">{t(`task.outcome.execution.${entry.outcome.executionStatus}`)}</span>
-          </span>
-          {(entry.run?.progress?.currentTool || entry.title) && <span className="mt-1 block truncate pl-3.5 text-[length:var(--fs-xs)] text-text-400">{entry.run?.progress?.currentTool ?? entry.title}</span>}
-        </button></div>)}
-      </div>
-      {selected && <SubagentPanelDetail key={`${sessionId}:${selected.key}:${selected.run?.runId ?? ''}`} entry={selected} />}
-    </>}
+  const entries = useMemo(() => currentSessionId ? collectSubagentPanelEntries(currentSessionId, branch ? selectPiTimelineItemsCached(currentSessionId, branch) : [],
+    snapshot.runs.filter(run => run.sessionId === currentSessionId), typeof parentFile === 'string' ? parentFile : undefined) : [], [currentSessionId, branch, snapshot, parentFile])
+  const relativeTime = useMemo(() => new Intl.RelativeTimeFormat(i18n.language, { numeric: 'auto' }), [i18n.language])
+  const selected = target ? entries.find(entry => target.toolCallId
+    ? entry.toolCallId === target.toolCallId && entry.index === target.index
+    : entry.id === target.id) : undefined
+  if (target) return <section aria-label={selected?.title || selected?.id || t('task.sidebar.title')} className="flex h-full min-h-0 flex-col bg-bg-100">
+    {selected && currentSessionId ? <SubagentChat key={`${currentSessionId}:${selected.key}`} entry={selected} parentSessionId={currentSessionId} />
+      : <p className="px-4 py-8 text-center text-[length:var(--fs-sm)] text-text-400">{t('task.sidebar.unavailable')}</p>}
+  </section>
+
+  const groups = [
+    { label: 'active', entries: entries.filter(entry => entry.outcome.presentationStatus === 'running' || entry.outcome.executionStatus === 'pending') },
+    { label: 'finished', entries: entries.filter(entry => ['completed', 'failed', 'aborted'].includes(entry.outcome.executionStatus)) },
+    { label: 'unconfirmed', entries: entries.filter(entry => entry.outcome.executionStatus === 'unknown') },
+  ]
+  return <section aria-label={t('task.sidebar.title')} className="h-full overflow-y-auto bg-bg-100 p-2 custom-scrollbar">
+    {!currentSessionId || entries.length === 0 ? <p className="px-4 py-8 text-center text-[length:var(--fs-sm)] text-text-400">{t(currentSessionId ? 'task.sidebar.empty' : 'task.sidebar.noSession')}</p>
+      : groups.map(group => group.entries.length > 0 && <div key={group.label} className="mb-4">
+        <h3 className="px-3 pb-2 pt-3 text-[length:var(--fs-xs)] font-normal text-text-500">{t(`task.sidebar.${group.label}`, { count: group.entries.length })}</h3>
+        <ul aria-label={t(`task.sidebar.${group.label}`, { count: group.entries.length })} className="space-y-1">
+          {group.entries.map(entry => {
+            const status = entry.outcome.presentationStatus
+            const preview = (status === 'running' ? entry.run?.progress?.currentTool : undefined) || entry.run?.transcript.findLast(item => item.kind === 'assistant' && item.text)?.text || entry.run?.progress?.recentOutput.at(-1) || entry.reports?.at(-1)?.body || entry.output || entry.run?.task || entry.id
+            const timestamp = entry.timestamp
+            const seconds = timestamp ? Math.max(0, (Date.now() - timestamp) / 1000) : 0
+            const unit = seconds >= 86400 ? 'day' : seconds >= 3600 ? 'hour' : 'minute'
+            const age = Math.floor(seconds / (unit === 'day' ? 86400 : unit === 'hour' ? 3600 : 60))
+            return <li key={entry.key}><button type="button"
+              onClick={() => layoutStore.addSubagentTab({ sessionId: currentSessionId!, generation, toolCallId: entry.toolCallId, index: entry.index, id: entry.id }, entry.title || entry.id, position)}
+              className="flex w-full items-start gap-3 rounded-lg px-3 py-3 text-left transition-colors hover:bg-bg-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-main-100">
+              <span className={`relative mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${status === 'running' ? 'bg-accent-main-100/20 text-accent-main-100' : 'bg-accent-secondary-100/20 text-accent-secondary-100'}`}>
+                <Bot size={16} aria-hidden="true" />
+                {status === 'running' ? <LoaderCircle size={12} aria-hidden="true" className="absolute -bottom-1 -left-1 animate-spin rounded-full bg-bg-100" />
+                  : status === 'completed' ? <Check size={12} aria-hidden="true" className="absolute -bottom-1 -left-1 rounded-full bg-bg-100 text-success-100" />
+                    : status === 'error' ? <CircleAlert size={12} aria-hidden="true" className="absolute -bottom-1 -left-1 rounded-full bg-bg-100 text-danger-100" /> : null}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline gap-2 text-[length:var(--fs-sm)]">
+                  <span className="min-w-0 truncate font-medium text-text-100">{entry.title || entry.id}</span>
+                  <span className={status === 'error' ? 'shrink-0 text-[length:var(--fs-xs)] text-danger-100' : 'sr-only'}>{t(`task.outcome.execution.${entry.outcome.executionStatus}`)}</span>
+                  {timestamp && <time dateTime={new Date(timestamp).toISOString()} title={new Date(timestamp).toLocaleString(i18n.language)} className="ml-auto shrink-0 text-[length:var(--fs-xs)] text-text-500">{relativeTime.format(-age, unit)}</time>}
+                </span>
+                <span className="mt-1 block truncate text-[length:var(--fs-xs)] text-text-400">{preview}</span>
+              </span>
+            </button></li>
+          })}
+        </ul>
+      </div>)}
   </section>
 }
 
-function SubagentPanelDetail({ entry }: { entry: SubagentPanelEntry }) {
-  const { t } = useTranslation('message')
-  const [revision, setRevision] = useState(0)
-  const [loaded, setLoaded] = useState<{ messages: unknown[]; error?: string; hasMore?: boolean; truncated?: boolean } | null>(null)
-  const { sessionId, sessionFile } = entry.run ?? {}
-  useEffect(() => {
-    if (entry.live || !sessionId || !sessionFile) return
-    const controller = new AbortController()
-    void getOmpSubagentMessages(sessionId, { sessionFile }, controller.signal).then(result => {
-      if (controller.signal.aborted) return
-      const data = result && typeof result === 'object' && !Array.isArray(result) ? result : {}
-      setLoaded({ messages: Array.isArray(data.messages) ? data.messages : [], hasMore: Boolean(data.hasMore), truncated: Boolean(data.truncated) })
-    }).catch(error => { if (!controller.signal.aborted) setLoaded({ messages: [], error: String(error) }) })
-    return () => controller.abort()
-  }, [entry.live, sessionId, sessionFile, revision])
-  const transcript = useMemo(() => transcriptItemsFromMessages(loaded?.messages ?? []), [loaded])
-  const run = entry.live ? entry.run : entry.run ? { ...entry.run, transcript, historyLoaded: Boolean(loaded), historyHasMore: loaded?.hasMore, historyTruncated: loaded?.truncated } : undefined
-  const reload = () => { setLoaded(null); setRevision(value => value + 1) }
-  return <div className="min-h-0 flex-1 overflow-y-auto p-4 custom-scrollbar space-y-3">
-    <div className="flex items-start justify-between gap-2"><div className="min-w-0"><h3 className="break-words text-[length:var(--fs-md)] font-medium text-text-100">{entry.id}</h3>
-      {entry.title && <p className="mt-1 text-[length:var(--fs-sm)] text-text-400">{entry.title}</p>}</div>
-      {!entry.live && sessionFile && <button type="button" onClick={reload} aria-label={t('task.sidebar.refresh')} className="rounded p-1 text-text-400 hover:bg-bg-200"><RefreshCw size={14} /></button>}
-    </div>
-    {run?.task && <details className="text-[length:var(--fs-xs)] text-text-400"><summary className="cursor-pointer">{t('task.sidebar.assignment')}</summary><p className="mt-2 whitespace-pre-wrap break-words">{run.task}</p></details>}
-    {entry.outcome.mergeStatus === 'failed' && <p role="alert" className="text-[length:var(--fs-sm)] text-danger-100">{run?.mergeError || t('task.outcome.merge.failed')}</p>}
-    {loaded?.error && <p role="alert" className="break-words text-[length:var(--fs-xs)] text-danger-100">{loaded.error}</p>}
-    {run && <SubagentSessionPreview run={run} loading={!entry.live && Boolean(sessionFile) && !loaded} onLoadMore={entry.live ? undefined : reload} spacious />}
-    {entry.reports?.map(report => <div key={report.id} className="border-t border-border-200/50 pt-3"><MarkdownRenderer content={report.body} /></div>)}
-    {entry.output && <div className="border-t border-border-200/50 pt-3"><p className="mb-2 text-[length:var(--fs-xs)] text-text-400">{t('task.result')}</p><MarkdownRenderer content={entry.output} /></div>}
-  </div>
-}

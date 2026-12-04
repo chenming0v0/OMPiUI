@@ -634,6 +634,9 @@ export class SessionHost {
         const cursor = this.hub.getCursor({ kind: "session", id: sessionId });
         let session = this.runtimes.get(sessionId);
         if (!session) {
+          if (type === "subagent.steer") {
+            throw Object.assign(new Error(`Subagent not running: ${params?.subagentId ?? "unknown"} (parent runtime is not attached)`), { code: "CAPABILITY_DISABLED" });
+          }
           if (type === "toolInteraction") {
             throw Object.assign(new Error("No live tool interaction; session preview is read-only"), { code: "CAPABILITY_DISABLED" });
           }
@@ -699,7 +702,7 @@ export class SessionHost {
         // Reject before reserving worker response capacity: a blocked move must
         // not keep an immediate prompt waiting behind its own transaction.
         if (this.worktreeMoves.has(session) &&
-            (type === "sendUserMessage" || type === "steer" || type === "followUp" || type === "abortAndPrompt")) {
+            (type === "sendUserMessage" || type === "steer" || type === "followUp" || type === "abortAndPrompt" || type === "subagent.steer")) {
           throw Object.assign(new Error("The native session is switching worktrees; your message was not submitted"), { code: "SESSION_BUSY" });
         }
         const clearsDraft = type === "sendUserMessage" || type === "abortAndPrompt";

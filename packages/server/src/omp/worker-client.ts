@@ -54,7 +54,13 @@ interface LateResponseHandlers {
  * 心跳看门狗（missLimit ≈ 60s 连续丢心跳）兜底。显式配置的超时
  * （测试注入 / OMPIUI_WORKER_REQUEST_TIMEOUT_MS）对所有命令仍然生效。
  */
-const TURN_SCOPED_COMMANDS = new Set(["prompt", "sendUserMessage", "abortAndPrompt", "compact"]);
+const TURN_SCOPED_COMMANDS: Record<string, true> = {
+  prompt: true,
+  sendUserMessage: true,
+  abortAndPrompt: true,
+  "subagent.steer": true,
+  compact: true,
+};
 
 /**
  * Spawning the SDK worker takes seconds on a loaded machine (cold boot even
@@ -759,7 +765,7 @@ class WorkerHostCore {
       };
       const timeoutMs =
         this.options.requestTimeoutMs ??
-        (TURN_SCOPED_COMMANDS.has(commandType) &&
+        (TURN_SCOPED_COMMANDS[commandType] &&
         !process.env.OMPIUI_WORKER_REQUEST_TIMEOUT_MS
           ? undefined
           : requestTimeoutMs());

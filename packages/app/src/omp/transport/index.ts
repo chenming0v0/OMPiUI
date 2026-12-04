@@ -34,6 +34,7 @@ import type {
   SetModelParams,
   SetThinkingLevelParams,
   SteerParams,
+  SubagentSteerParams,
   TerminalCreateParams,
   TerminalShell,
   TerminalInfo,
@@ -721,6 +722,15 @@ export function listPiModels(signal?: AbortSignal): Promise<JsonValue> {
 // State commands
 export function getPiSessionState(sessionId: string, signal?: AbortSignal): Promise<JsonValue> {
   return postPiSessionCommand(sessionId, 'state.get', undefined, signal)
+}
+
+/** Deliver only to the parent's running native child; never retry as a parent prompt. */
+export function steerOmpSubagent(
+  sessionId: string,
+  params: SubagentSteerParams,
+  signal?: AbortSignal,
+): Promise<JsonValue> {
+  return postPiSessionCommand(sessionId, 'subagent.steer', params, signal, 330_000)
 }
 
 /**

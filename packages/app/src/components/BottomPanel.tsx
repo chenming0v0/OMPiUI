@@ -183,7 +183,7 @@ export const BottomPanel = memo(function BottomPanel({ directory, onNavigateSess
             </Suspense>
           ) : null}
 
-          {activeTab.type === 'subagents' && <Suspense fallback={<PanelFallback />}><SubagentPanel sessionId={sessionId} /></Suspense>}
+          {activeTab.type === 'subagents' && <Suspense fallback={<PanelFallback />}><SubagentPanel key={activeTab.id} sessionId={activeTab.subagent?.sessionId ?? sessionId} target={activeTab.subagent} position="bottom" /></Suspense>}
 
           {activeTab.type === 'terminal' ? (
             <Suspense fallback={<PanelFallback />}>

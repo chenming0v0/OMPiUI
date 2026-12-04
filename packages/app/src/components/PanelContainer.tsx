@@ -71,7 +71,7 @@ function getTabLabel(tab: PanelTab, tabs: PanelTab[], t: (key: string) => string
     case 'session-tree':
       return t('panelContainer.sessionTree')
     case 'subagents':
-      return t('panelContainer.subagents')
+      return tab.subagent ? tab.title || tab.subagent.id || t('panelContainer.subagents') : t('panelContainer.subagents')
     case 'session-controls':
       return t('panelContainer.sessionControls')
     case 'skill':

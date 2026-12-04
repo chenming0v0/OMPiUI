@@ -9,6 +9,7 @@ import type {
   PiCommandParams,
   RegistrySnapshot,
   SessionActivityStatus,
+  SubagentSteerParams,
 } from "@ompiui/protocol";
 import { isJsonObject, jsonByteSize, LIVE_TOOL_OUTPUT_MAX_BYTES, utf8Prefix, utf8Suffix } from "@ompiui/protocol";
 import {
@@ -2579,6 +2580,34 @@ export class OmpRpcSession implements SessionRuntime {
         throw new OmpRpcError("The native session was replaced", "SESSION_REPLACED");
       return [...this.subagentRuns.values()];
     }
+  }
+
+  async steerSubagent(params: SubagentSteerParams): Promise<void> {
+    await this.withSubmissionAdmission(async () => {
+      const epoch = this.eventEpoch;
+      if (params.sessionFile) {
+        // Use the current native roster, not cached/projected observations: an
+        // old tab's child id can now belong to a different transcript.
+        const data = unwrapResponse<JsonObject>(await this.client.request({ type: "get_subagents" }, 30_000));
+        this.assertEventEpoch(epoch);
+        const child = Array.isArray(data?.subagents)
+          ? data.subagents.find(item => isJsonObject(item) && item.id === params.subagentId)
+          : undefined;
+        if (!isJsonObject(child) || (child.status !== "running" && child.status !== "pending")) {
+          throw new OmpRpcError(`Subagent not running: ${params.subagentId}`);
+        }
+        if (child.sessionFile !== params.sessionFile) {
+          throw new OmpRpcError(`Subagent identity changed: ${params.subagentId}; reopen the current child before sending`, "SESSION_REPLACED");
+        }
+      }
+      // Native admission records this as the child's user message and refuses
+      // completed/non-owned children. Never resume or prompt the parent here.
+      unwrapResponse(await this.client.request({
+        type: "steer_subagent",
+        subagentId: params.subagentId,
+        message: params.message,
+      }, 300_000));
+    });
   }
 
   async getSubagentMessages(params: import("@ompiui/protocol").SubagentMessagesParams): Promise<JsonValue> {

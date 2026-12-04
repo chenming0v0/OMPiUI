@@ -181,7 +181,7 @@ export const RightPanel = memo(function RightPanel({
             </Suspense>
           ) : null}
 
-          {activeTab.type === 'subagents' && <Suspense fallback={<PanelFallback />}><SubagentPanel sessionId={sessionId} /></Suspense>}
+          {activeTab.type === 'subagents' && <Suspense fallback={<PanelFallback />}><SubagentPanel key={activeTab.id} sessionId={activeTab.subagent?.sessionId ?? sessionId} target={activeTab.subagent} position="right" /></Suspense>}
 
           {activeTab.type === 'skill' ? (
             <Suspense fallback={<PanelFallback />}>

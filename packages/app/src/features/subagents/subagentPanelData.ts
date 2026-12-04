@@ -16,6 +16,7 @@ export interface SubagentPanelEntry {
   live: boolean
   outcome: TaskOutcome
   output?: string
+  timestamp?: number
   reports?: { id: string; body: string }[]
 }
 
@@ -58,6 +59,7 @@ export function collectSubagentPanelEntries(sessionId: string, items: PiTimeline
       const started = Boolean(evidence || execution.startedAt !== undefined || execution.isRunning || outcome.executionStatus === 'running')
       const base = started ? buildPersistedSubagentRun(execution.call.id, persisted, deriveChildSessionFile(persisted, parentFile), sessionId) : undefined
       entries.push({ key: `${execution.call.id}:${index}`, id, index, toolCallId: execution.call.id, live: Boolean(liveRun),
+        timestamp: liveRun?.endedAt ?? liveRun?.startedAt ?? delivery?.timestamp ?? execution.completedAt ?? execution.startedAt ?? execution.result?.timestamp,
         title: typeof input.description === 'string' ? input.description : result?.description ?? liveRun?.description ?? '',
         run: liveRun ?? base, outcome, output: liveRun?.isFollowUp ? undefined : [result?.output, result?.stdout, result?.stderr, result?.error, result?.mergeError, deliveredOutput].filter(Boolean).join('\n') })
     }
@@ -65,7 +67,7 @@ export function collectSubagentPanelEntries(sessionId: string, items: PiTimeline
   for (const run of liveRuns) {
     if (matched.has(run)) continue
     entries.push({ key: `live:${run.id}`, id: run.id, title: run.description ?? '', index: run.index,
-      toolCallId: run.parentToolCallId, run, live: true,
+      toolCallId: run.parentToolCallId, run, live: true, timestamp: run.endedAt ?? run.startedAt,
       outcome: getTaskExecutionOutcome({ call: { type: 'toolCall', id: run.parentToolCallId ?? run.id, name: 'task', arguments: {} } }, { liveRun: run }) })
   }
   for (const item of items) {
@@ -80,6 +82,7 @@ export function collectSubagentPanelEntries(sessionId: string, items: PiTimeline
     const body = readBackgroundJobs(item)?.[0]?.body ?? report.body
     entry.reports ??= []
     entry.reports.push({ id: item.entryId, body })
+    entry.timestamp = Math.max(entry.timestamp ?? 0, item.timestamp)
   }
   return entries.sort((a, b) => Number(b.outcome.presentationStatus === 'running') - Number(a.outcome.presentationStatus === 'running'))
 }

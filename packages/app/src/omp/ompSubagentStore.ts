@@ -176,6 +176,13 @@ class OmpSubagentStore {
   private retiredObservations = new Set<string>()
   private revision = 0
   private listeners = new Set<() => void>()
+  private eventListeners = new Set<(run: OmpSubagentRun, event: JsonObject) => void>()
+
+  /** Full native frames for an open conversation; unlike transcript badges, retain tool payloads. */
+  subscribeEvents = (listener: (run: OmpSubagentRun, event: JsonObject) => void): (() => void) => {
+    this.eventListeners.add(listener)
+    return () => this.eventListeners.delete(listener)
+  }
   /** useSyncExternalStore 要求 getSnapshot 返回稳定引用：按 revision 缓存 */
   private cachedSnapshot: OmpSubagentSnapshot = { runs: [], revision: 0 }
   /** 查询键（toolCallId+parentSessionId）→ 版本号：只有该键涉及的 run 变化才递增 */
@@ -521,6 +528,8 @@ class OmpSubagentStore {
             : run.historyLoaded,
       }, payload)
     })
+    const accepted = this.runs.get(key)
+    if (accepted) for (const listener of this.eventListeners) listener(accepted, event)
   }
 
   markSessionCrashed(sessionId: string): void {
