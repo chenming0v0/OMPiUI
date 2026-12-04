@@ -132,7 +132,7 @@ function BashExecutionGroupView({ item }: { item: PiBashExecutionItem | PiBashEx
   const fresh = latestTimestamp > 0 && now - latestTimestamp < FRESH_BASH_WINDOW_MS
   return (
     <ToolGroup
-      groupId={item.entryId}
+      groupId={item.renderKey ?? item.entryId}
       executions={executions}
       defaultExpanded={fresh}
     />
@@ -142,7 +142,7 @@ function BashExecutionGroupView({ item }: { item: PiBashExecutionItem | PiBashEx
 function bashItemToExecution(item: PiBashExecutionItem): PiToolExecution {
   const call: PiToolExecution['call'] = {
     type: 'toolCall',
-    id: item.entryId,
+    id: item.renderKey ?? item.entryId,
     name: 'bash',
     arguments: { command: item.message.command },
   }
@@ -154,7 +154,7 @@ function bashItemToExecution(item: PiBashExecutionItem): PiToolExecution {
     call,
     result: {
       role: 'toolResult',
-      toolCallId: item.entryId,
+      toolCallId: call.id,
       toolName: 'bash',
       content: [{ type: 'text', text: item.message.output }],
       isError: item.message.exitCode !== 0,
@@ -165,7 +165,7 @@ function bashItemToExecution(item: PiBashExecutionItem): PiToolExecution {
 
 function BranchSummaryItemView({ item }: { item: PiBranchSummaryItem }) {
   const { t } = useTranslation('message')
-  return <DividerRow partKey={item.entryId} label={t('system.branchSummary')} detail={item.summary} />
+  return <DividerRow partKey={item.renderKey ?? item.entryId} label={t('system.branchSummary')} detail={item.summary} />
 }
 
 function CustomMessageItemView({ item }: { item: PiCustomMessageItem }) {
@@ -173,7 +173,7 @@ function CustomMessageItemView({ item }: { item: PiCustomMessageItem }) {
   const jobs = backgroundJobExecutions(item)
   if (jobs) return <BackgroundJobGroup item={item} executions={jobs} />
   const text = customMessageText(item)
-  if (item.injectedRole) return <DividerRow partKey={item.entryId}
+  if (item.injectedRole) return <DividerRow partKey={item.renderKey ?? item.entryId}
     label={t(item.attribution === 'user' ? 'system.userAttributedNotice' : 'system.automaticNotice', { role: item.injectedRole })} detail={text} />
   return text.trim() ? <MarkdownRenderer content={text} /> : null
 }
@@ -187,14 +187,14 @@ function BackgroundJobGroup({ item, executions }: { item: PiCustomMessageItem; e
   const name = readBackgroundJobs(item)?.map(job => job.name).join(', ') ?? ''
   return (
     <section className="min-w-0" aria-label={t('system.backgroundJob', { name })}>
-      <ToolGroup groupId={item.entryId} executions={executions} isStreaming={isStreaming} />
+      <ToolGroup groupId={item.renderKey ?? item.entryId} executions={executions} isStreaming={isStreaming} />
     </section>
   )
 }
 
 function UnknownItemView({ item }: { item: PiUnknownItem }) {
   const { t } = useTranslation('message')
-  return <DividerRow partKey={item.entryId} label={t('system.unsupportedEntry', { type: item.entryType })} />
+  return <DividerRow partKey={item.renderKey ?? item.entryId} label={t('system.unsupportedEntry', { type: item.entryType })} />
 }
 
 // ============================================
@@ -217,5 +217,5 @@ function ModeChangeItemView({ item }: { item: PiModeChangeItem }) {
   const label = item.mode === 'none'
     ? t('system.modeChange.exit')
     : t(MODE_CHANGE_LABEL_KEYS[item.mode] ?? 'system.modeChange.generic', { mode: item.mode })
-  return <DividerRow partKey={item.entryId} label={label} />
+  return <DividerRow partKey={item.renderKey ?? item.entryId} label={label} />
 }

@@ -4,7 +4,7 @@ import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, it, type TestContext } from "node:test"
-import type { JsonObject } from "@ompiui/protocol"
+import type { EntriesPage, JsonObject } from "@ompiui/protocol"
 import { OmpCatalog, previewEntriesFromLines } from "./omp-catalog.js"
 
 /** 子代理 jsonl 的典型头部：title/title_change/session 头 + session_init + 消息 */
@@ -375,5 +375,55 @@ describe("OmpCatalog disk branch refresh", () => {
     }) as { branch: { items: Array<{ id: string }>; deltaFrom?: string } }
     assert.equal(third.branch.deltaFrom, second.branch.deltaFrom)
     assert.deepEqual(third.branch.items.map(item => item.id), ["message-3"])
+  })
+
+  it("preserves append epochs but invalidates a rewrite beyond the header before an appended tail, without opening a runtime", async t => {
+    const f = diskFixture(t, "verified-prefix")
+    const lines: JsonObject[] = [f.header,
+      { ...f.message, message: { role: "user", content: "padding".repeat(1000) } },
+      { id: "owner", type: "message", parentId: f.message.id, message: { role: "assistant", content: [
+        { type: "toolCall", id: "call", name: "read", arguments: { path: "old.ts" } },
+      ] } },
+      { id: "result", type: "message", parentId: "owner", message: { role: "toolResult", toolCallId: "call", content: [{ type: "text", text: "native body" }] } },
+    ]
+    writeFileSync(f.sessionFile, lines.map(line => JSON.stringify(line)).join("\n") + "\n")
+    const catalog = new OmpCatalog()
+    t.after(() => catalog.dispose())
+    t.mock.method(catalog, "openRuntime", () => { throw new Error("History browsing must not start a runtime") })
+    const options = { limit: 2, maxBytes: 128 * 1024 }
+    const initialBytes = readFileSync(f.sessionFile)
+    const initialModified = statSync(f.sessionFile).mtimeMs
+    // Catalog returns JsonValue; these in-process pages follow EntriesPage.
+    const firstPreview = await catalog.previewSession(f.root, f.sessionFile, options) as unknown as { branch: EntriesPage }
+    const first = firstPreview.branch
+    assert.deepEqual(readFileSync(f.sessionFile), initialBytes)
+    assert.equal(statSync(f.sessionFile).mtimeMs, initialModified)
+    assert.ok(first.beforeCursor)
+    const appended: JsonObject = { id: "appended", type: "message", parentId: "result", message: { role: "user", content: "continue" } }
+    lines.push(appended)
+    appendFileSync(f.sessionFile, JSON.stringify(appended) + "\n")
+    const secondPreview = await catalog.previewSession(f.root, f.sessionFile, {
+      ...options, syncCursor: first.syncCursor, beforeId: "owner",
+    }) as unknown as { branch: EntriesPage }
+    const second = secondPreview.branch
+    assert.equal(second.head.epoch, first.head.epoch)
+    assert.equal(second.deltaFrom, first.syncCursor)
+    const ownerMessage = lines[2]!.message as JsonObject
+    ownerMessage.content = [{ type: "toolCall", id: "call", name: "read", arguments: { path: "new.ts" } }]
+    lines.push({ id: "new-tail", type: "message", parentId: "appended", message: { role: "user", content: "after rewrite" } })
+    writeFileSync(f.sessionFile, lines.map(line => JSON.stringify(line)).join("\n") + "\n")
+    const rewrittenBytes = readFileSync(f.sessionFile)
+    const rewrittenModified = statSync(f.sessionFile).mtimeMs
+    assert.deepEqual(rewrittenBytes.subarray(0, 4096), initialBytes.subarray(0, 4096))
+    const rewrittenPreview = await catalog.previewSession(f.root, f.sessionFile, {
+      ...options, syncCursor: second.syncCursor, beforeId: "owner",
+    }) as unknown as { branch: EntriesPage }
+    const rewritten = rewrittenPreview.branch
+    assert.notEqual(rewritten.head.epoch, second.head.epoch)
+    assert.equal(rewritten.deltaFrom, undefined)
+    assert.equal(rewritten.continuationFrom, undefined)
+    await assert.rejects(catalog.previewSession(f.root, f.sessionFile, { ...options, cursor: first.beforeCursor }), { code: "STALE_CURSOR" })
+    assert.deepEqual(readFileSync(f.sessionFile), rewrittenBytes)
+    assert.equal(statSync(f.sessionFile).mtimeMs, rewrittenModified)
   })
 })

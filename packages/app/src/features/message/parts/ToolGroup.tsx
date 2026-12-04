@@ -18,6 +18,7 @@ import { useSessionNavigation } from '../../../contexts/SessionNavigationContext
 import { ompSubagentStore } from '../../../omp/ompSubagentStore'
 import { piBranchStore } from '../../../omp/state/index.js'
 import { getTaskExecutionOutcome, taskResultDetails, type TaskPresentationStatus } from '../../../omp/taskOutcome'
+import { serverStore } from '../../../store/serverStore'
 
 // ============================================
 // Tool Group (连续的 tool parts)
@@ -26,7 +27,7 @@ import { getTaskExecutionOutcome, taskResultDetails, type TaskPresentationStatus
 // ============================================
 
 interface ToolGroupProps {
-  /** 稳定分组 id：assistant 消息用 entryId，bash 组用组内第一个 entryId */
+  /** Stable presentation identity (renderKey), not the persisted entry id. */
   groupId: string
   executions: PiToolExecution[]
   isStreaming?: boolean
@@ -127,7 +128,9 @@ export const ToolGroup = memo(function ToolGroup({
         hasActiveTools ||
         (immersiveMode && !!isStreaming && hasReadableTools)
 
-  const groupStateKey = `message:${groupId}:tool-group:${executions[0]?.call.id ?? 'empty'}`
+  // The same call group can move between provisional and backfilled owners.
+  const groupScope = currentSessionId ? `${serverStore.getActiveServerId()}:session:${currentSessionId}` : groupId
+  const groupStateKey = `message:${groupScope}:tool-group:${executions[0]?.call.id ?? 'empty'}`
   const [expanded, setExpanded] = useUiDisclosureState(groupStateKey, shouldStartExpanded)
   const hasAutoExpandedReadableRef = useRef(
     !processCollapseEnabled && shouldStartExpanded && immersiveMode && hasReadableTools,
@@ -196,7 +199,7 @@ export const ToolGroup = memo(function ToolGroup({
           <ToolPartView
             key={slot === undefined ? execution.call.id : `${execution.call.id}:${slot}`}
             execution={execution}
-            partKey={slot === undefined ? `${groupId}:${execution.call.id}` : `${groupId}:${execution.call.id}:${slot}`}
+            partKey={slot === undefined ? `tool:${execution.call.id}` : `tool:${execution.call.id}:slot:${slot}`}
             taskSlotIndex={slot}
             taskSlotTitle={title}
             isFirst={idx === 0}
@@ -219,6 +222,7 @@ export const ToolGroup = memo(function ToolGroup({
             type="button"
             ref={stepsHeaderRef}
             onClick={() => withStepsScrollLock(() => setExpanded(!expanded))}
+            aria-expanded={effectiveExpanded}
             className={`flex w-full items-baseline rounded-md ${MSG_SPACING.header} text-left hover:bg-bg-200/30 transition-colors`}
           >
             <span className="text-[length:var(--fs-sm)] leading-5">
@@ -251,6 +255,7 @@ export const ToolGroup = memo(function ToolGroup({
             type="button"
             ref={stepsHeaderRef}
             onClick={() => withStepsScrollLock(() => setExpanded(!expanded))}
+            aria-expanded={effectiveExpanded}
             className={`flex items-center gap-1.5 ${MSG_SPACING.header} text-text-400 text-[length:var(--fs-base)] hover:text-text-200 hover:bg-bg-200/30 rounded-md transition-colors`}
           >
             <span className="inline-flex w-[14px] items-center justify-center shrink-0">

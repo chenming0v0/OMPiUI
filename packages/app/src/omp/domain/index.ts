@@ -471,8 +471,9 @@ export type PiPackageUpdate = {
  */
 export type PiLiveMessage = Omit<LiveMessage, 'message'> & { message: AgentMessage }
 export type PiBranchCheckpoint = Omit<BranchCheckpoint, 'liveMessage'> & { liveMessage?: PiLiveMessage }
-export type PiBranchPage = Omit<EntriesPage, 'items' | 'checkpoint'> & {
+export type PiBranchPage = Omit<EntriesPage, 'items' | 'checkpoint' | 'toolOwners'> & {
   items: SessionEntry[]
+  toolOwners?: SessionEntry[]
   checkpoint?: PiBranchCheckpoint
   client?: {
     stableEntryIds?: Record<string, string>

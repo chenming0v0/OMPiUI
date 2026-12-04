@@ -12,6 +12,7 @@ import type {
   SessionHead,
 } from "@ompiui/protocol";
 import { entryContentReference } from "./entry-content.js";
+import { pageToolMetadata, pageToolOwnerSources, type PageToolMetadata } from "./tool-owners.js";
 import { closeSync, openSync, readSync, fstatSync } from "node:fs";
 import path from "node:path";
 import { nativeOmpSessionsRoot } from "../omp/omp-directories.js";
@@ -57,6 +58,7 @@ export function entriesPageFromEntries<T>(
     limit: number;
     maxBytes: number;
     checkpoint?: BranchCheckpoint;
+    stableEntryIds?: Record<string, string>;
   },
   serialize: (entry: T) => JsonObject,
 ): EntriesPage {
@@ -75,7 +77,7 @@ export function entriesPageFromEntries<T>(
 function buildEntriesPage<T>(
   head: SessionHead,
   entries: readonly T[],
-  options: { cursor?: string; limit: number; maxBytes: number; checkpoint?: BranchCheckpoint },
+  options: { cursor?: string; limit: number; maxBytes: number; checkpoint?: BranchCheckpoint; stableEntryIds?: Record<string, string> },
   serialize: (entry: T) => JsonObject,
 ): EntriesPage {
   if (
@@ -113,6 +115,22 @@ function buildEntriesPage<T>(
     });
   }
   const selected: JsonObject[] = [];
+  const selectedIds = new Set<string>();
+  const ownerSources = pageToolOwnerSources(entries, Math.max(0, before - options.limit), before, serialize);
+  const projectedOwners = new Map<string, JsonObject>();
+  const projectOwner = (source: JsonObject): JsonObject => {
+    const id = String(source.id);
+    let owner = projectedOwners.get(id);
+    if (!owner) {
+      owner = projectEntryAttachments(source, head);
+      // Keep room for the result and envelope without dropping the owner's identity.
+      if (Buffer.byteLength(JSON.stringify(owner)) > options.maxBytes / 4)
+        owner = entryContentReference(source, owner);
+      projectedOwners.set(id, owner);
+    }
+    return owner;
+  };
+  let metadata: PageToolMetadata = {};
   const fixedBytes = Buffer.byteLength(
     JSON.stringify({
       head,
@@ -160,12 +178,21 @@ function buildEntriesPage<T>(
       item = entryContentReference(source, item);
       itemBytes = Buffer.byteLength(JSON.stringify(item));
     }
-    const candidateBytes =
+    selectedIds.add(String(item.id));
+    const candidateMetadata = pageToolMetadata(selectedIds, ownerSources, projectOwner, options.stableEntryIds);
+    const metadataBytes = Buffer.byteLength(JSON.stringify(candidateMetadata)) - 2;
+    let candidateBytes =
       fixedBytes +
       itemsBytes +
       itemBytes +
       (selected.length ? 1 : 0) +
-      cursorBytes;
+      cursorBytes + (metadataBytes ? metadataBytes + 1 : 0);
+    if (candidateBytes > options.maxBytes && !selected.length && item.type !== "ompiui.entry_ref") {
+      item = entryContentReference(source, item);
+      const referenceBytes = Buffer.byteLength(JSON.stringify(item));
+      candidateBytes += referenceBytes - itemBytes;
+      itemBytes = referenceBytes;
+    }
     if (candidateBytes > options.maxBytes) {
       if (!selected.length)
         throw Object.assign(new Error("entry exceeds the page byte limit"), {
@@ -174,6 +201,7 @@ function buildEntriesPage<T>(
       break;
     }
     selected.push(item);
+    metadata = candidateMetadata;
     itemsBytes += itemBytes + (selected.length > 1 ? 1 : 0);
     index -= 1;
     if (referenced) break;
@@ -183,6 +211,7 @@ function buildEntriesPage<T>(
   return {
     head,
     items: selected,
+    ...metadata,
     checkpoint: options.checkpoint,
     beforeCursor:
       start > 0 && selected[0]

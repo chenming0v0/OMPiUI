@@ -11,7 +11,7 @@ import type { PiAssistantMessageItem } from '../../omp/domain/index.js'
 import { FullscreenProvider } from '../../contexts'
 import { SessionNavigationContext } from '../../contexts/SessionNavigationContext'
 import type { PiTimelineItem } from '../../omp/domain/index.js'
-const toolTheme = vi.hoisted(() => ({ descriptiveToolSteps: false }))
+const toolTheme = vi.hoisted(() => ({ descriptiveToolSteps: false, processCollapseEnabled: true }))
 
 vi.mock('motion/mini', () => ({ animate: () => Promise.resolve() }))
 vi.mock('react-i18next', () => ({
@@ -34,7 +34,7 @@ vi.mock('../../hooks/useInputCapabilities', () => ({
 vi.mock('../../hooks/useTheme', () => ({
   useTheme: () => ({
     stepFinishDisplay: {}, actionsOnLatestAssistantOnly: true,
-    descriptiveToolSteps: toolTheme.descriptiveToolSteps, immersiveMode: false, processCollapseEnabled: true,
+    descriptiveToolSteps: toolTheme.descriptiveToolSteps, immersiveMode: false, processCollapseEnabled: toolTheme.processCollapseEnabled,
   }),
 }))
 vi.mock('./parts', () => ({
@@ -77,7 +77,7 @@ function fixture() {
 }
 
 describe('contiguous assistant tool groups', () => {
-  beforeEach(() => { toolTheme.descriptiveToolSteps = false })
+  beforeEach(() => { toolTheme.descriptiveToolSteps = false; toolTheme.processCollapseEnabled = true })
   it('renders one settled six-tool group including a failed Eval, then starts a new reasoning segment', () => {
     const entries = buildVisibleTimelineEntries(fixture())
     render(<>{entries.map(({ item }) => <MessageRenderer key={item.entryId} item={item} processContentScope="inline" />)}</>)
@@ -126,6 +126,80 @@ describe('contiguous assistant tool groups', () => {
     expect(settled.item.entryId).toBe(live.item.entryId)
     rerender(<MessageRenderer item={settled.item} processContentScope="inline" />)
     expect(screen.getByRole('button', { name: /^6\/6/ })).toBeInTheDocument()
+  })
+
+  it.each([
+    { descriptive: false, collapse: false }, { descriptive: false, collapse: true },
+    { descriptive: true, collapse: false }, { descriptive: true, collapse: true },
+  ])('preserves tool DOM and disclosure across persistence and owner backfill ($descriptive/$collapse)', ({ descriptive, collapse }) => {
+    toolTheme.descriptiveToolSteps = descriptive
+    toolTheme.processCollapseEnabled = collapse
+    const id = `stable-${descriptive}-${collapse}`
+    const firstCall = call(`${id}-read`, 'eval')
+    const secondCall = call(`${id}-other`, 'eval')
+    const live = { ...assistant(`${id}-live`, [firstCall, secondCall], 100), renderKey: id, isStreaming: true }
+    const surface = (item: PiAssistantMessageItem) => (
+      <SessionNavigationContext.Provider value={{ currentSessionId: id, navigateToSession: () => {} }}>
+        <MessageRenderer key={item.renderKey} item={item} processContentScope={collapse ? 'process' : 'all'} />
+      </SessionNavigationContext.Provider>
+    )
+    const { rerender } = render(surface(live))
+    const summaryName = descriptive ? /toolSteps.otherDone/ : /^2\/2/
+    const summary = screen.getByRole('button', { name: summaryName })
+    if (summary.getAttribute('aria-expanded') === 'false') fireEvent.click(summary)
+    const tool = screen.getAllByRole('button', { name: /^Eval/ })[0]
+    fireEvent.click(tool)
+    const output = screen.getByText(firstCall.id)
+    expect(tool).toHaveAttribute('aria-expanded', 'true')
+
+    const persisted = { ...live, entryId: `${id}-native`, isStreaming: false }
+    rerender(surface(persisted))
+    expect(screen.getByRole('button', { name: summaryName })).toBe(summary)
+    expect(screen.getAllByRole('button', { name: /^Eval/ })[0]).toBe(tool)
+    expect(screen.getByText(firstCall.id)).toBe(output)
+
+    // The owner page can fill in earlier blocks, changing the first block index
+    // without changing either the call group or its presentation identity.
+    const backfilled = { ...persisted, blocks: [{ type: 'thinking' as const, thinking: 'Owner reasoning' }, ...persisted.blocks] }
+    rerender(surface(backfilled))
+    expect(screen.getByText('Owner reasoning')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: summaryName })).toBe(summary)
+    expect(screen.getAllByRole('button', { name: /^Eval/ })[0]).toBe(tool)
+    expect(screen.getAllByText(firstCall.id)).toEqual([output])
+    expect(tool).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(tool)
+    fireEvent.click(summary)
+
+    // Reparsed reconnect snapshots must not reset explicit collapsed choices.
+    rerender(surface(JSON.parse(JSON.stringify(backfilled))))
+    expect(screen.getByRole('button', { name: summaryName })).toBe(summary)
+    expect(summary).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(summary)
+    expect(screen.getAllByRole('button', { name: /^Eval/ })[0]).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText(firstCall.id)).toBeNull()
+  })
+
+  it('retains group and tool disclosure when a backfilled owner remounts the group, isolated by session', () => {
+    const id = 'backfilled-group-disclosure'
+    const calls = [call(`${id}-first`, 'eval'), call(`${id}-second`, 'eval')]
+    const owner = assistant(`${id}-owner`, calls, 100)
+    const surface = (ownerId: string, sessionId = id) => (
+      <SessionNavigationContext.Provider value={{ currentSessionId: sessionId, navigateToSession: () => {} }}>
+        <MessageRenderer key={ownerId} item={{ ...owner, entryId: ownerId }} processContentScope="inline" />
+      </SessionNavigationContext.Provider>
+    )
+    const { rerender } = render(surface('provisional-group-owner'))
+    fireEvent.click(screen.getByRole('button', { name: /^2\/2/ }))
+    fireEvent.click(screen.getAllByRole('button', { name: /^Eval/ })[0])
+    rerender(surface('persisted-group-owner'))
+    expect(screen.getByRole('button', { name: /^2\/2/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText(calls[0].id)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^2\/2/ }))
+    rerender(surface('provisional-group-owner'))
+    expect(screen.getByRole('button', { name: /^2\/2/ })).toHaveAttribute('aria-expanded', 'false')
+    rerender(surface('persisted-group-owner', `${id}-other-session`))
+    fireEvent.click(screen.getByRole('button', { name: /^2\/2/ }))
+    expect(screen.getAllByRole('button', { name: /^Eval/ })[0]).toHaveAttribute('aria-expanded', 'false')
   })
   it('describes only the executing tool as active while queued categories remain waiting', () => {
     toolTheme.descriptiveToolSteps = true
