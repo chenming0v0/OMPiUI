@@ -139,9 +139,9 @@ describe('contiguous assistant tool groups', () => {
     const secondCall = call(`${id}-other`, 'eval')
     const live = { ...assistant(`${id}-live`, [firstCall, secondCall], 100), renderKey: id, isStreaming: true }
     const surface = (item: PiAssistantMessageItem) => (
-      <SessionNavigationContext.Provider value={{ currentSessionId: id, navigateToSession: () => {} }}>
+      <FullscreenProvider><SessionNavigationContext.Provider value={{ currentSessionId: id, navigateToSession: () => {} }}>
         <MessageRenderer key={item.renderKey} item={item} processContentScope={collapse ? 'process' : 'all'} />
-      </SessionNavigationContext.Provider>
+      </SessionNavigationContext.Provider></FullscreenProvider>
     )
     const { rerender } = render(surface(live))
     const summaryName = descriptive ? /toolSteps.otherDone/ : /^2\/2/
@@ -184,9 +184,9 @@ describe('contiguous assistant tool groups', () => {
     const calls = [call(`${id}-first`, 'eval'), call(`${id}-second`, 'eval')]
     const owner = assistant(`${id}-owner`, calls, 100)
     const surface = (ownerId: string, sessionId = id) => (
-      <SessionNavigationContext.Provider value={{ currentSessionId: sessionId, navigateToSession: () => {} }}>
+      <FullscreenProvider><SessionNavigationContext.Provider value={{ currentSessionId: sessionId, navigateToSession: () => {} }}>
         <MessageRenderer key={ownerId} item={{ ...owner, entryId: ownerId }} processContentScope="inline" />
-      </SessionNavigationContext.Provider>
+      </SessionNavigationContext.Provider></FullscreenProvider>
     )
     const { rerender } = render(surface('provisional-group-owner'))
     fireEvent.click(screen.getByRole('button', { name: /^2\/2/ }))
