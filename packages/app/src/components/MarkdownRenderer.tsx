@@ -37,6 +37,7 @@ import {
 } from './htmlSandbox'
 import { getCachedMermaidSvg, getOrRenderMermaidSvg } from './mermaidRenderCache'
 import { getLocalMarkdownImagePath } from './markdownImagePath'
+import { inferImageDimensions } from './imageDimensions'
 import i18n from '../i18n'
 import { notificationStore } from '../store/notificationStore'
 
