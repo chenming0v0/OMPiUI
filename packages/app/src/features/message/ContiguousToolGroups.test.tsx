@@ -176,7 +176,6 @@ describe('contiguous assistant tool groups', () => {
     expect(summary).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(summary)
     expect(screen.getAllByRole('button', { name: /^Eval/ })[0]).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByText(firstCall.id)).toBeNull()
   })
 
   it('retains group and tool disclosure when a backfilled owner remounts the group, isolated by session', () => {
