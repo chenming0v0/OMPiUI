@@ -762,6 +762,10 @@ export class MockPiSession implements SessionRuntime {
     };
   }
 
+  async steerSubagent(): Promise<void> {
+    throw Object.assign(new Error("Subagent steering requires a running native OMP child"), { code: "CAPABILITY_DISABLED" });
+  }
+
   getState(): JsonObject {
     return {
       sessionId: this.getSessionId(),

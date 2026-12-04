@@ -80,6 +80,23 @@ describe('LayoutStore panel layout', () => {
     })
   })
 
+  it('keeps agent details distinct from the directory and reuses moved tabs without persisting backend targets', () => {
+    const store = new LayoutStore()
+    const target = { sessionId: 'parent', generation: 1, toolCallId: 'task', index: 0, id: 'Scout' }
+    const detail = store.addSubagentTab(target, 'Inspect source')
+    const directory = store.addSubagentsTab()
+    expect(directory).not.toBe(detail)
+    store.moveTab(detail, 'bottom')
+    expect(store.addSubagentTab(target, 'Inspect source')).toBe(detail)
+    expect(store.getActiveTab('bottom')?.subagent).toEqual(target)
+    const other = store.addSubagentTab({ ...target, sessionId: 'other' }, 'Inspect source')
+    expect(other).not.toBe(detail)
+    store.removeTab(other)
+    expect(store.getActiveTab('right')?.id).toBe(directory)
+    const restored = new LayoutStore().getState()
+    expect(restored.panelTabs.filter(tab => tab.type === 'subagents').map(tab => tab.id)).toEqual([directory])
+  })
+
   it('retains an explicit notification feedback target after destination workspace restoration', () => {
     const store = new LayoutStore()
     store.syncTerminalSessions('C:/old', [])

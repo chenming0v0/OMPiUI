@@ -46,6 +46,7 @@ export const CORE_COMMAND_TYPES = [
   "respondExtensionUi",
   "setExtensionEditorState",
   "subagent.messages",
+  "subagent.steer",
 ] as const
 
 export type CoreCommandType = (typeof CORE_COMMAND_TYPES)[number]
@@ -243,6 +244,13 @@ export type SubagentMessagesParams = {
   sync?: import("./subagent-sync.js").SubagentSyncRequest
 }
 
+export type SubagentSteerParams = {
+  subagentId: string
+  message: string
+  /** Expected child transcript; reject a reused id targeting a different child. */
+  sessionFile?: string
+}
+
 export type SessionChildrenParams = {
   sessionFile: string
 }
@@ -299,4 +307,5 @@ export type CoreCommandParams = {
   "extensionUi.tuiResize": ExtensionTuiResizeParams
   "extensionUi.tuiRedraw": Record<string, never>
   "subagent.messages": SubagentMessagesParams
+  "subagent.steer": SubagentSteerParams
 }

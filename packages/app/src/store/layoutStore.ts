@@ -19,6 +19,7 @@ export interface PanelTab {
   position: PanelPosition
   previewFile?: PreviewFile | null
   previewFiles?: PreviewFile[]
+  subagent?: { sessionId: string; generation: number; toolCallId?: string; index?: number; id?: string }
   // Terminal 特有属性
   terminalId?: string
   title?: string
@@ -352,7 +353,7 @@ export class LayoutStore {
         version: 1,
         panelTabs: this.state.panelTabs
           .filter((tab): tab is PanelTab & { type: PersistedPanelTabType } =>
-            (PERSISTED_PANEL_TAB_TYPES as readonly string[]).includes(tab.type)
+            !tab.subagent && (PERSISTED_PANEL_TAB_TYPES as readonly string[]).includes(tab.type)
           )
           .map(tab => ({
             id: tab.id,
@@ -646,7 +647,7 @@ export class LayoutStore {
         return existingAnywhere.id
       }
     }
-    const existing = this.state.panelTabs.find(t => t.type === type && t.position === position)
+    const existing = this.state.panelTabs.find(t => t.type === type && t.position === position && !t.subagent)
     if (existing) {
       this.setActiveTab(position, existing.id)
       this.setPanelOpen(position, true)
@@ -677,6 +678,17 @@ export class LayoutStore {
 
   addSubagentsTab(position: PanelPosition = 'right') {
     return this.addSingletonTab('subagents', position, 'subagents')
+  }
+
+  addSubagentTab(target: NonNullable<PanelTab['subagent']>, title: string, position: PanelPosition = 'right') {
+    const id = `subagent:${JSON.stringify([target.generation, target.sessionId, target.toolCallId ?? target.id, target.index])}`
+    const existing = this.state.panelTabs.find(tab => tab.id === id)
+    if (existing) {
+      this.setActiveTab(existing.position, id)
+      this.setPanelOpen(existing.position, true)
+      return id
+    }
+    return this.addTab({ id, type: 'subagents', position, title, subagent: target })
   }
 
   addSessionControlsTab(position: PanelPosition = 'right') {
@@ -1203,7 +1215,7 @@ function buildPersistedPanelLayout(state: LayoutState): PersistedPanelLayout {
     version: 1,
     panelTabs: state.panelTabs
       .filter((tab): tab is PanelTab & { type: PersistedPanelTabType } =>
-        (PERSISTED_PANEL_TAB_TYPES as readonly string[]).includes(tab.type)
+        !tab.subagent && (PERSISTED_PANEL_TAB_TYPES as readonly string[]).includes(tab.type)
       )
       .map(tab => ({
         id: tab.id,

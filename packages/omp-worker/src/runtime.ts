@@ -1,4 +1,4 @@
-import type { BranchSyncRequest, ImageInput, JsonObject, JsonValue, PiCommandParams, RegistrySnapshot, SessionActivityStatus } from "@ompiui/protocol"
+import type { BranchSyncRequest, ImageInput, JsonObject, JsonValue, PiCommandParams, RegistrySnapshot, SessionActivityStatus, SubagentSteerParams } from "@ompiui/protocol"
 
 export interface PiEventMeta {
   epoch: string
@@ -30,6 +30,7 @@ export interface SessionRuntime {
   getTree(params?: { cursor?: string; limit?: number; maxBytes?: number }): JsonValue | Promise<JsonValue>
   getAttachment(entryId: string, blockIndex: number, offset?: number, source?: "content" | "details"): JsonObject | Promise<JsonObject>
   getSubagentMessages(params: import("@ompiui/protocol").SubagentMessagesParams): JsonValue | Promise<JsonValue>
+  steerSubagent(params: SubagentSteerParams): Promise<void>
   getRegistry(): RegistrySnapshot | Promise<RegistrySnapshot>
   getResourceVersions(): { registry: string; resources: string } | Promise<{ registry: string; resources: string }>
   listSkills(): JsonValue | Promise<JsonValue>

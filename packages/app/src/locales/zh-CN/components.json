@@ -88,7 +88,7 @@
     "loadingPanel": "加载面板中..."
   },
   "panelContainer": {
-    "subagents": "子代理",
+    "subagents": "子代理目录",
     "files": "文件",
     "changes": "变更",
     "sessionTree": "会话树",
@@ -401,10 +401,6 @@
     "questionProgress": "第 {{current}} 个问题，共 {{total}} 个",
     "questionnaireNotApproval": "问卷答案不等同于批准另一个操作。",
     "timedOut": "原生 ask 超时后自动选择；不是用户明确批准。",
-    "askAvailable": "原生 ask 已活动；问卷应答桥已就绪。",
-    "askBasicAvailable": "原生 ask 已活动；当前仅支持官方 select/editor 基础流程。",
-    "askRuntimeUnavailable": "原生运行时不可用；不能提交 ask 答案。",
-    "askInactive": "原生 ask 未活动（官方设置禁用或工具集未包含 ask）。",
     "minimize": "最小化",
     "previous": "上一个",
     "next": "下一个",

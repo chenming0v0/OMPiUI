@@ -122,13 +122,16 @@
   "task": {
     "inspect": "查看子代理",
     "sidebar": {
-      "title": "子代理",
-      "count": "{{count}} 个 · {{running}} 个运行中",
-      "list": "当前会话的子代理",
+      "title": "子代理目录",
+      "active": "进行中 · {{count}}",
+      "finished": "已结束 · {{count}}",
+      "unconfirmed": "状态未确认 · {{count}}",
+      "unavailable": "当前后端尚未加载此子代理记录。",
       "empty": "当前会话还没有子代理任务。",
       "noSession": "选择会话后查看子代理。",
       "refresh": "刷新任务记录",
-      "assignment": "任务内容"
+      "modelUnknown": "模型信息待同步",
+      "textOnly": "运行中的子代理暂不支持图片消息，文字草稿已保留。"
     },
     "rawDetails": "原始详情 / 恢复引用",
     "outcome": {

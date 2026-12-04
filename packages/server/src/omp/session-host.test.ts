@@ -179,6 +179,9 @@ test("viewing an OMP terminal history and syncing a draft never opens a writer",
   await host.sessionQuery("terminal-session", "subagent.messages", {
     sessionFile: file, fromByte: 0, sync: { version: 1, knownBlocks: [] },
   })
+  await assert.rejects(Promise.resolve(host.executeSessionCommand('terminal-session', 'subagent.steer', {
+    subagentId: 'child', message: 'do not revive the parent', sessionFile: file,
+  })), /Subagent not running: child/)
   await host.sessionQuery("terminal-session", "setExtensionEditorState", { text: "draft" })
   const draft = await host.executeSessionCommand("terminal-session", "composerDraft.set", {
     baseVersion: null, text: "shared without a runtime", delivery: "steer",

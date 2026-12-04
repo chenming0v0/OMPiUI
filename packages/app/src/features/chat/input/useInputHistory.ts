@@ -15,6 +15,7 @@ interface HistoryEntry {
 
 interface UseInputHistoryOptions {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>
+  sessionId?: string | null
 }
 
 interface UseInputHistoryReturn {
@@ -35,10 +36,11 @@ interface UseInputHistoryReturn {
   resetHistoryIndex: () => void
 }
 
-export function useInputHistory({ textareaRef }: UseInputHistoryOptions): UseInputHistoryReturn {
+export function useInputHistory({ textareaRef, sessionId: inputSessionId }: UseInputHistoryOptions): UseInputHistoryReturn {
   // 构建历史条目：从 branch 的用户消息提取去重文本。
   // mention 附件发送前已展开进文本，原生命令里不存在独立的附件 part。
-  const sessionId = useFocusedSessionId()
+  const focusedSessionId = useFocusedSessionId()
+  const sessionId = inputSessionId === undefined ? focusedSessionId : inputSessionId
   const branch = usePiBranchData(sessionId)
   const userHistory = useMemo((): HistoryEntry[] => {
     const entries: HistoryEntry[] = []

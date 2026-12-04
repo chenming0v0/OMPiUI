@@ -4,12 +4,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, it, type TestContext } from "node:test"
-import type { ImageInput, JsonObject } from "@ompiui/protocol"
+import { validateParams, type ImageInput, type JsonObject } from "@ompiui/protocol"
 import { OmpExtensionUiBridge } from "./omp-extension-ui.js"
 import { OmpRpcSession } from "./omp-session.js"
 import type { OmpRpcFrame } from "./rpc-client.js"
 import { SUBAGENT_OBSERVATION_PREFIX } from "./native-subagent-observation.js"
 import { SESSION_TITLE_FAILURE_PREFIX, SESSION_TITLE_PREFIX } from "./native-session-title.js"
+import { COMMAND_HANDLERS, getCommandCapability, type CommandContext } from "../command-table.js"
 
 
 // Exercise consumer-visible session projection and transitions with a controlled
@@ -89,6 +90,50 @@ async function sessionFixture(t: TestContext) {
     },
   }
 }
+
+it('subagent.steer delivers through native child admission, never the parent prompt or queue', async t => {
+  const { session, rpc, commands } = await sessionFixture(t)
+  const context = { requireRuntime: () => session } as CommandContext
+  const params = { subagentId: 'child', message: '/review this change', sessionFile: 'child.jsonl' }
+  const capability = getCommandCapability('subagent.steer')!
+  assert.equal(capability.queue, 'immediate')
+  assert.notEqual(capability.idempotent, true)
+  validateParams(capability.paramsSchema, params)
+  rpc.onRequest = command => command.type === 'get_subagents'
+    ? { data: { subagents: [{ id: 'sibling', status: 'running', sessionFile: 'sibling.jsonl' }, { id: 'child', status: 'running', sessionFile: 'child.jsonl' }] } }
+    : undefined
+  commands.length = 0
+  await COMMAND_HANDLERS['subagent.steer']!(context, params)
+  assert.deepEqual(commands, [
+    { type: 'get_subagents' },
+    { type: 'steer_subagent', subagentId: 'child', message: '/review this change' },
+  ])
+})
+
+it('subagent.steer preserves native refusals and unsupported RPC errors without retrying any delivery', async t => {
+  const { session, rpc, commands } = await sessionFixture(t)
+  const context = { requireRuntime: () => session } as CommandContext
+  for (const error of ['Subagent not running: child', 'Unknown command: steer_subagent']) {
+    rpc.onRequest = command => command.type === 'steer_subagent' ? { success: false, error } : undefined
+    commands.length = 0
+    await assert.rejects(COMMAND_HANDLERS['subagent.steer']!(context, { subagentId: 'child', message: 'keep this draft' }), { message: error })
+    assert.deepEqual(commands, [{ type: 'steer_subagent', subagentId: 'child', message: 'keep this draft' }])
+  }
+})
+
+it('subagent.steer rejects a stale child tab against fresh native ownership, not cached observations', async t => {
+  const { session, rpc, commands, frame } = await sessionFixture(t)
+  const context = { requireRuntime: () => session } as CommandContext
+  frame({ type: 'subagent_lifecycle', payload: { id: 'child', status: 'started', sessionFile: 'old.jsonl' } })
+  rpc.onRequest = command => command.type === 'get_subagents'
+    ? { data: { subagents: [{ id: 'child', status: 'running', sessionFile: 'replacement.jsonl' }] } }
+    : undefined
+  commands.length = 0
+  await assert.rejects(COMMAND_HANDLERS['subagent.steer']!(context, {
+    subagentId: 'child', message: 'must not reach the replacement', sessionFile: 'old.jsonl',
+  }), { code: 'SESSION_REPLACED' })
+  assert.deepEqual(commands, [{ type: 'get_subagents' }])
+})
 
 it('versions AGENTS, prompts and on-disk skill details independently of the capability registry', async t => {
   const { session, rpc } = await sessionFixture(t)
@@ -628,6 +673,7 @@ describe("OmpRpcSession worktree relocation admission", () => {
       () => session.prompt("draft"),
       () => session.steer("draft"),
       () => session.followUp("draft"),
+      () => session.steerSubagent({ subagentId: 'child', message: 'draft' }),
       () => session.sendQueuedMessage("steering", 0, "queued-id"),
       () => session.abortAndPrompt("draft"),
       () => session.moveSession("another-worktree"),

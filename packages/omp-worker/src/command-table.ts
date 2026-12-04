@@ -343,6 +343,12 @@ const COMMAND_IMPLEMENTATIONS: Record<string, CommandHandler> = {
       fromByte: P.optNumber(p, "fromByte") ?? undefined,
       sync: P.optObject(p, "sync") as import("@ompiui/protocol").SubagentSyncRequest | undefined,
     }),
+  "subagent.steer": async (ctx, p) =>
+    ctx.requireRuntime().steerSubagent({
+      subagentId: P.reqString(p, "subagentId"),
+      message: P.reqString(p, "message"),
+      sessionFile: P.optString(p, "sessionFile") || undefined,
+    }),
   "entries.get": async (ctx, p) =>
     ctx
       .requireRuntime()
