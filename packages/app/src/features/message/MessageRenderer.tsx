@@ -297,7 +297,7 @@ export const MessageRenderer = memo(function MessageRenderer({
     )
   }
   if (item.kind === 'tool_result') {
-    return <ToolPartView execution={item.execution} partKey={item.entryId} compact />
+    return <ToolPartView execution={item.execution} partKey={`tool:${item.execution.call.id}`} compact />
   }
 
   return <PiSystemItemView item={item} />
@@ -544,6 +544,7 @@ const UserMessageView = memo(function UserMessageView({
 }: UserMessageViewProps) {
   const { t } = useTranslation('message')
   const { blocks, entryId } = item
+  const renderKey = item.renderKey ?? entryId
   const { collapseUserMessages, renderUserMarkdown } = useTheme()
   const actionBarClass = useMessageActionBarClass()
 
@@ -572,7 +573,7 @@ const UserMessageView = memo(function UserMessageView({
             text={messageText}
             collapseEnabled={collapseUserMessages}
             renderMarkdown={renderUserMarkdown}
-            messageId={entryId}
+            messageId={renderKey}
           />
         )}
 
@@ -580,7 +581,7 @@ const UserMessageView = memo(function UserMessageView({
         {imageBlocks.length > 0 && (
           <div className="mt-1 flex max-w-full min-w-0 flex-wrap gap-2 justify-end">
             {imageBlocks.map((block, i) => (
-              <HistoryImage key={`${entryId}:img:${i}`} block={block} id={`${entryId}:img:${i}`} />
+              <HistoryImage key={`${renderKey}:img:${i}`} block={block} id={`${renderKey}:img:${i}`} />
             ))}
           </div>
         )}
@@ -661,6 +662,7 @@ const AssistantMessageView = memo(function AssistantMessageView({
   const { t } = useTranslation('message')
   const isStreaming = Boolean(item.isStreaming)
   const { message, blocks } = item
+  const renderKey = item.renderKey ?? item.entryId
   const { stepFinishDisplay, actionsOnLatestAssistantOnly } = useTheme()
   // 分叉/复制：默认只在回合末尾助手消息显示，避免连续多条打断阅读
   // final 位始终显示操作；process/inline 不显示（避免壳内外重复）
@@ -736,7 +738,7 @@ const AssistantMessageView = memo(function AssistantMessageView({
     if (visibleError) {
       return (
         <div className={`flex flex-col ${MSG_SPACING.stack} w-full`}>
-          <MessageErrorView error={visibleError} stateKey={`message:${item.entryId}:error`} />
+          <MessageErrorView error={visibleError} stateKey={`message:${renderKey}:error`} />
         </div>
       )
     }
@@ -752,8 +754,8 @@ const AssistantMessageView = memo(function AssistantMessageView({
           if (renderItem.type === 'tool-group') {
             return (
               <ToolGroup
-                key={`${item.entryId}:tg:${renderItem.firstIndex}`}
-                groupId={item.entryId}
+                key={`${renderKey}:tg:${renderItem.executions[0].call.id}`}
+                groupId={renderKey}
                 executions={renderItem.executions}
                 isStreaming={isStreaming}
                 modelLabel={modelLabel}
@@ -765,18 +767,18 @@ const AssistantMessageView = memo(function AssistantMessageView({
           switch (block.type) {
             case 'text':
               return (
-                <TextPartView key={`${item.entryId}:${renderItem.blockIndex}`} part={block} isStreaming={isStreaming} />
+                <TextPartView key={`${renderKey}:${renderItem.blockIndex}`} part={block} isStreaming={isStreaming} />
               )
             case 'image':
-              return <HistoryImage key={`${item.entryId}:${renderItem.blockIndex}`} block={block} id={`${item.entryId}:${renderItem.blockIndex}`} />
+              return <HistoryImage key={`${renderKey}:${renderItem.blockIndex}`} block={block} id={`${renderKey}:${renderItem.blockIndex}`} />
             case 'thinking': {
               const thinkingDone = endedReasoningIndexes.has(renderItem.blockIndex)
               return (
                 <ReasoningPartView
-                  key={`${item.renderKey ?? item.entryId}:${renderItem.blockIndex}`}
+                  key={`${renderKey}:${renderItem.blockIndex}`}
                   part={block}
                   entryId={item.entryId}
-                  partKey={`${item.renderKey ?? item.entryId}:${renderItem.blockIndex}`}
+                  partKey={`${renderKey}:${renderItem.blockIndex}`}
                   blockIndex={renderItem.blockIndex}
                   isStreaming={isStreaming && !thinkingDone}
                 />
@@ -789,7 +791,7 @@ const AssistantMessageView = memo(function AssistantMessageView({
       </div>
 
       {/* Message-level error：过程壳内不重复挂错误 */}
-      {visibleError && <MessageErrorView error={visibleError} stateKey={`message:${item.entryId}:error`} />}
+      {visibleError && <MessageErrorView error={visibleError} stateKey={`message:${renderKey}:error`} />}
 
       {processContentScope !== 'process' &&
         processContentScope !== 'inline' &&
@@ -818,7 +820,7 @@ type PiContentBlock = PiAssistantMessageItem['blocks'][number]
 
 type RenderItem =
   | { type: 'single'; block: PiContentBlock; blockIndex: number }
-  | { type: 'tool-group'; executions: PiToolExecution[]; firstIndex: number }
+  | { type: 'tool-group'; executions: PiToolExecution[] }
 
 /**
  * Group assistant content blocks for rendering: consecutive tool calls
@@ -828,11 +830,10 @@ type RenderItem =
 function groupBlocksForRender(item: PiAssistantMessageItem): RenderItem[] {
   const result: RenderItem[] = []
   let executions: PiToolExecution[] = []
-  let firstIndex = 0
 
   const flushToolGroup = () => {
     if (executions.length === 0) return
-    result.push({ type: 'tool-group', executions, firstIndex })
+    result.push({ type: 'tool-group', executions })
     executions = []
   }
 
@@ -841,7 +842,6 @@ function groupBlocksForRender(item: PiAssistantMessageItem): RenderItem[] {
     if (block.type === 'thinking' && !block.thinking.trim()) return
     if (block.type === 'text' && !block.text.trim()) return
     if (block.type === 'toolCall') {
-      if (executions.length === 0) firstIndex = index
       executions.push({
         ...item.toolExecutions?.[block.id],
         call: block,

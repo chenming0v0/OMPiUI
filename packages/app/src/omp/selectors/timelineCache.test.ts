@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach } from 'vitest'
 import { selectPiTimelineItemsCached, clearPiTimelineItemCache } from './timelineCache'
 import { getToolExecutionStatus, type PiBranchPage, type PiTimelineItem, type PiAssistantMessageItem } from '../domain/index.js'
 import type { SessionMessageEntry } from '../vendor/pi-coding-agent'
+import { mergeLatestBranchPage } from '../branchMerge'
 
 function rawEntry(id: string, timestamp = 1, role: 'user' | 'assistant' = 'user'): SessionMessageEntry {
   return {
@@ -99,6 +100,34 @@ describe('selectPiTimelineItemsCached streaming (items identity)', () => {
     expect(next.slice(1)).toEqual(previous)
     expect(next[1]).toBe(previous[0])
     expect(next[2]).toBe(previous[1])
+  })
+
+  it('reuses unchanged rows after a JSON full snapshot and updates changed output without losing error or attachments', () => {
+    const owner = rawEntry('tool-owner', 3, 'assistant')
+    if (owner.message.role !== 'assistant') throw new Error('Expected assistant fixture')
+    owner.message.content = [{ type: 'toolCall', id: 'read-1', name: 'read', arguments: { path: 'log.txt' } }]
+    const result: SessionMessageEntry = {
+      type: 'message', id: 'result', parentId: owner.id, timestamp: new Date(4).toISOString(),
+      message: { role: 'toolResult', toolCallId: 'read-1', toolName: 'read',
+        content: [{ type: 'text', text: 'log line\n'.repeat(6000) }], isError: false, timestamp: 4 },
+    }
+    const initial = branch([user1, owner, result])
+    const before = selectPiTimelineItemsCached('snapshot-session', initial)
+    const snapshot = mergeLatestBranchPage(initial, JSON.parse(JSON.stringify(initial)))
+    const after = selectPiTimelineItemsCached('snapshot-session', snapshot)
+    expect(snapshot.items).toBe(initial.items)
+    expect(after[0]).toBe(before[0])
+    expect(after[1]).toBe(before[1])
+
+    const changed = JSON.parse(JSON.stringify(snapshot)) as PiBranchPage
+    changed.items[2] = { ...result, message: { role: 'toolResult', toolCallId: 'read-1', toolName: 'read',
+      content: [{ type: 'text', text: 'read failed' }, { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' }],
+      isError: true, timestamp: 4 } }
+    const updated = selectPiTimelineItemsCached('snapshot-session', mergeLatestBranchPage(snapshot, changed))
+    expect(updated[0]).toBe(before[0])
+    expect(updated[1]).not.toBe(before[1])
+    expect(updated).toHaveLength(2)
+    expect(updated[1]).toMatchObject({ toolResults: { 'read-1': (changed.items[2] as SessionMessageEntry).message } })
   })
 
   it('replaces only the assistant whose tool result was added', () => {
