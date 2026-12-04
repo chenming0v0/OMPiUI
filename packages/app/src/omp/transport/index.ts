@@ -297,6 +297,7 @@ const SHARED_HOST_READS: Partial<Record<keyof HostCommandParams, true>> = {
   'git.fileDiff': true,
   'files.list': true,
   'files.read': true,
+  'files.readImage': true,
   'files.revisions': true,
   'files.searchName': true,
   'files.searchText': true,
