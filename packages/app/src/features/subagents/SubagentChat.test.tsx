@@ -98,7 +98,8 @@ describe('subagent conversation', () => {
     fireEvent.compositionEnd(editor)
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
     await waitFor(() => expect(editor).toHaveValue(''))
-    expect(mocks.send).toHaveBeenCalledWith(mocks.childId, '继续检查', undefined, 'steer')
+    // 投递方式由 InputBox 按能力选：跟随回复开启时默认 followUp，只有明确选 steer 才插话。
+    expect(mocks.send).toHaveBeenCalledWith(mocks.childId, '继续检查', undefined, 'followUp')
     expect(mocks.steer).not.toHaveBeenCalled()
   })
 })
