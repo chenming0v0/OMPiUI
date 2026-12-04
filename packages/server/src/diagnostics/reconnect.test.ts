@@ -224,14 +224,20 @@ test("invalid diagnostics retain requested close metadata separately from the so
       const [code, reason] = await closed;
       assert.equal(code, terminate ? 1006 : 1008);
       if (!terminate) assert.equal(String(reason), "invalid diagnostic frame");
-      await waitFor(() => records.some((record) => record.event === "connection.closed"));
       const requested = records.filter((record) => record.event === "connection.close_requested");
       assert.equal(requested.length, 1);
       assert.equal(requested[0].fields.code, 1008);
       assert.equal(requested[0].fields.reason, "invalid diagnostic frame");
       assert.equal(requested[0].fields.clientId, "page-invalid");
       assert.deepEqual(requested[0].fields.sessionIds, ["s1"]);
-      const final = records.find((record) => record.event === "connection.closed")!;
+      // 上一个用例的连接可能在 mock 换成当前数组之后才补记 close，按 connectionId 取本连接的终态。
+      const connectionId = requested[0].fields.connectionId;
+      await waitFor(() => records.some((record) =>
+        record.event === "connection.closed" && record.fields.connectionId === connectionId,
+      ));
+      const final = records.find((record) =>
+        record.event === "connection.closed" && record.fields.connectionId === connectionId,
+      )!;
       assert.equal(final.fields.connectionId, requested[0].fields.connectionId);
       assert.equal(final.fields.code, code);
       assert.equal(final.fields.reason, terminate ? "abnormal_disconnect" : "socket_closed");

@@ -48,12 +48,22 @@ function fixture(t: TestContext) {
   writeFileSync(path.join(binDir, "omp"), "#!/bin/sh\nexit 99\n")
   const keys = ["OMPI_OMP_BIN", "OMP_AGENT_DIR", "PI_CODING_AGENT_DIR", "OMPI_TEST_ROLES_FILE", "PATH"]
   const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]))
-  t.after(() => {
+  t.after(async () => {
     for (const key of keys) {
       if (previous[key] === undefined) delete process.env[key]
       else process.env[key] = previous[key]
     }
-    rmSync(root, { recursive: true, force: true })
+    // 刚退出的子进程可能短暂锁住临时目录；重试清理，避免把成功的用例误报成失败。
+    for (let attempt = 0; ; attempt++) {
+      try {
+        rmSync(root, { recursive: true, force: true })
+        return
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (attempt >= 10 || code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY") throw error
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+    }
   })
   writeFileSync(script, `#!/usr/bin/env node
 import { readFileSync, writeFileSync } from "node:fs";

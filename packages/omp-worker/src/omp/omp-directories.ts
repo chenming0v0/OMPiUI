@@ -52,9 +52,13 @@ export function nativeOmpSessionsRoot(): string {
 
 /** 对齐 OMP 18.x session-paths 的真实路径及 home/tmp/绝对路径编码；只计算，不迁移。 */
 export function nativeOmpSessionDirectory(cwd: string, ompVersion: string = OMP_SDK_VERSION): string {
-  const canonical = (value: string) => existsSync(value) ? realpathSync(value) : path.resolve(value)
-  // OMP 18.4.0 起只展开工作目录的 Windows 短路径；home/tmp 仍按原拼写分类。
-  const resolved = process.platform === "win32" && compareOmpVersions(ompVersion, "18.4.0") >= 0 && existsSync(cwd)
+  // OMP 19.4.1 起 home/tmp 和工作目录一样按展开 8.3 短路径后的真实路径比较(上游 #21127/#21129)，
+  // 此前 home/tmp 保留原拼写，只有工作目录展开。
+  const expandAll = process.platform === "win32" && compareOmpVersions(ompVersion, "19.4.1") >= 0
+  const canonical = (value: string) => !existsSync(value)
+    ? path.resolve(value)
+    : expandAll ? realpathSync.native(value) : realpathSync(value)
+  const resolved = process.platform === "win32" && !expandAll && compareOmpVersions(ompVersion, "18.4.0") >= 0 && existsSync(cwd)
     ? realpathSync.native(cwd)
     : canonical(cwd)
   const roots: Array<readonly [string, string]> = [[homedir(), "-"], [tmpdir(), "-tmp"]]
