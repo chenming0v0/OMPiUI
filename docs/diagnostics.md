@@ -70,6 +70,8 @@ npm run diagnostics -- --session <sessionId> --out diagnostic-report.jsonl
 
 - `connection.closed → connection.opened → connection.subscribed`：
   浏览器断线或刷新；仅断线不应该导致 Agent 中止。
+- `connection.close_requested`：服务端主动关闭事件连接时记录请求的 `code` 和固定 `reason`；
+  用 `connectionId` 关联后续 `connection.closed`，后者的 `code` 是最终 socket 结果，可能仍为 `1006`。
 - `browser.connected.navigation=reload`：页面自报刷新，不是服务端推测。
 - `connection.resync`：事件游标缺失、过期或服务端批次变化，需要重新加载。
 - `browser.state` 与 `session.activity`：对比浏览器拿到的状态与后端活动状态。
