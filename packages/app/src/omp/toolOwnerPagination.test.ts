@@ -10,7 +10,7 @@ import * as transport from './transport'
 const calls = ['todo', 'read', 'read', 'read', 'bash'].map((name, index) => ({
   type: 'toolCall' as const, id: `call-${index}`, name, arguments: { path: `file-${index}.txt` },
 }))
-const owner: SessionMessageEntry = {
+const owner = {
   id: '5755a190', type: 'message', parentId: null, timestamp: '2026-12-04T15:00:00Z',
   message: {
     role: 'assistant', content: [{ type: 'text', text: 'Inspecting the files' }, ...calls],
@@ -18,7 +18,7 @@ const owner: SessionMessageEntry = {
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
   },
-}
+} satisfies SessionMessageEntry
 const results: SessionMessageEntry[] = calls.map((call, index) => ({
   id: `result-${index}`, type: 'message', parentId: index ? `result-${index - 1}` : owner.id,
   timestamp: '2026-12-04T15:00:01Z',
