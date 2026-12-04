@@ -34,5 +34,8 @@ export async function hydrateEntryContent(page: PiBranchPage, read: ReadChunk, s
     items.push(restored as unknown as PiBranchPage['items'][number])
     changed = true
   }
-  return changed ? { ...page, items } : page
+  const toolOwners = page.toolOwners?.some(owner => 'contentRef' in owner)
+    ? (await hydrateEntryContent({ ...page, items: page.toolOwners, toolOwners: undefined }, read, signal)).items
+    : page.toolOwners
+  return changed || toolOwners !== page.toolOwners ? { ...page, items: changed ? items : page.items, toolOwners } : page
 }

@@ -50,12 +50,44 @@ describe('mergeLatestBranchPage', () => {
     expect(mergeLatestBranchPage(current, latest)).toBe(latest)
   })
 
+
+  it.each([false, true])('retains loaded owners on a proven full-page fallback (windowed=%s)', historyWindowed => {
+    const current = page(['owner', 'result-a', 'result-b'], {
+      syncCursor: 'base', hasMore: true, beforeCursor: 'old-edge',
+      client: { historyWindowed }, stableEntryIds: { owner: 'live-owner' },
+    })
+    const latest = page(['result-b', 'result-c'], {
+      head: { ...current.head, epoch: 'appended-epoch' },
+      continuationFrom: 'base', syncCursor: 'next', beforeCursor: 'renewed-edge', hasMore: true,
+    })
+    const merged = mergeLatestBranchPage(current, latest)
+    expect(merged.items.map(item => item.id)).toEqual(['owner', 'result-a', 'result-b', 'result-c'])
+    expect(merged.items[0]).toBe(current.items[0])
+    expect(merged.client?.stableEntryIds?.owner).toBe('live-owner')
+    expect(merged.beforeCursor).toBe('renewed-edge')
+    expect(merged.syncCursor).toBe('next')
+  })
+
+  it('invalidates paged owners and live evidence on a real rewrite even with overlapping IDs', () => {
+    const current = page(['owner', 'a', 'b'], {
+      syncCursor: 'base', client: { historyWindowed: true, toolExecutions: { old: { isRunning: true } } },
+      checkpoint: { position: { epoch: 'events', sequence: 10 } },
+    })
+    const latest = page(['a', 'b'], {
+      head: { ...current.head, epoch: 'rewritten' },
+      continuationFrom: 'different-base', checkpoint: { position: { epoch: 'events', sequence: 11 } },
+    })
+    expect(mergeLatestBranchPage(current, latest)).toBe(latest)
+    expect(mergeLatestBranchPage(current, latest).client).toBeUndefined()
+  })
   it('replaces items when no pagination history exists', () => {
     const current = page(['a', 'b'])
     const latest = page(['a', 'b', 'c'])
     const merged = mergeLatestBranchPage(current, latest)
     expect(merged.items.map(i => i.id)).toEqual(['a', 'b', 'c'])
-    expect(merged).toBe(latest)
+    expect(merged.items[0]).toBe(current.items[0])
+    expect(merged.items[1]).toBe(current.items[1])
+    expect(merged.items[2]).toBe(latest.items[2])
   })
 
   it('prepends older paginated items and keeps local cursor', () => {

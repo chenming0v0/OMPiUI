@@ -11,12 +11,15 @@ import {
   entriesPageFromEntries,
   projectEntryAttachments,
 } from "./pagination.js";
+import { pageToolMetadata, pageToolOwnerSources } from "./tool-owners.js";
+import { entryContentReference } from "./entry-content.js";
 
 type PageOptions = BranchSyncRequest & {
   cursor?: string;
   limit: number;
   maxBytes: number;
   checkpoint?: BranchCheckpoint;
+  stableEntryIds?: Record<string, string>;
 };
 
 /** 原生历史可追加或原地清理；条目对象替换后自动退回完整分页。 */
@@ -74,11 +77,21 @@ export class BranchPageReader<T extends { id: string }> {
     syncCursor ??= randomUUID();
 
     if (canAppend && entries.length - previous.length <= options.limit) {
+      const added = entries.slice(previous.length);
+      const metadata = pageToolMetadata(
+        new Set(added.map(entry => entry.id)),
+        pageToolOwnerSources(entries, previous.length, entries.length, serialize),
+        source => {
+          const owner = projectEntryAttachments(source, head);
+          return Buffer.byteLength(JSON.stringify(owner)) > options.maxBytes / 4
+            ? entryContentReference(source, owner) : owner;
+        },
+        options.stableEntryIds,
+      );
       const page: EntriesPage = {
         head,
-        items: entries
-          .slice(previous.length)
-          .map((entry) => projectEntryAttachments(serialize(entry), head)),
+        items: added.map((entry) => projectEntryAttachments(serialize(entry), head)),
+        ...metadata,
         checkpoint: options.checkpoint,
         beforeCursor:
           before > 0 ? beforeEntryCursor(head, entries[before]!.id) : undefined,
@@ -92,17 +105,27 @@ export class BranchPageReader<T extends { id: string }> {
       }
     }
 
-    // 将同步标识计入字节上限；超限时沿用原分页的限制和错误语义。
-    const overhead =
-      Buffer.byteLength(JSON.stringify({ syncCursor }), "utf8") - 1;
+    // A full fallback still proves append continuity, but may not overlap the client.
+    const continuationFrom = canAppend ? options.syncCursor : undefined;
+    const envelope = { syncCursor, continuationFrom };
+    const renewedCursor = canAppend && before > 0
+      ? beforeEntryCursor(head, entries[before]!.id) : undefined;
+    const overhead = Buffer.byteLength(JSON.stringify(envelope), "utf8") - 1 +
+      (renewedCursor ? Buffer.byteLength(JSON.stringify({ beforeCursor: renewedCursor }), "utf8") : 0);
     const page = entriesPageFromEntries(
       head,
       entries,
       { ...options, maxBytes: options.maxBytes - overhead },
       serialize,
     );
+    // Only a contiguous fallback can preserve the client's older history window.
+    if (canAppend && previous.length && page.items.some(item => item.id === previous.at(-1)!.id) &&
+      entries.findIndex(entry => entry.id === page.items[0]?.id) > before) {
+      page.beforeCursor = renewedCursor;
+      page.hasMore = before > 0;
+    }
     this.remember(syncCursor, entries);
-    return { ...page, syncCursor };
+    return { ...page, ...envelope };
   }
 
   private remember(cursor: string, entries: readonly T[]): void {

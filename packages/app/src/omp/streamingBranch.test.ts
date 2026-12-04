@@ -18,7 +18,7 @@ function branch(completed = false): PiBranchPage {
   return {
     head: {
       sdkVersion: 'test', revision: completed ? 2 : 1, header: null,
-      leafId: completed ? 'result' : 'call', entryCount: completed ? 2 : 1, epoch: completed ? 'history:2' : 'history:1',
+      leafId: completed ? 'result' : 'call', entryCount: completed ? 2 : 1, epoch: 'history:1',
     },
     items: [
       {

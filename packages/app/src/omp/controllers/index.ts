@@ -486,6 +486,7 @@ export async function loadMorePiBranchEntries(sessionId: string, signal?: AbortS
   const currentHistory = () => {
     const latest = piBranchStore.getData(sessionId)
     return serverStore.getActiveServerGeneration() === serverGeneration && latest &&
+      latest.head.epoch === currentBranch.head.epoch &&
       currentBranch.items.every((entry, index) => latest.items[index]?.id === entry.id)
   }
   const unsubscribe = piBranchStore.subscribe(() => {
@@ -511,9 +512,15 @@ export async function loadMorePiBranchEntries(sessionId: string, signal?: AbortS
     if (
       serverStore.getActiveServerGeneration() !== serverGeneration ||
       !latest ||
+      latest.head.epoch !== currentBranch.head.epoch ||
       !currentBranch.items.every((entry, index) => latest.items[index]?.id === entry.id)
     )
       return
+
+    if (olderPage.head.epoch !== latest.head.epoch) {
+      await refreshPiBranch(sessionId, signal)
+      return
+    }
 
     // Prepend older items; keep latest head/hasMore/cursor from the new page
     piBranchStore.setData(
@@ -525,6 +532,9 @@ export async function loadMorePiBranchEntries(sessionId: string, signal?: AbortS
           syncCursor: latest.syncCursor,
           checkpoint: latest.checkpoint,
           client: latest.client,
+          stableEntryIds: { ...olderPage.stableEntryIds, ...latest.stableEntryIds },
+          toolOwners: [...new Map([...(olderPage.toolOwners ?? []), ...(latest.toolOwners ?? [])].map(entry => [entry.id, entry])).values()],
+          toolResultOwners: { ...olderPage.toolResultOwners, ...latest.toolResultOwners },
           items: [...olderPage.items, ...latest.items],
         },
         true,

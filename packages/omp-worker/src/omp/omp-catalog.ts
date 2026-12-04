@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   existsSync,
   promises as fs,
@@ -218,6 +219,7 @@ type DiskBranchCache = {
   entries: readonly DiskBranchEntry[];
   reader: BranchPageReader<DiskBranchEntry>;
   allEntries: JsonObject[];
+  historyEpoch: string;
 };
 
 function sessionSummaryScan(filePath: string, cached?: SessionSummarySnapshot) {
@@ -665,13 +667,17 @@ export class OmpCatalog implements CatalogProvider {
         addedEntries[index]!.id = `${snapshot.summary.id}:${firstIndex + index}`;
       const previousEntries = reset ? [] : previous?.allEntries ?? [];
       const allEntries = previousEntries.concat(addedEntries);
+      const branchEntries = activeBranchFromEntries(allEntries).filter(
+        (entry): entry is DiskBranchEntry => typeof entry.id === "string",
+      );
+      const extendsBranch = !reset && previous && previous.entries.length <= branchEntries.length &&
+        previous.entries.every((entry, index) => entry === branchEntries[index]);
       cache = {
         snapshot,
         allEntries,
-        entries: activeBranchFromEntries(allEntries).filter(
-          (entry): entry is DiskBranchEntry => typeof entry.id === "string",
-        ),
-        reader: reset ? new BranchPageReader() : previous?.reader ?? new BranchPageReader(),
+        entries: branchEntries,
+        historyEpoch: extendsBranch ? previous.historyEpoch : randomUUID(),
+        reader: extendsBranch ? previous.reader : new BranchPageReader(),
       };
       rememberSummary(snapshot);
     } else {
@@ -722,7 +728,7 @@ export class OmpCatalog implements CatalogProvider {
             : null,
         entryCount: entries.length,
       },
-      [summary.id, summary.path],
+      [summary.id, summary.path, cache.historyEpoch],
     );
     const page = stateOnly
       ? undefined

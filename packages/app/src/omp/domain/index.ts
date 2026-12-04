@@ -163,6 +163,7 @@ export type PiAssistantMessageItem = {
 export type PiToolResultItem = {
   kind: 'tool_result'
   entryId: string
+  renderKey?: string
   timestamp: number
   rawEntry?: SessionEntry
   execution: PiToolExecution
@@ -171,6 +172,7 @@ export type PiToolResultItem = {
 export type PiBashExecutionItem = {
   kind: 'bash_execution'
   entryId: string
+  renderKey?: string
   timestamp: number
   rawEntry: SessionEntry
   message: BashExecutionMessage
@@ -184,6 +186,7 @@ export type PiBashExecutionItem = {
 export type PiBashExecutionGroupItem = {
   kind: 'bash_execution_group'
   entryId: string
+  renderKey?: string
   timestamp: number
   items: PiBashExecutionItem[]
 }
@@ -235,6 +238,7 @@ export function getToolExecutionStatus(execution: PiToolExecution): 'pending' | 
 export type PiCompactionItem = {
   kind: 'compaction'
   entryId: string
+  renderKey?: string
   timestamp: number
   rawEntry: SessionEntry
   summary: string
@@ -249,6 +253,7 @@ export type PiCompactionItem = {
 export type PiBranchSummaryItem = {
   kind: 'branch_summary'
   entryId: string
+  renderKey?: string
   timestamp: number
   rawEntry: SessionEntry
   summary: string
@@ -259,6 +264,7 @@ export type PiBranchSummaryItem = {
 export type PiCustomMessageItem = {
   kind: 'custom_message'
   entryId: string
+  renderKey?: string
   timestamp: number
   rawEntry: SessionEntry
   customType: string
@@ -277,6 +283,7 @@ export type PiCustomMessageItem = {
 export type PiModeChangeItem = {
   kind: 'mode_change'
   entryId: string
+  renderKey?: string
   timestamp: number
   rawEntry: SessionEntry
   mode: string
@@ -286,6 +293,7 @@ export type PiModeChangeItem = {
 export type PiUnknownItem = {
   kind: 'unknown'
   entryId: string
+  renderKey?: string
   timestamp: number
   rawEntry: SessionEntry
   entryType: string
@@ -471,8 +479,9 @@ export type PiPackageUpdate = {
  */
 export type PiLiveMessage = Omit<LiveMessage, 'message'> & { message: AgentMessage }
 export type PiBranchCheckpoint = Omit<BranchCheckpoint, 'liveMessage'> & { liveMessage?: PiLiveMessage }
-export type PiBranchPage = Omit<EntriesPage, 'items' | 'checkpoint'> & {
+export type PiBranchPage = Omit<EntriesPage, 'items' | 'checkpoint' | 'toolOwners'> & {
   items: SessionEntry[]
+  toolOwners?: SessionEntry[]
   checkpoint?: PiBranchCheckpoint
   client?: {
     stableEntryIds?: Record<string, string>

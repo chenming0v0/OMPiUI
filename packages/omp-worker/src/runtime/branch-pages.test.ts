@@ -54,6 +54,7 @@ describe("incremental branch pages", () => {
       const changed = change(entries)
       const result = reader.read(head(changed), changed, { ...options, ...sync(full) }, identity)
       assert.equal(result.deltaFrom, undefined)
+      assert.equal(result.continuationFrom, undefined)
       assert.deepEqual(result.items, changed)
     }
     const reader = new BranchPageReader<ReturnType<typeof entry>>()
@@ -87,6 +88,7 @@ describe("incremental branch pages", () => {
     for (const limits of [{ limit: 1, maxBytes: 10000 }, { limit: 100, maxBytes: 3000 }]) {
       const page = reader.read(head(entries), entries, { ...limits, ...sync(full) }, identity)
       assert.equal(page.deltaFrom, undefined)
+      assert.equal(page.continuationFrom, full.syncCursor)
       assert.deepEqual(page.items.map(item => item.id), ["c"])
       assert.ok(Buffer.byteLength(JSON.stringify(page)) <= limits.maxBytes)
     }
@@ -104,5 +106,21 @@ describe("incremental branch pages", () => {
     assert.equal(delta.deltaFrom, full.syncCursor)
     assert.deepEqual(delta.items, entries)
     assert.deepEqual(delta.checkpoint, checkpoint)
+  })
+
+  it("renews a proven full fallback cursor when referenced append data still overlaps the old leaf", () => {
+    const reader = new BranchPageReader<JsonObject & { id: string }>()
+    const entries = [entry("a"), entry("b", "old output".repeat(12000)), entry("c", "c".repeat(20000))]
+    const first = reader.read(head(entries), entries, { limit: 1, maxBytes: 128 * 1024 }, identity)
+    entries.push(entry("d", "new output".repeat(20000)))
+    const fallback = reader.read(head(entries), entries, { limit: 100, maxBytes: 128 * 1024,
+      syncCursor: first.syncCursor, beforeId: "b" }, identity)
+    assert.equal(fallback.deltaFrom, undefined)
+    assert.equal(fallback.continuationFrom, first.syncCursor)
+    assert.ok(fallback.items.some(item => item.id === "c"))
+    assert.ok(Buffer.byteLength(JSON.stringify(fallback)) <= 128 * 1024)
+    assert.ok(fallback.beforeCursor)
+    const older = reader.read(head(entries), entries, { ...options, cursor: fallback.beforeCursor }, identity)
+    assert.equal(older.items.at(-1)?.id, "a")
   })
 })
