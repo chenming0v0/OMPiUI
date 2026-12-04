@@ -862,6 +862,13 @@ export class OmpRpcSession implements SessionRuntime {
         break;
       }
       case "compaction_end": {
+        if (!frame.aborted && !frame.errorMessage && !frame.notice) {
+          // Native compaction may rewrite existing IDs before appending its marker.
+          this.historyGeneration += 1;
+          this.entriesSeeded = false;
+          this.pruningRevision = undefined;
+          this.branchPages.clear();
+        }
         this.compactionShadow = {
           ...this.compactionShadow,
           operation: { type: "none" },
@@ -1110,7 +1117,13 @@ export class OmpRpcSession implements SessionRuntime {
       }
       this.stableEntryAliases.observe(this.sessionId, this.entries as unknown as JsonObject[]);
       if (typeof data.leafId === "string" || data.leafId === null) {
+        const previousLeaf = this.leafId;
         this.leafId = data.leafId as string | null;
+        if (previousLeaf && previousLeaf !== this.leafId &&
+          !this.branchEntries().some(entry => entry.id === previousLeaf)) {
+          this.entryContentRevision += 1;
+          this.branchPages.clear();
+        }
       }
       // A queue can be drained before its native message reaches get_entries.
       // Resolve native identity only after history sync, and retain the display
@@ -1130,6 +1143,7 @@ export class OmpRpcSession implements SessionRuntime {
         this.entriesSeeded = false;
         this.entries = [];
         this.pruningRevision = undefined;
+        this.entryContentRevision += 1;
         this.branchPages.clear();
         await this.doSyncEntries();
         return;
@@ -1200,7 +1214,7 @@ export class OmpRpcSession implements SessionRuntime {
         leafId: this.leafId,
         entryCount: this.entries.length,
       },
-      [this.sessionId, header, this.entries.length],
+      [this.sessionId, this.eventEpoch, this.historyGeneration, this.entryContentRevision],
     );
   }
 
@@ -1249,10 +1263,10 @@ export class OmpRpcSession implements SessionRuntime {
     const page = this.branchPages.read(
       this.getHead(),
       this.branchEntries(),
-      { cursor, limit, maxBytes, checkpoint, ...sync },
+      { cursor, limit, maxBytes, checkpoint, ...sync, stableEntryIds: this.stableEntryAliases.snapshot(this.sessionId) },
       (entry) => entry as unknown as JsonObject,
     );
-    return { ...page, stableEntryIds: this.stableEntryAliases.snapshot(this.sessionId) };
+    return page;
   }
 
   async getEntryContent(entryId: string, offset = 0, etag?: string): Promise<JsonObject> {

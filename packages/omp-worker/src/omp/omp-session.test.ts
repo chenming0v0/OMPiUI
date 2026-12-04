@@ -202,6 +202,39 @@ it('branch pages expose verified stable native aliases after live assistant pers
   assert.equal(persisted.items[0]?.id, 'native-assistant', 'official ID is never replaced by display ID')
 })
 
+it('keeps append and title epochs stable, invalidates navigation and compaction, and pages owner aliases within budget', async t => {
+  const f = await sessionFixture(t)
+  const message: JsonObject = { role: 'assistant', timestamp: 1770000000001, content: [
+    { type: 'toolCall', id: 'call-owner', name: 'read', arguments: { path: 'source.ts' } },
+  ] }
+  f.frame({ type: 'message_start', messageId: 'live-owner', message })
+  f.entries.push({ id: 'native-owner', type: 'message', parentId: null, message })
+  f.frame({ type: 'message_end', messageId: 'live-owner', message })
+  const first = await f.session.getBranchPage(undefined, 100, 128 * 1024)
+  f.entries.push({ id: 'native-result', type: 'message', parentId: 'native-owner', message: {
+    role: 'toolResult', toolCallId: 'call-owner', toolName: 'read', content: [{ type: 'text', text: 'output' }],
+  } })
+  f.frame({ type: 'message_end', message: { role: 'toolResult', toolCallId: 'call-owner', content: [] } })
+  const appended = await f.session.getBranchPage(undefined, 1, 128 * 1024)
+  assert.equal(appended.head.epoch, first.head.epoch)
+  assert.equal(appended.toolOwners?.[0]?.id, 'native-owner')
+  assert.deepEqual(appended.stableEntryIds, { 'native-owner': 'live-owner' })
+  assert.equal(appended.toolResultOwners?.['native-result'], 'native-owner')
+  assert.ok(Buffer.byteLength(JSON.stringify(appended)) <= 128 * 1024)
+  // Test-only access to the native projection's private display field.
+  const projection = f.session as unknown as { sessionName: string }
+  projection.sessionName = 'new title'
+  assert.equal(f.session.getHead().epoch, appended.head.epoch)
+  f.native.leafId = 'native-owner'
+  f.frame({ type: 'message_end', message: { role: 'user', content: 'navigation' } })
+  const navigated = await f.session.getBranchPage(undefined, 100, 128 * 1024)
+  assert.notEqual(navigated.head.epoch, appended.head.epoch)
+  f.frame({ type: 'auto_compaction_end', aborted: false })
+  const compacted = await f.session.getBranchPage(undefined, 100, 128 * 1024)
+  assert.notEqual(compacted.head.epoch, navigated.head.epoch)
+  assert.ok(f.commands.filter(command => command.type === 'get_entries').at(-1)?.since === undefined)
+})
+
 it('returns the latest ordinary tool output in state and drops it at terminal boundaries', async t => {
   const { session, frame } = await sessionFixture(t)
   const update = (toolCallId: string, text: string, pty = false) => frame({
@@ -473,6 +506,8 @@ describe("OmpRpcSession context maintenance", () => {
     assert.ok(session.getHead().revision > revision)
     const after = await session.getBranchPage(undefined, 100, 100000, { syncCursor: before.syncCursor, beforeId: "read-result" })
     assert.equal(after.deltaFrom, undefined)
+    assert.equal(after.continuationFrom, undefined)
+    assert.notEqual(after.head.epoch, before.head.epoch)
     assert.match(JSON.stringify(before), /stale file body/)
     assert.doesNotMatch(JSON.stringify(after), /stale file body/)
     assert.match(JSON.stringify(after), /Superseded read/)

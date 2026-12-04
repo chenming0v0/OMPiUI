@@ -143,5 +143,19 @@ try {
   await run(compiled, [], environment("compiled"))
   console.info(`PASS: relocated ${manifest.platform}/${manifest.arch} release resource, official OMP ${manifest.version}, private Bun ${manifest.bunVersion}; no global OMP/npm/Bun lookup`)
 } finally {
-  rmSync(root, { recursive: true, force: true })
+  // 刚退出的 OMP 子进程在 Windows 上还会短暂持有原生模块；清理不属于验收结论，
+  // 重试后仍失败只提示，不把已通过的断言判成失败。
+  for (let attempt = 0, removed = false; !removed; attempt += 1) {
+    try {
+      rmSync(root, { recursive: true, force: true })
+      removed = true
+    } catch (error) {
+      const retryable = error?.code === "EBUSY" || error?.code === "EPERM" || error?.code === "ENOTEMPTY"
+      if (!retryable || attempt >= 10) {
+        console.warn(`WARN: kept temporary verification directory ${root}: ${error?.message ?? error}`)
+        break
+      }
+      await new Promise(resolve => setTimeout(resolve, 200))
+    }
+  }
 }

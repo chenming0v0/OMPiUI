@@ -7,6 +7,7 @@ import {
   eventStreamKey,
   PROTOCOL_VERSION,
   type EventClientMessage,
+  type BrowserDiagnosticMessage,
   type EventCursor,
   type EventEnvelope,
   type EventServerMessage,
@@ -53,6 +54,7 @@ const MAX_MESSAGE_BYTES = 1024 * 1024;
 const MAX_OUTBOUND_MESSAGE_BYTES = 4 * 1024 * 1024;
 const sendBudget = new WebSocketSendBudget<WebSocket>();
 const discardConnectionQueues = new WeakMap<WebSocket, () => void>();
+const connectionCloseReporters = new WeakMap<WebSocket, (code: number, reason: string) => void>();
 const deliveryTimers = new WeakMap<WebSocket, { pending: number; timer: NodeJS.Timeout }>();
 const subscribeGlobalBudget = new RateBudget(240, 120);
 const ingressGlobalFrames = new RateBudget(4096, 2048);
@@ -471,6 +473,11 @@ function attachConnection(
   };
   discardConnectionQueues.set(ws, cleanup);
   diagnostics.record("connection.opened", { connectionId });
+  connectionCloseReporters.set(ws, (code, reason) => {
+    diagnostics.record("connection.close_requested", {
+      connectionId, clientId, sessionIds, code, reason,
+    }, "warn");
+  });
   ws.on("error", (error) => diagnostics.record("connection.error", {
     connectionId, clientId, sessionIds, errorCode: diagnosticErrorCode(error),
   }, "warn"));
@@ -537,6 +544,7 @@ function attachConnection(
   });
   ws.on("close", (code: number) => {
     cleanup();
+    connectionCloseReporters.delete(ws);
     diagnostics.record("connection.closed", {
       connectionId, clientId, sessionIds, code,
       durationMs: Math.round(performance.now() - started),
@@ -564,10 +572,10 @@ function readSubscription(message: Extract<EventClientMessage, { type: "subscrib
   return desired;
 }
 
-const DIAGNOSTIC_FIELDS: Record<string, true> = {
+const DIAGNOSTIC_FIELDS: Record<keyof BrowserDiagnosticMessage, true> = {
   type: true, protocolVersion: true, event: true, clientId: true, sessionId: true,
   state: true, status: true, errorCode: true, visibility: true, navigation: true,
-  code: true, reason: true,
+  code: true, reason: true, sequence: true,
 };
 
 function validDiagnosticShape(message: object): boolean {
@@ -575,7 +583,7 @@ function validDiagnosticShape(message: object): boolean {
     Object.hasOwn(DIAGNOSTIC_FIELDS, key) &&
     (key === "state"
       ? isJsonObject(value) && Buffer.byteLength(JSON.stringify(value)) <= 16 * 1024
-      : key === "protocolVersion" || key === "code"
+      : key === "protocolVersion" || key === "code" || key === "sequence"
       ? typeof value === "number" && Number.isFinite(value)
       : typeof value === "string" && Buffer.byteLength(value) <= 1024));
 }
@@ -665,6 +673,7 @@ function sendReserved(
 
 function closeSocket(ws: WebSocket, code: number, reason: string): void {
   if (ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) return;
+  connectionCloseReporters.get(ws)?.(code, reason);
   ws.close(code, reason);
   const timer = setTimeout(() => {
     if (ws.readyState !== WebSocket.CLOSED) ws.terminate();

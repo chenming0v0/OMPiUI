@@ -4,14 +4,16 @@ import type { ReactNode } from 'react'
 import type { PiTimelineItem } from '../../omp/domain'
 import { ChatArea } from './ChatArea'
 
+const historyTheme = vi.hoisted(() => ({ processCollapseEnabled: true, processExpanded: false }))
+
 vi.mock('../../hooks/useTheme', () => ({
-  useTheme: () => ({ isWideMode: false, processCollapseEnabled: true }),
+  useTheme: () => ({ isWideMode: false, processCollapseEnabled: historyTheme.processCollapseEnabled }),
 }))
 vi.mock('./chatViewport', () => ({ useChatViewportSelect: () => false }))
 vi.mock('../message', () => ({
   MessageRenderer: ({ item }: { item: PiTimelineItem }) => <span>{item.entryId}</span>,
   ProcessCollapseBlock: ({ children, isActive }: { children: ReactNode; isActive: boolean }) =>
-    <div data-testid="process-shell">{isActive ? children : 'collapsed'}</div>,
+    <div data-testid="process-shell">{isActive || historyTheme.processExpanded ? children : 'collapsed'}</div>,
   assistantHasProcessContent: () => true,
   assistantHasFinalContent: () => false,
 }))
@@ -42,6 +44,8 @@ function deferred() {
 }
 
 beforeEach(() => {
+  historyTheme.processCollapseEnabled = true
+  historyTheme.processExpanded = false
   vi.useFakeTimers()
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(400)
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600)
@@ -81,6 +85,44 @@ async function scrollUp(root: HTMLElement) {
 }
 
 describe('ChatArea history pagination', () => {
+  it.each([false, true])('keeps the reading DOM across stream persistence and reconnect (process collapse=%s)', async collapse => {
+    historyTheme.processCollapseEnabled = collapse
+    historyTheme.processExpanded = true
+    const stableId = `persisted-dom-${collapse}`
+    const prompt = user(`${stableId}-user`)
+    const live = { ...assistant(`${stableId}-live`), renderKey: stableId, isStreaming: true }
+    const props = { sessionId: stableId, loadState: 'loaded' as const }
+    const view = render(<ChatArea {...props} items={[prompt, live]} isStreaming />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(64) })
+    const message = screen.getByText(live.entryId)
+    const row = message.closest('[data-timeline-key]')
+    expect(row).not.toBeNull()
+    if (collapse) expect(message.closest('[data-testid="process-shell"]')).not.toBeNull()
+    const root = view.container.querySelector<HTMLElement>('[data-chat-scroll-root]')!
+    const scrollTop = root.scrollTop
+
+    const persisted = { ...live, entryId: `${stableId}-native`, isStreaming: false }
+    view.rerender(<ChatArea {...props} items={[prompt, persisted]} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(64) })
+    expect(screen.getByText(persisted.entryId)).toBe(message)
+    expect(message.closest('[data-timeline-key]')).toBe(row)
+    expect(root.scrollTop).toBe(scrollTop)
+
+    view.rerender(<ChatArea {...props} items={JSON.parse(JSON.stringify([prompt, persisted]))} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(64) })
+    expect(screen.getByText(persisted.entryId)).toBe(message)
+    expect(message.closest('[data-timeline-key]')).toBe(row)
+    expect(root.scrollTop).toBe(scrollTop)
+
+    // A subsequent assistant changes this child's scope from process to inline,
+    // but the already-read message is still the same mounted child.
+    const next = { ...assistant(`${stableId}-next`), isStreaming: true }
+    view.rerender(<ChatArea {...props} items={[prompt, persisted, next]} isStreaming />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(64) })
+    expect(screen.getByText(persisted.entryId)).toBe(message)
+    expect(message.closest('[data-timeline-key]')).toBe(row)
+  })
+
   it('drops stale resize pins when the timeline shrinks before the pin frame expires', async () => {
     const items = Array.from({ length: 50 }, (_, index) => assistant(`resize-trim-${index}`))
     const props = { items, sessionId: 'resize-trim-dom', loadState: 'loaded' as const }

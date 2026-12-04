@@ -1,4 +1,5 @@
 import { open } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import { setImmediate as yieldTurn } from "node:timers/promises";
@@ -8,7 +9,7 @@ export interface JsonlPosition {
   offset: number;
   size: number;
   modified: number;
-  prefix: string;
+  fingerprint: string;
   inode: number;
 }
 
@@ -92,17 +93,25 @@ export async function scanJsonl(
       previous.inode === stat.ino
     )
       return previous;
-    const header = Buffer.alloc(Math.min(4096, stat.size));
-    await file.read(header, 0, header.length, 0);
-    const prefix = header.toString("base64");
-    const oldHeader = previous
-      ? Buffer.from(previous.prefix, "base64")
-      : undefined;
-    const reset =
-      !previous ||
-      previous.inode !== stat.ino ||
-      stat.size <= previous.size ||
-      !header.subarray(0, oldHeader?.length).equals(oldHeader!);
+    // Size growth alone is not append proof: compaction can rewrite an earlier
+    // result and append a new tail while leaving the header and overlap intact.
+    const hash = createHash("sha256");
+    const buffer = Buffer.alloc(64 * 1024);
+    let hashed = 0;
+    let prefixMatches = previous?.size === 0;
+    while (hashed < stat.size) {
+      const boundary = previous && hashed < previous.size
+        ? Math.min(previous.size, stat.size) : stat.size;
+      const read = await file.read(buffer, 0, Math.min(buffer.length, boundary - hashed), hashed);
+      if (!read.bytesRead) throw new Error("Session changed during history fingerprint read");
+      hash.update(buffer.subarray(0, read.bytesRead));
+      hashed += read.bytesRead;
+      if (previous && hashed === previous.size)
+        prefixMatches = hash.copy().digest("hex") === previous.fingerprint;
+    }
+    const fingerprint = hash.digest("hex");
+    const reset = !previous || previous.inode !== stat.ino ||
+      stat.size <= previous.size || !prefixMatches;
     if (reset) onReset();
     let offset = reset ? 0 : previous!.offset;
     let lines = 0;
@@ -116,7 +125,7 @@ export async function scanJsonl(
       offset,
       size: stat.size,
       modified: stat.mtimeMs,
-      prefix,
+      fingerprint,
       inode: stat.ino,
     };
   } finally {

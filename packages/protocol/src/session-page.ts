@@ -45,12 +45,20 @@ export type EntriesPage = {
   checkpoint?: BranchCheckpoint;
   /** Verified native-entry → live-message aliases across persistence handoff. */
   stableEntryIds?: Record<string, string>;
+  /** Projected assistant owners outside items; bounded by the same page byte budget.
+   * Oversized owners use the ordinary entry-content reference/hydration contract. */
+  toolOwners?: JsonObject[];
+  /** Native result entry ID → native assistant entry ID, including referenced entries. */
+  toolResultOwners?: Record<string, string>;
   beforeCursor?: string;
   hasMore: boolean;
   /** 运行时历史快照标识；只有持有该标识的客户端可以请求增量。 */
   syncCursor?: string;
   /** 存在时 items 仅含相对该快照新增的条目。 */
   deltaFrom?: string;
+  /** Full-page fallback whose immutable native prefix still matches this sync baseline.
+   * Unlike deltaFrom, items are a bounded full page; clients must also check overlap. */
+  continuationFrom?: string;
 };
 
 export type BranchSyncRequest = {
