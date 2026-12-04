@@ -298,7 +298,7 @@ const VirtualRow = memo(function VirtualRow({
               >
                 {item.children.map(child => (
                   <MessageBody
-                    key={`${child.item.entryId}:${child.processContentScope}`}
+                    key={child.item.renderKey ?? child.item.entryId}
                     item={child.item}
                     registerMessage={registerMessage}
                     onUndo={onUndo}

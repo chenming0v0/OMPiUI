@@ -54,11 +54,29 @@ export function selectPiTimelineItems(branch: PiBranchPage): PiTimelineItem[] {
   return items
 }
 
+/** Insert bounded owner context at its first result, without duplicating paged owners. */
+function historyEntries(branch: PiBranchPage): PiBranchPage['items'] {
+  if (!branch.toolOwners?.length) return branch.items
+  const loaded = new Set(branch.items.map(entry => entry.id))
+  const owners = new Map(branch.toolOwners.map(entry => [entry.id, entry]))
+  const entries: PiBranchPage['items'] = []
+  for (const entry of branch.items) {
+    const ownerId = branch.toolResultOwners?.[entry.id]
+    const owner = ownerId ? owners.get(ownerId) : undefined
+    if (owner && !loaded.has(owner.id)) {
+      entries.push(owner)
+      loaded.add(owner.id)
+    }
+    entries.push(entry)
+  }
+  return entries
+}
+
 /** A retained render-key mapping is not proof that its entry is still loaded. */
 function visibleLiveMessage(branch: PiBranchPage) {
   const live = branch.checkpoint?.liveMessage
   if (!live) return undefined
-  const persistedVisible = branch.items.some(entry => matchesInjectedMessage(entry, live) || (entry.type === 'message'
+  const persistedVisible = historyEntries(branch).some(entry => matchesInjectedMessage(entry, live) || (entry.type === 'message'
     && entry.message.role === live.message.role
     && (entry.id === live.id || branch.stableEntryIds?.[entry.id] === live.id || branch.client?.stableEntryIds?.[entry.id] === live.id)))
   return persistedVisible ? undefined : live
@@ -83,7 +101,7 @@ export function buildPiHistoryItems(branch: PiBranchPage): PiTimelineItem[] {
   // 的 bash（`!cmd` / `/bash cmd`）才会并组，与 AI 连续工具调用一致。
   let lastBashGroup: PiBashExecutionGroupItem | undefined
 
-  for (const entry of branch.items) {
+  for (const entry of historyEntries(branch)) {
     const timestamp = parseTime(entry.timestamp)
     const renderKey = branch.stableEntryIds?.[entry.id] ?? branch.client?.stableEntryIds?.[entry.id]
 

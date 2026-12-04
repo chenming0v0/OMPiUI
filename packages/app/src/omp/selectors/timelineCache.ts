@@ -25,6 +25,8 @@ let historyCache = new WeakMap<readonly unknown[], {
   stableEntryIds: NonNullable<PiBranchPage['client']>['stableEntryIds']
   nativeStableEntryIds: PiBranchPage['stableEntryIds']
   toolExecutions: NonNullable<PiBranchPage['client']>['toolExecutions']
+  toolOwners: PiBranchPage['toolOwners']
+  toolResultOwners: PiBranchPage['toolResultOwners']
   liveCallKey: string
 }>()
 let entryCache = new WeakMap<object, PiTimelineItem>()
@@ -82,11 +84,11 @@ export function selectPiTimelineItemsCached(
     ? item.blocks.flatMap(block => block.type === 'toolCall' ? [block.id] : []) : []).join('\u0000')
   const cached = historyCache.get(branch.items)
   let history: PiTimelineItem[]
-  if (cached && cached.stableEntryIds === branch.client?.stableEntryIds && cached.nativeStableEntryIds === branch.stableEntryIds && cached.toolExecutions === branch.client?.toolExecutions && cached.liveCallKey === liveCallKey) {
+  if (cached && cached.stableEntryIds === branch.client?.stableEntryIds && cached.nativeStableEntryIds === branch.stableEntryIds && cached.toolExecutions === branch.client?.toolExecutions && cached.toolOwners === branch.toolOwners && cached.toolResultOwners === branch.toolResultOwners && cached.liveCallKey === liveCallKey) {
     history = cached.items
   } else {
     history = buildPiHistoryItems(branch).map(reuseHistoryItem)
-    historyCache.set(branch.items, { items: history, stableEntryIds: branch.client?.stableEntryIds, nativeStableEntryIds: branch.stableEntryIds, toolExecutions: branch.client?.toolExecutions, liveCallKey })
+    historyCache.set(branch.items, { items: history, stableEntryIds: branch.client?.stableEntryIds, nativeStableEntryIds: branch.stableEntryIds, toolExecutions: branch.client?.toolExecutions, toolOwners: branch.toolOwners, toolResultOwners: branch.toolResultOwners, liveCallKey })
   }
 
   if (liveItems.length === 0) return history

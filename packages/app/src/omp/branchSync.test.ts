@@ -13,7 +13,7 @@ function page(ids: string[], syncCursor?: string): PiBranchPage {
       header: null,
       leafId: ids.at(-1) ?? null,
       entryCount: ids.length,
-      epoch: `history:${ids.length}`,
+      epoch: 'history',
     },
     items: ids.map(id => ({ type: 'model_change', id, parentId: null, timestamp: '', provider: 'p', modelId: 'm' })),
     hasMore: false,
@@ -42,7 +42,7 @@ describe('branch sync over HTTP', () => {
         },
       } as NonNullable<PiBranchPage['checkpoint']>['liveMessage'],
     }
-    const delta = { ...page(['c'], 'next'), deltaFrom: 'base', beforeCursor: 'renewed', hasMore: true }
+    const delta = { ...page(['c'], 'next'), head: { ...current.head, epoch: 'history-next' }, deltaFrom: 'base', beforeCursor: 'renewed', hasMore: true }
     const result = mergeLatestBranchPage(current, delta)
     expect(result.items.map(entry => entry.id)).toEqual(['old', 'a', 'b', 'c'])
     expect(result.checkpoint).toBe(current.checkpoint)

@@ -69,7 +69,7 @@ export function backgroundJobExecutions(item: PiCustomMessageItem): PiToolExecut
   if (cached !== undefined) return cached ?? undefined
   const jobs = readBackgroundJobs(item)
   const executions = jobs?.length
-    ? jobs.map((job, index) => backgroundJobExecution(job, `job:${item.entryId}:${job.id}:${index}`))
+    ? jobs.map((job, index) => backgroundJobExecution(job, `job:${item.renderKey ?? item.entryId}:${job.id}:${index}`))
     : null
   executionCache.set(item, executions)
   return executions ?? undefined

@@ -25,11 +25,27 @@ function matchesLiveMessage(
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
+/** Compare JSON snapshots without serializing large tool output a second time. */
+function sameSnapshot(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a)) {
+    return Array.isArray(b) && a.length === b.length && a.every((value, index) => sameSnapshot(value, b[index]))
+  }
+  if (Array.isArray(b)) return false
+  const left = a as Record<string, unknown>
+  const right = b as Record<string, unknown>
+  const keys = Object.keys(left)
+  return keys.length === Object.keys(right).length &&
+    keys.every(key => Object.prototype.hasOwnProperty.call(right, key) && sameSnapshot(left[key], right[key]))
+}
+
 /**
  * Merge a freshly-fetched latest page with locally held branch data.
  *
  * Local data may contain older items loaded via pagination. Rules:
- * - 历史 epoch 变化：丢弃旧分页；同一事件流内保留较新的实时消息。
+ * - History epoch changes invalidate old pagination unless the server proves
+ *   this full snapshot continues our sync baseline.
  * - Local leaf no longer in the latest page: branch moved (tree
  *   navigation/undo) — local data is stale, take latest wholesale.
  *   TUI parity: navigateTree rebuilds the context wholesale.
@@ -44,10 +60,34 @@ export function mergeLatestBranchPage(current: PiBranchPage | null, latest: PiBr
   if (!current) return latest
 
   const withClientState = (page: PiBranchPage): PiBranchPage => {
-    const stableEntryIds = { ...page.client?.stableEntryIds, ...current.client?.stableEntryIds, ...page.stableEntryIds }
+    const previousEntries = new Map([...(current.toolOwners ?? []), ...current.items].map(entry => [entry.id, entry]))
+    let reused = false
+    const items = page.items.map(entry => {
+      const previous = previousEntries.get(entry.id)
+      if (!previous || previous === entry || !sameSnapshot(previous, entry)) return entry
+      reused = true
+      return previous
+    })
+    if (reused) page = { ...page, items }
+    if (page.items.length === current.items.length && page.items.every((entry, index) => entry === current.items[index])) {
+      page = { ...page, items: current.items }
+    }
+    const loadedIds = new Set(page.items.map(entry => entry.id))
+    const toolResultOwners = Object.fromEntries(Object.entries({ ...current.toolResultOwners, ...page.toolResultOwners })
+      .filter(([resultId]) => loadedIds.has(resultId)))
+    const ownerEntries = new Map([...(current.toolOwners ?? []), ...(page.toolOwners ?? [])].map(entry => [entry.id, entry]))
+    const toolOwners = [...new Set(Object.values(toolResultOwners))].flatMap(id => {
+      if (loadedIds.has(id)) return []
+      const owner = ownerEntries.get(id)
+      if (!owner) return []
+      const previous = previousEntries.get(id)
+      return [previous && sameSnapshot(previous, owner) ? previous : owner]
+    })
+    if (Object.keys(toolResultOwners).length || toolOwners.length) page = { ...page, toolResultOwners, toolOwners }
+    const stableEntryIds = { ...current.stableEntryIds, ...page.client?.stableEntryIds, ...current.client?.stableEntryIds, ...page.stableEntryIds }
     const liveMessage = current.checkpoint?.liveMessage
     const persistedMatch = liveMessage
-      ? [...page.items].reverse().find(entry => matchesLiveMessage(entry, liveMessage))
+      ? [...(page.toolOwners ?? []), ...page.items].reverse().find(entry => matchesLiveMessage(entry, liveMessage))
       : undefined
 
     if (persistedMatch && liveMessage) stableEntryIds[persistedMatch.id] = liveMessage.id
@@ -64,7 +104,7 @@ export function mergeLatestBranchPage(current: PiBranchPage | null, latest: PiBr
     const persistedStarts = new Set<string>()
     const persistedResults = new Set<string>()
     const persistedCalls = new Set<string>()
-    for (const entry of page.items) {
+    for (const entry of [...(page.toolOwners ?? []), ...page.items]) {
       if (entry.type === 'custom' && entry.customType === 'tool_execution_start') {
         const data = entry.data as { toolCallId?: unknown } | undefined
         if (typeof data?.toolCallId === 'string') persistedStarts.add(data.toolCallId)
@@ -123,31 +163,8 @@ export function mergeLatestBranchPage(current: PiBranchPage | null, latest: PiBr
     })
   }
 
-  if (current.client?.historyWindowed) {
-    const latestIds = new Set(latest.items.map(item => item.id))
-    const localLeaf = current.items[current.items.length - 1]
-    if (localLeaf && !latestIds.has(localLeaf.id)) return withClientState(latest)
-    const olderKept = current.items.filter(item => !latestIds.has(item.id))
-    return withClientState({
-      ...latest,
-      items: [...olderKept, ...latest.items],
-      head: latest.head,
-      checkpoint: latest.checkpoint,
-      syncCursor: latest.syncCursor,
-      beforeCursor: current.beforeCursor ?? latest.beforeCursor,
-      hasMore: current.hasMore || latest.hasMore,
-      client: { ...latest.client, historyWindowed: true },
-    })
-  }
-
-  if (current.head.epoch !== latest.head.epoch) {
-    // OMP 历史 epoch 随条目数量变化；同一事件流仍需交接较新的 live 消息。
-    return current.checkpoint &&
-      latest.checkpoint &&
-      current.checkpoint.position.epoch === latest.checkpoint.position.epoch
-      ? withClientState(latest)
-      : latest
-  }
+  const continuation = Boolean(current.syncCursor && latest.continuationFrom === current.syncCursor)
+  if (current.head.epoch !== latest.head.epoch && !continuation) return latest
 
   const latestIds = new Set(latest.items.map(item => item.id))
 
@@ -162,7 +179,8 @@ export function mergeLatestBranchPage(current: PiBranchPage | null, latest: PiBr
   return withClientState({
     ...latest,
     items: [...olderKept, ...latest.items],
-    beforeCursor: current.beforeCursor ?? latest.beforeCursor,
-    hasMore: current.hasMore || latest.hasMore,
+    beforeCursor: continuation ? latest.beforeCursor : current.beforeCursor ?? latest.beforeCursor,
+    hasMore: continuation ? latest.hasMore : current.hasMore || latest.hasMore,
+    client: { ...latest.client, ...(current.client?.historyWindowed ? { historyWindowed: true } : {}) },
   })
 }

@@ -108,4 +108,8 @@ test("Windows short cwd expansion follows the OMP version without changing tempo
   for (const version of ["18.4.0", "18.10.0"]) {
     assert.equal(nativeOmpSessionDirectory(short, version), path.join(f.sessions, "-"))
   }
+  // 19.4.1 起 tmp 根也按展开后的长路径比较，短名工作目录重新归到 tmp 前缀(上游 #21127)。
+  for (const version of ["19.4.1", "19.4.3"]) {
+    assert.equal(nativeOmpSessionDirectory(short, version), path.join(f.sessions, "-tmp"))
+  }
 })

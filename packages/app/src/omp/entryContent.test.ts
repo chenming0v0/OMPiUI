@@ -22,3 +22,23 @@ it('stops entry hydration immediately when cancelled after a chunk', async () =>
   await expect(hydrateEntryContent(page, read, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
   expect(read).toHaveBeenCalledTimes(1)
 })
+
+it('hydrates bounded owner context without changing result position or its ownership', async () => {
+  const owner = { id: 'owner', type: 'message', message: { role: 'assistant', content: [
+    { type: 'text', text: 'Checking the log' },
+    { type: 'toolCall', id: 'read', name: 'read', arguments: { path: 'log.txt' } },
+  ] } }
+  const content = JSON.stringify(owner)
+  const page = { items: [{ id: 'result', type: 'message', message: { role: 'toolResult', toolCallId: 'read' } }],
+    toolOwners: [{ id: owner.id, type: 'ompiui.entry_ref', contentRef: { etag: 'owner-etag', totalChars: content.length } }],
+    toolResultOwners: { result: owner.id },
+  } as unknown as PiBranchPage
+  const read = vi.fn(async (entryId: string, offset: number, etag: string) => ({
+    entryId, etag, totalChars: content.length, offset, content: content.slice(offset, offset + 100),
+    nextOffset: Math.min(content.length, offset + 100),
+  }))
+  const restored = await hydrateEntryContent(page, read)
+  expect(restored.toolOwners).toEqual([owner])
+  expect(restored.items).toBe(page.items)
+  expect(restored.toolResultOwners).toBe(page.toolResultOwners)
+})
