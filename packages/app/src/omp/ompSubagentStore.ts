@@ -414,22 +414,29 @@ class OmpSubagentStore {
     const activity = payload.activity === 'running' || payload.activity === 'idle' || payload.activity === 'unavailable'
       ? payload.activity : run.activity
     const pendingAsync = typeof payload.pendingAsync === 'boolean' ? payload.pendingAsync : run.pendingAsync
-    const status = activity === 'running' ? 'running' : activity && (!isTerminalStatus(run.status) || run.identityAmbiguous)
+    const identityAmbiguous = typeof payload.identityAmbiguous === 'boolean' ? payload.identityAmbiguous : run.identityAmbiguous
+    // The worker can reconcile definitive terminal evidence on an observation,
+    // without another lifecycle frame. Idle alone still does not imply completion.
+    const incomingStatus = payload.status === undefined ? run.status : mergeStatus(run.status, normalizeStatus(payload.status))
+    const status = activity === 'running' ? 'running' : activity && (!isTerminalStatus(incomingStatus) || identityAmbiguous)
       ? activity === 'idle' && pendingAsync ? 'pending' : 'unknown'
-      : run.status
+      : incomingStatus
     return { ...run, observationEpoch: epoch ?? run.observationEpoch, observationId: id ?? run.observationId,
       observationSequence: sequence ?? run.observationSequence,
+      parentToolCallId: str(payload.parentToolCallId) ?? run.parentToolCallId,
+      sessionFile: str(payload.sessionFile) ?? run.sessionFile,
+      agent: str(payload.agent) ?? run.agent,
+      isFollowUp: typeof payload.isFollowUp === 'boolean' ? payload.isFollowUp : run.isFollowUp,
+      startToken: str(payload.startToken) ?? run.startToken,
+      identityAmbiguous,
       activityVersion: version ?? run.activityVersion, activity, pendingAsync, status,
-      endedAt: status === 'running' || status === 'pending' || status === 'unknown' ? undefined : run.endedAt }
+      endedAt: isTerminalStatus(status) ? run.endedAt ?? Date.now() : undefined }
   }
 
   applyObservation(sessionId: string, payload: JsonObject): void {
     const id = str(payload.id)
     if (!id || payload.rootSessionId !== sessionId || !this.acceptRun(sessionId, id, payload)) return
-    this.upsert(sessionId, id, run => this.withObservation({
-      ...run, sessionFile: str(payload.sessionFile) ?? run.sessionFile,
-      identityAmbiguous: typeof payload.identityAmbiguous === 'boolean' ? payload.identityAmbiguous : run.identityAmbiguous,
-    }, payload))
+    this.upsert(sessionId, id, run => this.withObservation(run, payload))
   }
 
   applyLifecycle(sessionId: string, payload: JsonObject): void {

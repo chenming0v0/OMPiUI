@@ -147,12 +147,18 @@ export const nativeSubagentObservationSource = String.raw`
   function subagentSample(root, record, event) {
     if (!subagentRecordCurrent(root, record)) return;
     try {
-      if (!record.session || typeof record.session.subscribeRunState !== "function"
-        || typeof record.session.hasPendingAsyncWork !== "function" || !record.unsubscribe) {
+      if (!record.session || typeof record.session.subscribeRunState !== "function" || !record.unsubscribe) {
         subagentPublish(root, record, "unavailable", false, false, event);
         return;
       }
-      const pending = record.session.hasPendingAsyncWork();
+      // OMP 18.12.6 exposes async-only work; 19.0.0 local and cross-thread
+      // handles expose wake state, which also includes the current active run.
+      // Only an idle run's wake is evidence of pending work, never running=true.
+      const wake = record.session.hasPendingWake;
+      const pending = typeof wake === "boolean"
+        ? record.runActivity === "idle" && wake
+        : typeof record.session.hasPendingAsyncWork === "function"
+          ? record.session.hasPendingAsyncWork() : undefined;
       if (typeof pending !== "boolean" || (record.runActivity !== "running" && record.runActivity !== "idle")) {
         subagentPublish(root, record, "unavailable", false, false, event);
         return;
@@ -183,13 +189,25 @@ export const nativeSubagentObservationSource = String.raw`
     } catch {}
     try {
       if (session && typeof session.subscribeRunState === "function") {
-        if (typeof session.isStreaming === "boolean") record.runActivity = session.isStreaming ? "running" : "idle";
         const unsubscribe = session.subscribeRunState(activity => {
           if (!subagentRecordCurrent(root, record) || (activity !== "running" && activity !== "idle")) return;
           record.runActivity = activity;
-          subagentSample(root, record);
+          if (record.unsubscribe) subagentSample(root, record);
         });
         if (typeof unsubscribe === "function") record.unsubscribe = unsubscribe;
+        // Neither native implementation replays state on subscribe. runStartedAt
+        // includes paused OMP 19 runs where isStreaming is false. Seed once only:
+        // later callbacks remain authoritative even during prompt unwind.
+        if (record.unsubscribe && record.runActivity === null) {
+          if ("runStartedAt" in session) {
+            const startedAt = session.runStartedAt;
+            if (startedAt === undefined) record.runActivity = "idle";
+            else if (typeof startedAt === "number" && Number.isFinite(startedAt)) record.runActivity = "running";
+          } else {
+            const streaming = session.isStreaming;
+            if (typeof streaming === "boolean") record.runActivity = streaming ? "running" : "idle";
+          }
+        }
       }
     } catch {}
     subagentSample(root, record);

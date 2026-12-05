@@ -27,7 +27,7 @@ export function journalStamps(root) {
   }).sort((a, b) => a.file.localeCompare(b.file))
 }
 export function releaseCompatGate(root, gate) {
-  if (!['old', 'new', 'merge'].includes(gate)) throw new Error('Gate must be old, new or merge')
+  if (!['old', 'new', 'merge', 'gui'].includes(gate)) throw new Error('Gate must be old, new, merge or gui')
   const file = path.join(path.resolve(root), 'control.json')
   const previous = JSON.parse(readFileSync(file, 'utf8'))
   writeFileSync(file, JSON.stringify({ ...previous, [gate]: true }, null, 2) + '\n')
@@ -36,12 +36,12 @@ export function releaseCompatGate(root, gate) {
 const text = message => typeof message?.content === 'string' ? message.content : (message?.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n')
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-export async function createSubagentCompatFixture(runtimeDir = path.join(repoRoot, '.slim/issue-repair-native-runtime')) {
+export async function createSubagentCompatFixture(runtimeDir = process.env.OMPI_OMP_RUNTIME_DIR ?? path.join(repoRoot, '.slim/issue-repair-native-runtime')) {
   process.env.OMPI_OMP_RUNTIME_DIR = path.resolve(runtimeDir)
   for (const key of ['OMPI_OMP_BIN', 'OMPI_BUN_BIN', 'PI_NATIVES_DIR']) delete process.env[key]
   const { resolveInstalledOmpRuntime, installedOmpExecutable } = await import('../packages/omp-worker/src/omp/omp-runtime.ts')
   const runtime = resolveInstalledOmpRuntime()
-  assert.equal(runtime?.version, '18.12.6', 'Use the existing official OMP 18.12.6 runtime; this fixture never installs one')
+  assert.ok(['18.12.6', '19.0.0'].includes(runtime?.version), 'Use an existing official OMP 18.12.6 or 19.0.0 runtime; this fixture never installs one')
   const nativeBin = installedOmpExecutable(runtime, 'omp')
   const base = path.join(repoRoot, '.slim/subagent-compat-acceptance')
   mkdirSync(base, { recursive: true })
@@ -60,9 +60,9 @@ export async function createSubagentCompatFixture(runtimeDir = path.join(repoRoo
   process.env.OMPIUI_DIAGNOSTICS = '1'
   process.env.OMPIUI_DIAGNOSTIC_LEVEL = 'debug'
   const nativeVersion = execFileSync(nativeBin, ['--version'], { encoding: 'utf8', timeout: 15000 }).trim()
-  assert.match(nativeVersion, /18\.12\.6/, 'Selected native executable must really be OMP 18.12.6')
+  assert.ok(nativeVersion.includes(runtime.version), `Selected native executable must really be OMP ${runtime.version}`)
   const control = path.join(root, 'control.json'), evidence = path.join(root, 'native-evidence.jsonl'), providerEvidence = path.join(root, 'provider-evidence.jsonl')
-  writeFileSync(control, JSON.stringify({ old: false, new: false, merge: false }) + '\n')
+  writeFileSync(control, JSON.stringify({ old: false, new: false, merge: false, gui: false }) + '\n')
   const git = (cwd, args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 15000 })
   for (const cwd of [orderingCwd, mergeCwd, structuredCwd]) {
     mkdirSync(path.join(cwd, '.omp'), { recursive: true })
@@ -122,6 +122,7 @@ export async function createSubagentCompatFixture(runtimeDir = path.join(repoRoo
           delta = call('yield', { data: 'REAL_MERGE_CHILD_EXIT_ZERO' }, 'compat-merge-yield')
         }
       } else if (child && /COMPAT_CHILD_YIELD/.test(allUsers)) {
+        if (/COMPAT_GUI_GATE/.test(allUsers)) await gate('gui', response)
         assert.ok(tools.includes('yield')); delta = call('yield', { data: 'REAL_STRUCTURED_YIELD' }, 'compat-structured-yield')
       } else if (child) {
         if (/COMPAT_WAKE_TWO/.test(lastUser)) {
@@ -130,13 +131,13 @@ export async function createSubagentCompatFixture(runtimeDir = path.join(repoRoo
           delta = !called('compat-old-async') ? call('bash', { command: `node "${runner.replaceAll('\\', '/')}" old`, async: true, timeout: 610 }, 'compat-old-async') : { content: 'REAL_OLD_TURN_WITH_PENDING_ASYNC' }
         } else delta = { content: /async-result|REAL_OLD_ASYNC_EXIT|Background job/.test(lastUser) ? 'REAL_OLD_ASYNC_FOLLOWUP' : 'REAL_INITIAL_CHILD_REPLY' }
       } else {
-        const marker = [...allUsers.matchAll(/COMPAT_(ORDER_SPAWN|WAKE_ONE|WAKE_TWO|MERGE_SPAWN|YIELD_SPAWN)/g)].at(-1)?.[1]
+        const marker = [...allUsers.matchAll(/COMPAT_(ORDER_SPAWN|WAKE_ONE|WAKE_TWO|MERGE_SPAWN|YIELD_SPAWN|GUI_SPAWN)/g)].at(-1)?.[1]
         const id = `compat-parent-${marker}`
         if (marker && !called(id)) {
           if (marker.startsWith('WAKE')) delta = call('write', { path: 'agent://OrderingChild', content: `COMPAT_${marker}` }, id)
           else {
-            const merge = marker === 'MERGE_SPAWN', structured = marker === 'YIELD_SPAWN'
-            delta = call('task', { i: 'Exercising native compatibility', context: 'Isolated deterministic native compatibility acceptance. Do not retry any merge.', tasks: [{ name: merge ? 'MergeChild' : structured ? 'YieldChild' : 'OrderingChild', agent: 'task', task: `COMPAT_CHILD_${merge ? 'MERGE' : structured ? 'YIELD' : 'ORDER'}. Return the requested fixture result.`, ...(merge ? { isolated: true } : {}) }] }, id)
+            const merge = marker === 'MERGE_SPAWN', structured = marker === 'YIELD_SPAWN' || marker === 'GUI_SPAWN'
+            delta = call('task', { i: 'Exercising native compatibility', context: 'Isolated deterministic native compatibility acceptance. Do not retry any merge.', tasks: [{ name: merge ? 'MergeChild' : structured ? 'YieldChild' : 'OrderingChild', agent: 'task', ...(marker === 'GUI_SPAWN' ? { description: 'GUI observation child' } : {}), task: `COMPAT_CHILD_${merge ? 'MERGE' : structured ? 'YIELD' : 'ORDER'}. ${marker === 'GUI_SPAWN' ? 'COMPAT_GUI_GATE. ' : ''}Return the requested fixture result.`, ...(merge ? { isolated: true } : {}) }] }, id)
           }
         } else delta = { content: `REAL_PARENT_REPLY_${marker ?? 'IDLE'}` }
       }
@@ -171,5 +172,5 @@ export default function(pi) {
   const manifest = { root, agent, orderingCwd, mergeCwd, structuredCwd, control, evidence, providerEvidence, nativeBin, nativeVersion, runtime, nativeBinarySha256: sha256(readFileSync(nativeBin)), providerUrl: `http://127.0.0.1:${provider.address().port}/v1`, commands, historical, diagnostics: { directory: path.join(root, 'webui/logs/diagnostics'), level: 'debug', refreshMustNotAdd: ['session.attached', 'worker.request.started command=session.open', 'worker.request.started command=prompt', 'worker.request.started command=sendUserMessage'] }, authToken: SUBAGENT_COMPAT_AUTH_TOKEN, url: 'http://127.0.0.1:8800/?token=' + SUBAGENT_COMPAT_AUTH_TOKEN, limitations: ['Native 18.12.6 has no wake attempt identity: provider gates control timing, not producer metadata.', 'Ordering scenario intentionally uses native prose completion + async work; structured yield has a separate real task test.', 'Merge conflict output is evidence only; absent merge fields must stay unconfirmed, never parsed into authority.', 'Each scenario runs once per fresh session/repo; gates are one-shot and merge is never retried.'] }
   const save = (name, value) => writeFileSync(path.join(root, name), JSON.stringify(value, null, 2) + '\n')
   save('subagent-compat-fixture.json', manifest)
-  return { ...manifest, requests, errors, nativeFrames, save, git, release(gate) { return releaseCompatGate(root, gate) }, async close() { stopping = true; for (const gate of ['old', 'new', 'merge']) releaseCompatGate(root, gate); provider.closeAllConnections(); await new Promise(resolve => provider.close(resolve)) } }
+  return { ...manifest, requests, errors, nativeFrames, save, git, release(gate) { return releaseCompatGate(root, gate) }, async close() { stopping = true; for (const gate of ['old', 'new', 'merge', 'gui']) releaseCompatGate(root, gate); provider.closeAllConnections(); await new Promise(resolve => provider.close(resolve)) } }
 }
