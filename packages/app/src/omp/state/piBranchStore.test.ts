@@ -131,7 +131,12 @@ it('does not let an unseen delayed start erase a prehydration crash boundary', (
 it.each([false, true])('retains completion timing when a reconnect snapshot already contains a result (orphan=%s)', orphan => {
   const call = { type: 'toolCall' as const, id: 'read', name: 'read', arguments: { path: 'file.txt' } }
   const result = { role: 'toolResult' as const, toolCallId: call.id, toolName: call.name, content: [], timestamp: 21_000, isError: false }
-  const owner = { type: 'message', id: 'assistant', parentId: null, timestamp: new Date(900).toISOString(), message: { role: 'assistant', content: [call], timestamp: 900 } } as PiBranchPage['items'][number]
+  const owner: PiBranchPage['items'][number] = {
+    type: 'message', id: 'assistant', parentId: null, timestamp: new Date(900).toISOString(),
+    message: { role: 'assistant', content: [call], timestamp: 900,
+      api: 'openai-completions', provider: 'fixture', model: 'fixture', stopReason: 'toolUse',
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } },
+  }
   const branch: PiBranchPage = { ...page(0), items: [owner] }
   piBranchStore.setData('timed-reconnect', branch)
   piBranchStore.patchToolExecution('timed-reconnect', call.id, { call, startedAt: 1_000, completedAt: 1_200, isRunning: false })

@@ -79,6 +79,9 @@ describe('ToolPartView running duration', () => {
     vi.setSystemTime(10_000)
     displayState.immersiveMode = false
     displayState.pendingAsk = false
+    // Drive animation frames from the same fake clock as the per-call timer.
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(callback => window.setTimeout(() => callback(performance.now()), 16))
+    vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(id => window.clearTimeout(id))
     getActiveCalibratedNowMock.mockReset()
     getActiveCalibratedNowMock.mockReturnValue(undefined)
     vi.spyOn(serverStore, 'getActiveCalibratedNow').mockImplementation(getActiveCalibratedNowMock)
@@ -207,10 +210,15 @@ describe('ToolPartView running duration', () => {
     act(() => vi.advanceTimersByTime(500))
     expect(readHeader).toHaveAttribute('aria-expanded', 'false')
     expect(readHeader).toHaveTextContent('2.5s')
-    expect(readHeader).not.toHaveTextContent('Running')
+    if (layout === 'timeline' || layout === 'compact') {
+      expect(screen.getAllByText('Running').find(label => readHeader.contains(label))).toHaveClass('opacity-0')
+    } else expect(readHeader).not.toHaveTextContent('Running')
     expect(readHeader.querySelector('.reasoning-shimmer-text')).toBeNull()
     expect(bashHeader).toHaveAttribute('aria-expanded', 'true')
     expect(bashHeader).toHaveTextContent('Running')
+    if (layout === 'timeline' || layout === 'compact') {
+      expect(screen.getAllByText('Running').find(label => bashHeader.contains(label))).toHaveClass('opacity-100')
+    }
     expect(bashHeader).toHaveTextContent('3.0s')
 
     const late = { ...done, result: { role: 'toolResult' as const, toolCallId: fast.call.id, toolName: 'read', content: [], isError: false, timestamp: 27_600 } }
@@ -225,7 +233,9 @@ describe('ToolPartView running duration', () => {
     act(() => vi.advanceTimersByTime(20))
     expect(screen.getByRole('button', { name: /Read/ })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByRole('button', { name: /Bash/ })).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByText('Running')).not.toBeInTheDocument()
+    if (layout === 'timeline' || layout === 'compact') {
+      for (const label of screen.getAllByText('Running')) expect(label).toHaveClass('opacity-0')
+    } else expect(screen.queryByText('Running')).not.toBeInTheDocument()
   })
 
   it.each([false, true])('preserves manual expanded=%s across completion and remount', expanded => {
@@ -285,7 +295,8 @@ describe('ToolPartView running duration', () => {
   it('does not invent elapsed time for a completed call whose start was missed', () => {
     render(<ToolPartView execution={{ ...createRunningExecution(), startedAt: undefined, completedAt: 10_000 }} partKey="missing-start" />)
     const header = screen.getByRole('button', { name: /Bash/ })
-    expect(header).not.toHaveTextContent(/\d+(?:ms|\.\d+s)|Running/)
+    expect(header).not.toHaveTextContent(/\d+(?:ms|\.\d+s)/)
+    expect(screen.getByText('Running')).toHaveClass('opacity-0')
   })
 
 })

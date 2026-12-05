@@ -1030,8 +1030,10 @@ describe('tool_execution_update progress frames', () => {
     const fast = { type: 'toolCall' as const, id: 'fast', name: 'read', arguments: { path: 'file.txt' } }
     const branch: PiBranchPage = { ...fakeBranchPage('progress-session'), items: [{
       type: 'message', id: 'assistant', parentId: null, timestamp: new Date(900).toISOString(),
-      message: { role: 'assistant', content: [slow, fast], timestamp: 900 },
-    } as PiBranchPage['items'][number]] }
+      message: { role: 'assistant', content: [slow, fast], timestamp: 900,
+        api: 'openai-completions', provider: 'fixture', model: 'fixture', stopReason: 'toolUse',
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } },
+    }] }
     piBranchStore.setData('progress-session', branch)
     for (const call of [slow, fast]) {
       internal.handlePiEvent('progress-session', { event: { type: 'tool_execution_start', toolCallId: call.id, toolName: call.name, args: call.arguments } })
