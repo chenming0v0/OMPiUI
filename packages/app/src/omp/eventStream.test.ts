@@ -13,9 +13,10 @@ import { piEventStream } from './eventStream'
 import { piBranchStore, piSessionStateStore, piCommandStore } from './state/index.js'
 import { ompSubagentStore } from './ompSubagentStore'
 import type { PiBranchPage } from './domain/index.js'
+import { getToolExecutionStatus } from './domain/index.js'
 import { activeSessionStore } from '../store/activeSessionStore'
 import * as controllers from './controllers/index.js'
-import { buildPiLiveItems } from './selectors/index.js'
+import { buildPiHistoryItems, buildPiLiveItems } from './selectors/index.js'
 import * as http from './httpClient.js'
 import { serverStore } from '../store/serverStore'
 import { notificationStore } from '../store/notificationStore'
@@ -1013,6 +1014,57 @@ describe('tool_execution_update progress frames', () => {
     const next = { path: 'xd://task', content: '{"tasks":[]}' }
     internal.handlePiEvent('progress-session', { event: { type: 'tool_execution_update', toolCallId: 'call-1', toolName: 'write', args: next } })
     expect(piBranchStore.getData('progress-session')?.client?.toolExecutions?.['call-1']?.call?.arguments).toEqual(next)
+  })
+
+  it('settles a fast call before the preceding slow call and retains its time through ordered result delivery', () => {
+    const internal = piEventStream as unknown as {
+      handlePiEvent(sessionId: string, payload: unknown): void
+      scheduleBranchRefresh(sessionId: string): void
+      scheduleStateRefresh(sessionId: string): void
+    }
+    vi.spyOn(internal, 'scheduleBranchRefresh').mockImplementation(() => undefined)
+    vi.spyOn(internal, 'scheduleStateRefresh').mockImplementation(() => undefined)
+    let now = 1_000
+    vi.spyOn(serverStore, 'getActiveCalibratedNow').mockImplementation(() => now)
+    const slow = { type: 'toolCall' as const, id: 'slow', name: 'bash', arguments: { command: 'sleep 20' } }
+    const fast = { type: 'toolCall' as const, id: 'fast', name: 'read', arguments: { path: 'file.txt' } }
+    const branch: PiBranchPage = { ...fakeBranchPage('progress-session'), items: [{
+      type: 'message', id: 'assistant', parentId: null, timestamp: new Date(900).toISOString(),
+      message: { role: 'assistant', content: [slow, fast], timestamp: 900,
+        api: 'openai-completions', provider: 'fixture', model: 'fixture', stopReason: 'toolUse',
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } },
+    }] }
+    piBranchStore.setData('progress-session', branch)
+    for (const call of [slow, fast]) {
+      internal.handlePiEvent('progress-session', { event: { type: 'tool_execution_start', toolCallId: call.id, toolName: call.name, args: call.arguments } })
+      now += 100
+    }
+    internal.handlePiEvent('progress-session', { event: { type: 'tool_execution_end', toolCallId: fast.id, toolName: fast.name, result: { content: [{ type: 'text', text: 'fast output' }] }, isError: false } })
+    const early = buildPiHistoryItems(piBranchStore.getData('progress-session')!)[0]
+    if (early.kind !== 'assistant_message') throw new Error('Missing assistant tool rows')
+    expect(getToolExecutionStatus({ ...early.toolExecutions?.fast, call: fast })).toBe('completed')
+    expect(getToolExecutionStatus({ ...early.toolExecutions?.slow, call: slow })).toBe('running')
+    expect(early.toolResults.fast.content).toEqual([{ type: 'text', text: 'fast output' }])
+    expect(early.toolExecutions?.fast).toMatchObject({ startedAt: 1_100, completedAt: 1_200 })
+
+    now = 21_000
+    internal.handlePiEvent('progress-session', { event: { type: 'tool_execution_end', toolCallId: slow.id, toolName: slow.name, result: { content: [] }, isError: false } })
+    const results = [slow, fast].map(call => ({ role: 'toolResult' as const, toolCallId: call.id, toolName: call.name, content: [{ type: 'text' as const, text: `${call.id} official output` }], timestamp: now, isError: false }))
+    for (const message of results) internal.handlePiEvent('progress-session', { event: { type: 'message_end', message } })
+    const delivered = piBranchStore.getData('progress-session')!.client!.toolExecutions!
+    expect(delivered.fast).toMatchObject({ completedAt: 1_200, result: results[1] })
+    expect(delivered.slow).toMatchObject({ completedAt: 21_000, result: results[0] })
+    // Refresh from persisted history, then reconstruct the same per-call rows.
+    piBranchStore.setData('progress-session', { ...branch, items: [...branch.items, ...results.map(message => ({
+      type: 'message' as const, id: `result-${message.toolCallId}`, parentId: 'assistant', timestamp: new Date(now).toISOString(), message,
+    }))] })
+    const restored = buildPiHistoryItems(piBranchStore.getData('progress-session')!)[0]
+    if (restored.kind !== 'assistant_message') throw new Error('Missing restored tool rows')
+    expect(restored.toolExecutions?.fast).toMatchObject({ startedAt: 1_100, completedAt: 1_200, isRunning: false })
+    expect(restored.toolExecutions?.slow).toMatchObject({ startedAt: 1_000, completedAt: 21_000, isRunning: false })
+    expect(restored.toolResults.fast).toEqual(results[1])
+    internal.handlePiEvent('progress-session', { event: { type: 'tool_execution_update', toolCallId: fast.id, toolName: fast.name } })
+    expect(getToolExecutionStatus({ ...piBranchStore.getData('progress-session')!.client!.toolExecutions!.fast, call: fast })).toBe('completed')
   })
 })
 
