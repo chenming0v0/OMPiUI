@@ -39,6 +39,23 @@ describe('piSessionStateStore pending dialog recovery', () => {
     expect(busy.some(entry => entry.sessionId === 'session-1' && entry.pendingAction?.type === 'permission')).toBe(true)
   })
 
+  it('recovers a form once with its HTML, deadline and generation and ignores a settled old snapshot', () => {
+    const request = dialogRequest({ kind: 'form', html: '<form><input name="answer"></form>', expiresAt: '2099-01-01T00:00:00.000Z' })
+    piSessionStateStore.setState('session-1', stateWith([request]))
+    piSessionStateStore.setState('session-1', stateWith([request]))
+    expect(extensionUiStore.getSnapshot().sessions['session-1']?.pending).toEqual([request])
+    expect(activeSessionStore.getBusySessionsSnapshot().find(entry => entry.sessionId === 'session-1')?.pendingAction?.type).toBe('question')
+    const version = piSessionStateStore.beginRequest('session-1')
+    extensionUiStore.requestSettled('session-1', request.requestId, request.workerGeneration)
+    piSessionStateStore.setStateIfCurrent('session-1', stateWith([request]), version)
+    expect(extensionUiStore.getSnapshot().sessions['session-1']?.pending).toEqual([])
+    const replacement = { ...request, workerGeneration: 'gen-2' }
+    piSessionStateStore.setState('session-1', stateWith([replacement]))
+    expect(extensionUiStore.getSnapshot().sessions['session-1']?.pending).toEqual([replacement])
+    extensionUiStore.requestSettled('session-1', request.requestId, 'gen-1')
+    expect(extensionUiStore.getSnapshot().sessions['session-1']?.pending).toEqual([replacement])
+  })
+
   it('does not restore for another session or when absent', () => {
     piSessionStateStore.setState('session-1', stateWith([dialogRequest()]))
     piSessionStateStore.setState('session-2', stateWith(undefined))
@@ -143,7 +160,7 @@ describe('piSessionStateStore pending dialog recovery', () => {
     expect(snapshot?.state.statuses.mode).toBe('Planning')
   })
 
-  it.each(['ask', 'confirm', 'input', 'editor'] as const)('reconciles a missing %s without dropping newer live requests', kind => {
+  it.each(['ask', 'form', 'confirm', 'input', 'editor'] as const)('reconciles a missing %s without dropping newer live requests', kind => {
     const old = dialogRequest({ kind })
     const fresh = dialogRequest({ requestId: 'fresh' })
     extensionUiStore.requestOpened(old, { epoch: 'events', sequence: 1 })

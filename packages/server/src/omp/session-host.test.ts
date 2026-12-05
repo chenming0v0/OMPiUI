@@ -6,11 +6,58 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PROTOCOL_VERSION, type JsonObject } from "@ompiui/protocol"
 import { EventHub } from "../event-hub.ts"
-import { getDriverMode } from "@ompiui/omp-worker"
+import { COMMAND_HANDLERS, getDriverMode, OmpExtensionUiBridge, type CommandContext } from "@ompiui/omp-worker"
 import type { WorkerSession } from "./worker-client.ts"
 import type { RuntimeSupervisor } from "./supervisor.ts"
 import { SessionHost } from "./session-host.ts"
 import type { WorkerEvent } from "@ompiui/omp-worker"
+
+test('routes form requests, reconnect snapshots and typed data responses without rewriting field names', async t => {
+  const id = 'form-transport-session'
+  const ui = new OmpExtensionUiBridge()
+  const responses: JsonObject[] = []
+  ui.bind(id, response => responses.push(JSON.parse(JSON.stringify(response))))
+  const context = { requireRuntime: () => ({ respondExtensionUi: async (requestId: string, response: JsonObject) => ui.respond(requestId, response) }) } as unknown as CommandContext
+  let receive: (event: WorkerEvent) => void = () => {}
+  const worker = {
+    command: async (type: string, params?: JsonObject) => {
+      if (type === 'state.get') return JSON.parse(JSON.stringify({ pendingExtensionUiRequests: ui.listPending() }))
+      if (type === 'respondExtensionUi') return COMMAND_HANDLERS.respondExtensionUi!(context, params ?? {})
+      return {}
+    },
+    getSessionId: () => id, getSessionFile: () => undefined, getCwd: () => '.',
+    onEvent: (listener: typeof receive) => { receive = listener; return () => {} },
+    onCrash: () => () => {}, onClose: () => () => {}, dispose: async () => {},
+  } as unknown as WorkerSession
+  const supervisor = { onEvent: () => () => {}, open: async () => worker } as unknown as RuntimeSupervisor
+  const hub = new EventHub()
+  const host = new SessionHost(supervisor, hub)
+  const unsubscribe = ui.onEvent(event => receive({ kind: 'event', generation: 'worker-1', sessionId: id, channel: 'extension.ui', event: JSON.parse(JSON.stringify(event)) }))
+  t.after(() => { unsubscribe(); ui.cancelAll('runtime_disposed'); host.dispose() })
+  await host.openSession('.')
+  const stream = { kind: 'session' as const, id }
+  const start = hub.getCursor(stream)
+  ui.handleOmpRequest(JSON.parse('{"type":"extension_ui_request","id":"1234567890123456","method":"form","html":"<input name=\\"__proto__\\"><input name=\\"constructor\\"><input type=\\"number\\" name=\\"toString\\">","timeout":60000}'))
+  const snapshot = await host.sessionQuery(id, 'state.get') as JsonObject
+  assert.deepEqual(snapshot.pendingExtensionUiRequests, ui.listPending())
+  assert.ok(snapshot.pendingExtensionUiCursor)
+  const opened = hub.replaySince(stream, start).events.filter(event => event.channel === 'extension.ui')
+  assert.deepEqual(opened.map(event => event.payload), [{ type: 'requested', request: ui.listPending()[0] }])
+  const requestId = '1234567890123456'
+  await assert.rejects(Promise.resolve(host.executeSessionCommand(id, 'respondExtensionUi', { requestId, response: { data: { invalid: true } } })), { code: 'INVALID_REQUEST' })
+  assert.equal(ui.listPending().length, 1)
+  assert.deepEqual(responses, [])
+  const data = JSON.parse('{"__proto__":"kept","constructor":["one","two"],"toString":2}') as JsonObject
+  const params = JSON.parse(JSON.stringify({ requestId, response: { responseId: 'web-response', data } })) as JsonObject
+  await host.executeSessionCommand(id, 'respondExtensionUi', params)
+  assert.deepEqual(responses, [{ type: 'extension_ui_response', id: requestId, data }])
+  assert.equal(Object.hasOwn(responses[0]!.data as JsonObject, '__proto__'), true)
+  assert.deepEqual((await host.sessionQuery(id, 'state.get') as JsonObject).pendingExtensionUiRequests, [])
+  await assert.rejects(Promise.resolve(host.executeSessionCommand(id, 'respondExtensionUi', params)), { code: 'EXTENSION_UI_CANCELLED' })
+  assert.equal(responses.length, 1)
+  const settled = hub.replaySince(stream, start).events.filter(event => event.channel === 'extension.ui' && (event.payload as JsonObject).type === 'settled')
+  assert.equal(settled.length, 1)
+})
 
 test('global settings writes broadcast only after successful catalog completion', async t => {
   let fail = false

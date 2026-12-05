@@ -165,6 +165,9 @@ jobs:
       - name: Verify isolated Node and compiled Bun runtime continuation
         run: node scripts/verify-packaged-omp-runtime.mjs --runtime "$OMPI_OMP_RUNTIME_DIR"
 
+      - name: Verify native HTML ask RPC submission, cancellation and timeout
+        run: node scripts/verify-omp-rpc-entry.mjs "$OMPI_OMP_BIN"
+
   test-omp-config-windows:
     name: OMP npm roles windows
     if: needs.plan.outputs.mode == 'full'

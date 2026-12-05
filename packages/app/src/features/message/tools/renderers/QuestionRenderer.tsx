@@ -149,6 +149,15 @@ function buildQAList(
   output: string | undefined,
   metadata: Record<string, unknown> | undefined,
 ): QAPair[] {
+  // HTML ask returns the official readable field answers, not legacy selectedOptions.
+  if (typeof inputObj?.html === 'string' && Array.isArray(metadata?.answers)) {
+    return metadata.answers.flatMap(value => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+      const answer = value as Record<string, unknown>
+      if (typeof answer.question !== 'string' || typeof answer.answer !== 'string') return []
+      return [{ question: answer.question, options: [], answers: answer.answer ? [answer.answer] : [], timedOut: metadata.timedOut === true }]
+    })
+  }
   // 从 input 获取问题结构
   const questions = extractQuestions(inputObj)
   // Native ask results use selectedOptions/customInput (single question), or

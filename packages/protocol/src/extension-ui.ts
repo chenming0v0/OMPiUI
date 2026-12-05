@@ -1,4 +1,4 @@
-export type ExtensionUiDialogKind = "select" | "confirm" | "input" | "editor" | "ask"
+export type ExtensionUiDialogKind = "select" | "confirm" | "input" | "editor" | "ask" | "form"
 
 type ExtensionUiDialogRequestBase = {
   requestId: string
@@ -27,12 +27,14 @@ export type ExtensionUiDialogRequest =
   | (ExtensionUiDialogRequestBase & { kind: "input"; placeholder?: string })
   | (ExtensionUiDialogRequestBase & { kind: "editor"; prefill?: string; promptStyle?: boolean })
   | (ExtensionUiDialogRequestBase & { kind: "ask"; questions: NativeAskQuestion[] })
+  | (ExtensionUiDialogRequestBase & { kind: "form"; html: string })
 
 export type ExtensionUiDialogResponse =
   | { responseId?: string; value: string }
   | { responseId?: string; confirmed: boolean }
   | { responseId?: string; cancelled: true }
   | { responseId?: string; answers: NativeAskAnswer[] }
+  | { responseId?: string; data: Record<string, string | number | string[]> }
 
 export type ExtensionUiSettlementReason =
   | "submitted"

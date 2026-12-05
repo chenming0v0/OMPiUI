@@ -34,7 +34,7 @@ export function useInlineAskRequests(sessionId: string | null, items: PiTimeline
   const pending = useMemo(() => requests.filter(request => !targets.get(askRequestKey(request))?.inline), [requests, targets])
 
   // 表单状态留在稳定的请求实例上；Portal 迁移和队列翻页只改变挂载位置。
-  const dialogs = requests.filter((request): request is NativeAskRequest => request.kind === 'ask').map(request => {
+  const dialogs = requests.filter((request): request is NativeAskRequest => request.kind === 'ask' || request.kind === 'form').map(request => {
     const target = targets.get(askRequestKey(request))
     return <NativeAskDialogCard key={askRequestKey(request)} request={request} target={target?.element ?? null} onLayoutChange={target?.onLayoutChange} />
   })
