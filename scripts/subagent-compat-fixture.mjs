@@ -137,7 +137,21 @@ export async function createSubagentCompatFixture(runtimeDir = process.env.OMPI_
           if (marker.startsWith('WAKE')) delta = call('write', { path: 'agent://OrderingChild', content: `COMPAT_${marker}` }, id)
           else {
             const merge = marker === 'MERGE_SPAWN', structured = marker === 'YIELD_SPAWN' || marker === 'GUI_SPAWN'
-            delta = call('task', { i: 'Exercising native compatibility', context: 'Isolated deterministic native compatibility acceptance. Do not retry any merge.', tasks: [{ name: merge ? 'MergeChild' : structured ? 'YieldChild' : 'OrderingChild', agent: 'task', ...(marker === 'GUI_SPAWN' ? { description: 'GUI observation child' } : {}), task: `COMPAT_CHILD_${merge ? 'MERGE' : structured ? 'YIELD' : 'ORDER'}. ${marker === 'GUI_SPAWN' ? 'COMPAT_GUI_GATE. ' : ''}Return the requested fixture result.`, ...(merge ? { isolated: true } : {}) }] }, id)
+            delta = call('task', {
+              i: 'Exercising native compatibility',
+              context: 'Isolated deterministic native compatibility acceptance. Do not retry any merge.',
+              tasks: [{
+                name: merge ? 'MergeChild' : structured ? 'YieldChild' : 'OrderingChild',
+                agent: 'task',
+                solutionSpace: 'Return the requested deterministic fixture result; no alternative design or retries.',
+                ...(marker === 'GUI_SPAWN' ? { description: 'GUI observation child' } : {}),
+                task: `COMPAT_CHILD_${merge ? 'MERGE' : structured ? 'YIELD' : 'ORDER'}. ${marker === 'GUI_SPAWN' ? 'COMPAT_GUI_GATE. ' : ''}Return the requested fixture result.`,
+                // OMP 19 enables native yield only when a schema resolves;
+                // task.structured alone does not supply an output schema.
+                ...(merge || structured ? { outputSchema: { type: 'string' }, schemaMode: 'strict' } : {}),
+                ...(merge ? { isolated: true } : {}),
+              }],
+            }, id)
           }
         } else delta = { content: `REAL_PARENT_REPLY_${marker ?? 'IDLE'}` }
       }

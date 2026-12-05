@@ -39,9 +39,9 @@ async function screenshot(name) {
 }
 try {
   server = await startOmpiUiServer({ host: '127.0.0.1', port: 8800, authToken: SUBAGENT_COMPAT_AUTH_TOKEN, webRoot: path.join(repoRoot, 'packages/app/dist') }, { installSignalHandlers: false })
-  // Create the session by sending through the real composer. session.create
-  // returns a pending draft, not a persisted ID that can be reopened by URL.
-  const draftUrl = `${origin}/?token=${SUBAGENT_COMPAT_AUTH_TOKEN}#/?dir=${encodeURIComponent(fixture.structuredCwd)}`
+  // Authenticate first, then select the project in the regular UI: startup
+  // consumes ?token and clears the hash too, so a combined draft URL loses dir.
+  // Only the real composer creates/sends this session; no pending draft URL.
   browser = await chromium.launch({ headless: true })
   context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, locale: 'en-US' })
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true })
@@ -49,15 +49,43 @@ try {
   page.setDefaultTimeout(60000)
   page.on('pageerror', error => report.pageErrors.push(String(error)))
   page.on('request', request => { if (request.method() === 'POST') report.browserRequests.push({ time: Date.now(), url: request.url(), body: request.postData() }) })
-  await page.goto(draftUrl)
+  await page.goto(`${origin}/?token=${SUBAGENT_COMPAT_AUTH_TOKEN}`)
+  const modelSelector = page.getByRole('button', { name: 'Select model', exact: true })
+  await until('initial model catalog ready', () => modelSelector.isEnabled())
+  await page.getByRole('button', { name: 'Global', exact: true }).click()
+  await page.getByRole('button', { name: 'Add project...', exact: true }).click()
+  const projectDialog = page.getByRole('dialog')
+  await projectDialog.getByPlaceholder('Type path...', { exact: true }).fill(fixture.structuredCwd)
+  // Enter in this picker selects its highlighted child, not necessarily the
+  // typed directory. The explicit footer action selects the fixture root.
+  await projectDialog.getByRole('button', { name: 'Add current', exact: true }).click()
+  await projectDialog.waitFor({ state: 'hidden' })
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('dir') === fixture.structuredCwd)
+  await modelSelector.click()
+  await page.locator('button[data-model-key="subagent-compat:offline"][data-focus-target="item"]').click()
+  await page.getByRole('button', { name: 'Native subagent compatibility fixture', exact: true }).waitFor({ state: 'visible' })
+  await screenshot('00-project-and-model-selected')
   const composer = page.getByPlaceholder(/^Reply to Agent/)
   await composer.fill('COMPAT_GUI_SPAWN')
-  await composer.press('Enter')
+  // The default send shortcut is Ctrl+Enter. Clicking the real Send button
+  // avoids interpreting a plain Enter newline as a submitted prompt.
+  const [sendResponse] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/commands/sendUserMessage')),
+    page.getByRole('button', { name: 'Send message', exact: true }).click(),
+  ])
+  assert.ok(sendResponse.ok(), `GUI send rejected: ${await sendResponse.text()}`)
+  assert.equal(sendResponse.request().postDataJSON().text, 'COMPAT_GUI_SPAWN')
   await until('native child provider gate', () => existsSync(fixture.providerEvidence) && entries(fixture.providerEvidence).some(event => event.kind === 'provider-gate-held' && event.gate === 'gui'))
+  await page.waitForURL(url => /^#\/session\/(?!pending-)[^?]+/.test(url.hash))
   const parentUrl = page.url()
   const parent = { sessionId: new URL(parentUrl).hash.match(/^#\/session\/([^?]+)/)?.[1], cwd: fixture.structuredCwd }
   assert.ok(parent.sessionId, 'Sending through the composer must navigate to a persisted session')
   report.parent = parent
+  const parentState = await command('state.get', {}, parent.sessionId)
+  assert.equal(parentState.cwd, fixture.structuredCwd, 'GUI must create the parent in the structured fixture project')
+  assert.equal(parentState.model?.provider, 'subagent-compat')
+  assert.equal(parentState.model?.id, 'offline')
+  report.checks.push('Regular GUI selects the structured project and fixture model, then sends one real composer prompt')
   const readChild = async () => {
     const state = await command('state.get', {}, parent.sessionId)
     return state.subagents?.find(run => run.id === 'YieldChild')
@@ -110,7 +138,7 @@ try {
   await until('task completion propagated', async () => await page.getByTestId('task-slot').getAttribute('data-status') === 'completed')
   assert.match(await page.getByTestId('task-slot').getByRole('button', { name: 'task', exact: true }).getAttribute('class'), /bg-accent-secondary-100\/20/)
   await until('automatic left child removed', async () => await page.locator('[data-fork-depth]').count() === 0)
-  // Detail tabs persist over reload. Open it through the directory if needed.
+  // Independent detail tabs are not persisted; reopen via the directory.
   await page.getByRole('button', { name: 'Agent directory', exact: true }).first().click()
   const finished = page.getByRole('list', { name: 'Finished · 1', exact: true })
   await finished.waitFor({ state: 'visible' })

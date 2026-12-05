@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process"
 import { OmpRpcSession } from "../packages/omp-worker/src/omp/omp-session.ts"
 import { OmpRpcClient, unwrapResponse } from "../packages/omp-worker/src/omp/rpc-client.ts"
 import { resolveOmpCommand } from "../packages/omp-worker/src/omp/omp-command.ts"
-import { appendTranscriptEvent } from "../packages/app/src/omp/ompSubagentTranscript.ts"
+import { appendTranscriptEvent, transcriptItemsFromMessages } from "../packages/app/src/omp/ompSubagentTranscript.ts"
 
 // Run with node --import tsx. A deterministic local provider drives real native
 // tool execution; all configuration, projects and native transcripts are isolated.
@@ -41,6 +41,9 @@ let requests = 0
 const childText = `LIVE_CHILD_OUTPUT\n${Array.from({ length: 400 }, (_, index) =>
   `${index}: ${createHash("sha256").update(String(index)).digest("hex")}`).join("\n")}\nFINAL_CHILD_OUTPUT`
 const streamedChildren = new Set()
+// OMP 19 only exposes yield when a child has an output schema; structured: true
+// alone merely allows schemas. This per-spawn contract also works on 18.12.6.
+const outputSchema = { type: "string" }
 const server = createServer(async (request, response) => {
   try {
     let body = ""
@@ -48,11 +51,14 @@ const server = createServer(async (request, response) => {
     const input = JSON.parse(body)
     const tools = (input.tools ?? []).map(tool => tool.function?.name)
     const requestIndex = ++requests
-    const child = tools.includes("yield")
-    const childIndex = child ? JSON.stringify(input.messages).match(/Offline fixture child index: (\d+)/)?.[1] : undefined
+    const userText = input.messages.filter(message => message.role === "user").map(message => JSON.stringify(message.content)).join("\n")
+    const childIndex = userText.match(/Offline fixture child index: (\d+)/)?.[1]
+    const child = childIndex !== undefined && tools.length > 0
     const streamText = child && !streamedChildren.has(childIndex)
     let delta
     if (child) {
+      assert.equal(input.model, "offline", "children must use the configured loopback task model")
+      assert.ok(tools.includes("yield"), `${childIndex}: schema-bearing child must expose yield`)
       assert.ok(!tools.includes("task"), "a child must not have the task tool")
       childRequests += 1
       activeChildren += 1
@@ -71,10 +77,11 @@ const server = createServer(async (request, response) => {
       delta = { tool_calls: [{
         index: 0, id: "offline-ten-task", type: "function",
         function: { name: "task", arguments: JSON.stringify({
-          i: "Run ten offline children",
+          // Use the advertised batch API, not legacy top-level instruction fields.
           context: "This is an isolated offline runtime verification. Return a completion through yield.",
           tasks: Array.from({ length: 10 }, (_, index) => ({
             name: `OfflineChild${index}`, agent: "task", task: `Offline fixture child index: ${index}. Return an offline completion using yield.`,
+            solutionSpace: "Fixed offline response followed by one yield", outputSchema, schemaMode: "strict",
           })),
         }) },
       }] }
@@ -129,6 +136,8 @@ writeFileSync(path.join(agent, "config.yml"), `modelRoles:
   default: runtime-fixture/offline
   task: runtime-fixture/offline
   smol: runtime-fixture/offline
+title:
+  enabled: false
 task:
   batch: true
   maxConcurrency: 10
@@ -171,7 +180,7 @@ try {
         observedRunning.add(observed.id)
         observedIdle.delete(observed.id)
       }
-      if (observed?.activity === "idle" && observed.pendingAsync === false) observedIdle.add(observed.id)
+      if (observed?.activity === "idle" && observed.pendingAsync === false && observedRunning.has(observed.id)) observedIdle.add(observed.id)
     }
     if (frame.kind === "event" && frame.payload?.event) {
       const id = frame.payload.id
@@ -203,12 +212,23 @@ try {
   assert.equal(observedIdle.size, 10, "every native child must be observed quiescent")
   assert.deepEqual([...terminalWithoutIdle], [], "native idle must precede terminal lifecycle")
   for (const id of finished) {
+    assert.ok(observedRunning.has(id), `${id}: native running must be observed`)
+    assert.ok(observedIdle.has(id), `${id}: native idle must follow running`)
     const items = transcripts.get(id) ?? []
-    assert.ok(items.some(item => item.kind === "assistant" && item.text === childText),
-      `${id}: chunked output must reach the UI decoder without loss; ${JSON.stringify(items.map(item => ({
-        kind: item.kind, length: item.text.length, offset: item.textOffset,
-        prefix: item.text.slice(0, 40), suffix: item.text.slice(-60), tool: item.toolName,
-      })))}`)
+    // Live frames are bounded previews, not the durable transcript. Their offset
+    // identifies the retained suffix; the UI recovers the full reply from history.
+    const preview = items.find(item => item.kind === "assistant" && item.text.endsWith("FINAL_CHILD_OUTPUT"))
+    assert.ok(preview, `${id}: final streamed text must reach the UI decoder`)
+    assert.equal(preview.streaming, false, `${id}: final preview must settle`)
+    assert.equal(preview.text, childText.slice(preview.textOffset ?? 0), `${id}: preview offset must account for every retained byte`)
+    const history = await runtime.getSubagentMessages({ subagentId: id })
+    assert.equal(history.hasMore, false, `${id}: fixture transcript must fit in one history page`)
+    assert.equal(history.previewTruncated, false, `${id}: fixture history must not be truncated`)
+    const restored = transcriptItemsFromMessages(history.messages)
+    assert.ok(restored.some(item => item.kind === "assistant" && item.text === childText),
+      `${id}: native transcript recovery must restore the exact full child output`)
+    assert.ok(restored.some(item => item.kind === "tool" && item.toolName === "yield" && item.toolStatus === "completed"),
+      `${id}: recovered transcript must retain the successful yield`)
     assert.ok(items.some(item => item.kind === "tool" && item.toolName === "yield" && item.toolStatus === "completed"),
       `${id}: final tool status must reach the UI`)
   }
@@ -280,9 +300,11 @@ async function verifyRecursion(depth, scope, managed) {
       const task = tools.find(tool => tool.function?.name === "task")
       let delta = { content: "Offline fixture title" }
       let output
-      if (marker && (Number(marker[1]) === 0 ? tools.length > 0 : tools.some(tool => tool.function?.name === "yield"))) {
+      if (marker && tools.length > 0) {
         const level = Number(marker[1])
         const node = marker[2]
+        assert.equal(input.model, "offline", `${node}: configured loopback model`)
+        if (level > 0) assert.ok(tools.some(tool => tool.function?.name === "yield"), `${node}: schema-bearing child must expose yield`)
         const expected = depth < 0 || level < depth
         assert.equal(Boolean(task), expected, `${scope} depth=${depth} ${node}: task tool availability`)
         if (task) assert.ok(task.function.parameters?.properties?.tasks, `${node}: real task schema`)
@@ -294,8 +316,11 @@ async function verifyRecursion(depth, scope, managed) {
           delta = { tool_calls: [{
             index: 0, id: `task-${node}`, type: "function",
             function: { name: "task", arguments: JSON.stringify({
-              i: "Delegate recursion fixture", context: "Isolated recursion acceptance. Complete through yield.",
-              tasks: names.map(name => ({ name, task: `RECURSION_LEVEL=${level + 1}; NODE=${name}. Complete the isolated fixture through yield.` })),
+              context: "Isolated recursion acceptance. Complete through yield.",
+              tasks: names.map(name => ({ name, agent: "task",
+                task: `RECURSION_LEVEL=${level + 1}; NODE=${name}. Complete the isolated fixture through yield.`,
+                solutionSpace: "Fixed recursion fixture, delegate only the prescribed next generation", outputSchema, schemaMode: "strict",
+              })),
             }) },
           }] }
         } else if (level > 0 && record.requests === 1) {
@@ -336,7 +361,7 @@ async function verifyRecursion(depth, scope, managed) {
   const globalFile = path.join(agentDir, "config.yml")
   const projectFile = path.join(workspace, ".omp", "config.yml")
   writeFileSync(modelsFile, `providers:\n  recursion-fixture:\n    baseUrl: http://127.0.0.1:${provider.address().port}/v1\n    apiKey: sk-isolated\n    api: openai-completions\n    models:\n      - id: offline\n        name: Offline\n        reasoning: false\n        input: [text]\n        contextWindow: 128000\n        maxTokens: 32768\n        cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}\n`)
-  writeFileSync(globalFile, `modelRoles:\n  default: recursion-fixture/offline\n  task: recursion-fixture/offline\n  smol: recursion-fixture/offline\ntask:\n  batch: true\n  structured: true\n  maxConcurrency: 2\n  maxRecursionDepth: ${scope === "global" ? depth : depth === 0 ? 3 : 0}\n  maxRuntimeMs: 30000\nasync:\n  enabled: false\nautoResume: false\n`)
+  writeFileSync(globalFile, `modelRoles:\n  default: recursion-fixture/offline\n  task: recursion-fixture/offline\n  smol: recursion-fixture/offline\ntitle:\n  enabled: false\ntask:\n  batch: true\n  structured: true\n  maxConcurrency: 2\n  maxRecursionDepth: ${scope === "global" ? depth : depth === 0 ? 3 : 0}\n  maxRuntimeMs: 30000\nasync:\n  enabled: false\nautoResume: false\n`)
   writeFileSync(projectFile, scope === "project" ? `task:\n  maxRecursionDepth: ${depth}\n` : "{}\n")
   const originals = new Map([modelsFile, globalFile, projectFile].map(file => [file, readFileSync(file, "utf8")]))
   let session
