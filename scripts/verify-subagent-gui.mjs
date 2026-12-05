@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { createSubagentCompatFixture, entries, journalStamps, repoRoot, sha256, SUBAGENT_COMPAT_AUTH_TOKEN } from './subagent-compat-fixture.mjs'
 
@@ -39,12 +39,9 @@ async function screenshot(name) {
 }
 try {
   server = await startOmpiUiServer({ host: '127.0.0.1', port: 8800, authToken: SUBAGENT_COMPAT_AUTH_TOKEN, webRoot: path.join(repoRoot, 'packages/app/dist') }, { installSignalHandlers: false })
-  // Deliberate public session creation is setup only. The prompt below is sent
-  // through the real composer; all subsequent status comes from the live server.
-  const parent = await command('session.create', { cwd: fixture.structuredCwd })
-  assert.ok(parent.sessionId)
-  report.parent = parent
-  const parentUrl = `${origin}/?token=${SUBAGENT_COMPAT_AUTH_TOKEN}#/session/${parent.sessionId}?dir=${encodeURIComponent(fixture.structuredCwd)}`
+  // Create the session by sending through the real composer. session.create
+  // returns a pending draft, not a persisted ID that can be reopened by URL.
+  const draftUrl = `${origin}/?token=${SUBAGENT_COMPAT_AUTH_TOKEN}#/?dir=${encodeURIComponent(fixture.structuredCwd)}`
   browser = await chromium.launch({ headless: true })
   context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, locale: 'en-US' })
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true })
@@ -52,11 +49,15 @@ try {
   page.setDefaultTimeout(60000)
   page.on('pageerror', error => report.pageErrors.push(String(error)))
   page.on('request', request => { if (request.method() === 'POST') report.browserRequests.push({ time: Date.now(), url: request.url(), body: request.postData() }) })
-  await page.goto(parentUrl)
-  const composer = page.getByRole('textbox').first()
+  await page.goto(draftUrl)
+  const composer = page.getByPlaceholder(/^Reply to Agent/)
   await composer.fill('COMPAT_GUI_SPAWN')
   await composer.press('Enter')
-  await until('native child provider gate', () => entries(fixture.providerEvidence).some(event => event.kind === 'provider-gate-held' && event.gate === 'gui'))
+  await until('native child provider gate', () => existsSync(fixture.providerEvidence) && entries(fixture.providerEvidence).some(event => event.kind === 'provider-gate-held' && event.gate === 'gui'))
+  const parentUrl = page.url()
+  const parent = { sessionId: new URL(parentUrl).hash.match(/^#\/session\/([^?]+)/)?.[1], cwd: fixture.structuredCwd }
+  assert.ok(parent.sessionId, 'Sending through the composer must navigate to a persisted session')
+  report.parent = parent
   const readChild = async () => {
     const state = await command('state.get', {}, parent.sessionId)
     return state.subagents?.find(run => run.id === 'YieldChild')

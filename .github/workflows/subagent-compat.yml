@@ -53,6 +53,7 @@ jobs:
       - name: Build frontend
         run: npm run build -w @ompiui/app
       - name: Install isolated browser driver
+        id: browser
         run: |
           npm install --prefix "$RUNNER_TEMP/subagent-browser" --no-save --package-lock=false playwright@1.56.1
           "$RUNNER_TEMP/subagent-browser/node_modules/.bin/playwright" install --with-deps chromium
@@ -60,6 +61,7 @@ jobs:
       - name: Verify native subagent GUI and reconnect
         run: node --import tsx scripts/verify-subagent-gui.mjs --runtime-dir "$OMPI_OMP_RUNTIME_DIR"
       - name: Verify native observation and terminal ordering
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node --import tsx scripts/verify-subagent-runtime.mjs
       - name: Retain native state and browser evidence
         if: always()
