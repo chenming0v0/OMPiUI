@@ -69,7 +69,7 @@ describe('HTML native ask', () => {
     submit()
     expect(respondPiExtensionUi).not.toHaveBeenCalled()
     expect(screen.getAllByRole('alert')).toHaveLength(3)
-    fireEvent.click(screen.getByRole('button', { name: 'A', exact: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'A' }))
     fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: 'ada@example.com' } })
     fireEvent.change(screen.getByLabelText('Count'), { target: { value: '4' } })
     submit()
@@ -85,7 +85,7 @@ describe('HTML native ask', () => {
       <label>Regions <select name="regions" multiple><option value="eu" selected>Europe</option><option value="us">US</option><option value="blocked" disabled>Blocked region</option></select></label></form>`)
     expect(screen.getAllByText('Deployment')).toHaveLength(1)
     expect(screen.queryByText('extras')).toBeNull()
-    const choices = screen.getAllByRole('button', { name: 'Same label', exact: true })
+    const choices = screen.getAllByRole('button', { name: 'Same label' })
     expect(choices[0]).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(choices[1])
     expect(choices[0]).toHaveAttribute('aria-pressed', 'false')
@@ -93,7 +93,7 @@ describe('HTML native ask', () => {
     expect(screen.getByRole('button', { name: 'Unavailable' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Blocked region' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Notify me' }))
-    fireEvent.click(screen.getByRole('button', { name: 'US', exact: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'US' }))
     submit()
     await waitFor(() => expect(respondPiExtensionUi).toHaveBeenCalledWith('session-1', 'form-1', expect.objectContaining({
       data: { target: 'remote', extras: 'notify', regions: ['eu', 'us'] },
