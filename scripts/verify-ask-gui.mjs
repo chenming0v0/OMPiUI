@@ -64,9 +64,14 @@ const richQuestions = [
   ] },
 ]
 const richHtml = '<form>' + richQuestions.map(q => '<fieldset><legend>' + q.header + '</legend><p>' + q.question + '</p>' + q.options.map((option, i) => '<label><input type="radio" name="' + q.id + '" value="' + i + '">' + option.label + '<small>' + option.description + '</small></label>').join('') + '</fieldset>').join('') + '</form>'
+// Actual reported short ask payload; no descriptions or extra question text added.
+const realHtml = '<form><p>ask 工具连通性测试。选几个选项并提交即可。</p><fieldset><legend>测试类型</legend><label><input type="radio" name="test_type" value="render" checked> 仅渲染验证</label><label><input type="radio" name="test_type" value="submit"> 完整提交流程</label><label><input type="radio" name="test_type" value="cancel"> 我点了取消</label></fieldset><fieldset><legend>收到的控件类型</legend><label><input type="checkbox" name="controls" value="radio" checked> 单选</label><label><input type="checkbox" name="controls" value="checkbox"> 复选</label><label><input type="checkbox" name="controls" value="number"> 数字输入</label><label><input type="checkbox" name="controls" value="text"> 文本输入</label></fieldset><label>数字字段测试 <input type="number" name="number_test" value="42" min="0" max="100"></label><label>文本字段测试 <input type="text" name="text_test" placeholder="随便写点什么"></label></form>'
 const richMode = new URLSearchParams(location.search).get('rich')
-const richRequest = { sessionId: 'rich-ask', requestId: 'rich-request', workerGeneration: 'worker-1', title: 'Ask', createdAt: new Date().toISOString(), ...(richMode === 'legacy' ? { kind: 'ask', questions: richQuestions } : { kind: 'form', html: richHtml }) }
-const richExecution = { call: { type: 'toolCall', id: 'rich-call', name: 'ask', arguments: richMode === 'legacy' ? { questions: richQuestions } : { html: richHtml } }, isRunning: true }
+const requestedStyle = new URLSearchParams(location.search).get('style')
+if (requestedStyle === 'classic' || requestedStyle === 'compact') themeStore.setToolCardStyle(requestedStyle)
+const requestHtml = richMode === 'real' ? realHtml : richHtml
+const richRequest = { sessionId: 'rich-ask', requestId: 'rich-request', workerGeneration: 'worker-1', title: 'Ask', createdAt: new Date().toISOString(), ...(richMode === 'legacy' ? { kind: 'ask', questions: richQuestions } : { kind: 'form', html: requestHtml }) }
+const richExecution = { call: { type: 'toolCall', id: 'rich-call', name: 'ask', arguments: richMode === 'legacy' ? { questions: richQuestions } : { html: requestHtml } }, isRunning: true }
 const richTimeline = [{ kind: 'tool_result', entryId: 'rich-start', timestamp: Date.now(), execution: richExecution }]
 function RichTool() {
   const ask = useInlineAskRequests(richRequest.sessionId, richTimeline)
@@ -77,7 +82,7 @@ function RichTool() {
 }
 function RichFixture() {
   const viewport = useChatViewportController({ sidebarExpanded: false, rightPanelOpen: false, requestedRightPanelWidth: 450 })
-  return <ChatViewportProvider value={viewport.value}><main ref={viewport.surfaceRef} className="min-h-full bg-bg-100 px-6 py-12 text-text-100"><div className="mx-auto max-w-[700px]"><RichTool /></div></main></ChatViewportProvider>
+  return <ChatViewportProvider value={viewport.value}><main ref={viewport.surfaceRef} className="min-h-full bg-bg-100 px-6 py-12 text-text-100"><div className={richMode === 'real' ? 'mx-auto max-w-[500px]' : 'mx-auto max-w-[700px]'}><RichTool /></div></main></ChatViewportProvider>
 }
 if (richMode) extensionUiStore.requestOpened(richRequest)
 createRoot(document.getElementById('root')!).render(richMode ? <RichFixture /> : <Fixture />)
@@ -145,8 +150,38 @@ createRoot(document.getElementById('root')!).render(richMode ? <RichFixture /> :
       await page.screenshot({ path: path.join(output, `${mode}-questionnaire-mobile-${colorScheme}.png`), fullPage: true })
     }
   }
+  const realLayouts = []
+  for (const style of ['classic', 'compact']) {
+    await page.setViewportSize({ width: 1000, height: 900 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.goto(`${fixtureUrl}?rich=real&style=${style}`)
+    const dialog = page.getByRole('dialog')
+    const first = dialog.getByRole('button', { name: '仅渲染验证', exact: true })
+    await first.waitFor()
+    const box = await first.boundingBox()
+    const heading = await dialog.getByText('测试类型', { exact: true }).evaluate(element => {
+      const style = getComputedStyle(element)
+      return { fontSize: parseFloat(style.fontSize), color: style.color }
+    })
+    realLayouts.push({ width: box.width, height: box.height, heading, style: await selectedStyle(first) })
+    assert.equal(await dialog.getByLabel('数字字段测试').inputValue(), '42')
+    await page.screenshot({ path: path.join(output, `real-request-${style}-desktop-dark.png`), fullPage: true })
+    await dialog.getByRole('button', { name: '完整提交流程', exact: true }).click()
+    assert.equal(await first.getAttribute('aria-pressed'), 'false')
+    assert.equal(await dialog.getByRole('button', { name: '完整提交流程', exact: true }).getAttribute('aria-pressed'), 'true')
+    await dialog.getByRole('button', { name: '复选', exact: true }).click()
+    assert.equal(await dialog.getByRole('button', { name: '单选', exact: true }).getAttribute('aria-pressed'), 'true')
+    assert.equal(await dialog.getByRole('button', { name: '复选', exact: true }).getAttribute('aria-pressed'), 'true')
+    for (const colorScheme of ['dark', 'light']) {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.emulateMedia({ colorScheme })
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+      await page.screenshot({ path: path.join(output, `real-request-${style}-mobile-${colorScheme}.png`), fullPage: true })
+    }
+  }
+  assert.deepEqual(realLayouts[0], realLayouts[1], 'classic and compact must render the same pending ask')
   assert.deepEqual(errors, [])
-  console.log('PASS: full inline legacy/HTML questionnaires, option descriptions, selection, submit availability, mobile wrapping, dark/light screenshots; short form values, disabled option and custom answer')
+  console.log('PASS: actual short ask payload in classic/compact with identical layout, single/multiple selection, mobile dark/light; complete legacy/HTML questionnaires and descriptions; form values, disabled option and custom answer')
 } finally {
   await browser?.close()
   await server?.close()
