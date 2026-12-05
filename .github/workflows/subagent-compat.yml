@@ -33,7 +33,7 @@ concurrency:
 jobs:
   native-gui:
     name: Subagent GUI OMP ${{ matrix.version }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -45,6 +45,11 @@ jobs:
       - uses: ./.github/actions/setup-omp-test
         with:
           version: ${{ matrix.version }}
+      - name: Verify shared state regressions
+        if: matrix.version == '18.12.6'
+        run: |
+          node --import tsx --test packages/omp-worker/src/omp/native-subagent-observation.test.ts packages/omp-worker/src/omp/omp-subagent-live.test.ts packages/omp-worker/src/omp/omp-session.test.ts
+          npm run test:run -w @ompiui/app -- src/omp/ompSubagentStore.test.ts src/features/message/tools/renderers/TaskRenderer.test.tsx src/features/subagents/useSubagentConversation.test.tsx
       - name: Build frontend
         run: npm run build -w @ompiui/app
       - name: Install isolated browser driver
