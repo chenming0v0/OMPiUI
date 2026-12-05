@@ -10,6 +10,8 @@ import {
   useState,
 } from 'react'
 import morphdom from 'morphdom'
+import { createPortal } from 'react-dom'
+import { MarkdownImage } from './MarkdownImage'
 import { useTranslation } from 'react-i18next'
 import { CodeBlock } from './CodeBlock'
 import { CodeIcon, EyeIcon, HandIcon, RetryIcon, ZoomInIcon, ZoomOutIcon } from './Icons'
@@ -34,6 +36,7 @@ import {
   HTML_SANDBOX_VIEWPORT_HEAD,
 } from './htmlSandbox'
 import { getCachedMermaidSvg, getOrRenderMermaidSvg } from './mermaidRenderCache'
+import { getLocalMarkdownImagePath } from './markdownImagePath'
 import { inferImageDimensions } from './imageDimensions'
 import i18n from '../i18n'
 import { notificationStore } from '../store/notificationStore'
@@ -135,7 +138,13 @@ function applyMarkdownHtml(root: HTMLElement, html: string) {
   )
   morphdom(root, next, {
     childrenOnly: true,
+    onBeforeElChildrenUpdated: element => !element.hasAttribute('data-markdown-image'),
     onBeforeElUpdated: (fromEl, toEl) => {
+      // React owns hydrated image children; morphdom only owns their placeholder.
+      if (fromEl.hasAttribute('data-markdown-image') &&
+        fromEl.getAttribute('data-markdown-image') === toEl.getAttribute('data-markdown-image') &&
+        fromEl.getAttribute('data-image-alt') === toEl.getAttribute('data-image-alt') &&
+        fromEl.getAttribute('data-image-title') === toEl.getAttribute('data-image-title')) return false
       if (fromEl instanceof HTMLElement && toEl instanceof HTMLElement) {
         preserveMarkdownControlState(fromEl, toEl)
       }
@@ -726,8 +735,7 @@ function renderInlineTokensToReact(tokens: unknown[], _isReasoning: boolean): Re
     if (item.type === 'image') {
       const src = typeof item.href === 'string' ? item.href : undefined
       if (!src || isUnsafeImageSrcInline(src)) return <span key={index}>[Image blocked: {String(item.text ?? '')}]</span>
-      const dimensions = inferImageDimensions(src)
-      return <img key={index} src={src} alt={String(item.text ?? '')} width={dimensions?.width} height={dimensions?.height} loading="eager" decoding="async" className="block max-w-full rounded-md" />
+      return <MarkdownImage key={index} src={src} alt={String(item.text ?? '')} title={typeof item.title === 'string' ? item.title : undefined} />
     }
     if (item.type === 'br') return <br key={index} />
     if (item.type === 'math') {
@@ -1271,6 +1279,7 @@ const MarkdownDomBlock = memo(function MarkdownDomBlock({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const appliedHtmlRef = useRef<string | null>(null)
   const appliedSrcRef = useRef<string | null>(null)
+  const [imageTargets, setImageTargets] = useState<HTMLElement[]>([])
   // 流式直接渲染最新 src，不叠 useDeferredValue：
   // 双重延迟会让 React 18 concurrent 每帧跑两轮协调（紧急+deferred），流式帧时长翻倍。
   const renderSrc = src
@@ -1321,6 +1330,8 @@ const MarkdownDomBlock = memo(function MarkdownDomBlock({
     appliedHtmlRef.current = html
     appliedSrcRef.current = renderSrc
     applyMarkdownHtml(root, html)
+    const targets = Array.from(root.querySelectorAll<HTMLElement>('[data-markdown-image]'))
+    setImageTargets(targets)
   }, [renderSrc, isReasoning, isLive])
 
   const handleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
@@ -1345,12 +1356,20 @@ const MarkdownDomBlock = memo(function MarkdownDomBlock({
   }, [])
 
   return (
-    <div
-      ref={rootRef}
-      className={MARKDOWN_BLOCK_CONTENT_CLASS}
-      onClick={handleClick}
-      onSubmit={handleSubmit}
-    />
+    <>
+      <div
+        ref={rootRef}
+        className={MARKDOWN_BLOCK_CONTENT_CLASS}
+        onClick={handleClick}
+        onSubmit={handleSubmit}
+      />
+      {imageTargets.map((target, index) => {
+        const imageSrc = target.getAttribute('data-markdown-image') ?? ''
+        if (!getLocalMarkdownImagePath(imageSrc)) return null
+        return createPortal(<MarkdownImage src={imageSrc} alt={target.getAttribute('data-image-alt') ?? ''}
+          title={target.getAttribute('data-image-title') ?? undefined} />, target, `${index}:${imageSrc}`)
+      })}
+    </>
   )
 })
 

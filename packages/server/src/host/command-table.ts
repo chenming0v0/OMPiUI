@@ -11,6 +11,7 @@ import {
   writeFileContent,
 } from "./files.ts"
 import { searchFilesByName, searchWorkspaceText } from "./file-search.ts"
+import { readImage } from "./image-read.ts"
 import { getGitDiff, getGitFileDiff, getGitInfo, getGitStatus } from "./git.ts"
 import path from "node:path"
 import { listGitWorktrees, mutateGitWorktree } from "./worktrees.ts"
@@ -225,6 +226,8 @@ const HOST_COMMAND_HANDLERS: Record<string, HostCommandHandler> = {
   }) as Promise<JsonValue>,
   "files.read": (ctx, params) => readFileContent(workspace(ctx, params), reqString(params, "path"),
     optString(params, "ifNoneMatch"), typeof params.maxBytes === "number" ? params.maxBytes : undefined) as Promise<JsonValue>,
+  "files.readImage": (ctx, params) => readImage(workspace(ctx, params), reqString(params, "path"),
+    optBoolean(params, "allowOutsideWorkspace") === true) as Promise<JsonValue>,
   "files.revisions": (ctx, params) => readExcludedPathRevisions(workspace(ctx, params), params.paths as string[], ctx.signal),
   "files.write": (ctx, params) => {
     const record = workspace(ctx, params)

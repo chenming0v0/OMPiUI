@@ -238,6 +238,17 @@ export const HOST_COMMAND_SPECS = [
     idempotent: true,
   },
   {
+    name: "files.readImage",
+    domain: "files",
+    description: "Read a raster image; canonical paths outside the workspace require explicit approval",
+    paramsSchema: objectSchema({
+      ...WORKSPACE_PATH,
+      path: STRING,
+      allowOutsideWorkspace: BOOLEAN,
+    }, ["workspacePath", "path"]),
+    idempotent: true,
+  },
+  {
     name: "files.revisions",
     domain: "files",
     description: "Read metadata revisions for active paths excluded from recursive watching",
@@ -479,6 +490,7 @@ export type HostCommandParams = {
     cursor?: string;
   };
   "files.read": { workspacePath: string; path: string; ifNoneMatch?: string; maxBytes?: number };
+  "files.readImage": { workspacePath: string; path: string; allowOutsideWorkspace?: boolean };
   "files.revisions": { workspacePath: string; paths: string[] };
   "files.write": {
     workspacePath: string;

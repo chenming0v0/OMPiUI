@@ -6,6 +6,7 @@ import 'katex/dist/katex.min.css'
 import { inferImageDimensions } from './imageDimensions'
 import { MATH_DELIMITERS, getFootnoteId, isEscapedAt, scanTextSegments } from './markdownSegments'
 import type { MarkdownSegment } from './markdownSegments'
+import { getLocalMarkdownImagePath } from './markdownImagePath'
 
 const LOCAL_FILE_LINK_PREFIX = '#ompiui-local-file:'
 
@@ -351,6 +352,9 @@ function createMarkdownHtmlRenderer(isReasoning: boolean) {
 
   renderer.image = ({ href, title, text }) => {
     if (!href || isUnsafeImageSrc(href)) return `[Image blocked: ${escapeHtml(text || '')}]`
+    if (getLocalMarkdownImagePath(href)) {
+      return `<span data-markdown-image="${escapeAttribute(href)}" data-image-alt="${escapeAttribute(text || '')}"${title ? ` data-image-title="${escapeAttribute(title)}"` : ''}></span>`
+    }
     const safeTitle = title || text || undefined
     const titleAttr = safeTitle ? ` title="${escapeAttribute(safeTitle)}"` : ''
     const imgTitleAttr = title ? ` title="${escapeAttribute(title)}"` : ''

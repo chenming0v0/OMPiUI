@@ -643,6 +643,60 @@ describe("http api", () => {
     assert.equal(share.json.public, undefined)
   })
 
+  it("keeps image reads authenticated and requires approval outside the workspace", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "ompiui-http-images-"))
+    const workspacePath = path.join(root, "workspace")
+    mkdirSync(workspacePath)
+    const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64")
+    const outside = path.join(root, "图片 outside.png").replace(/\\/g, "/")
+    writeFileSync(outside, image)
+    writeFileSync(path.join(workspacePath, "inside.png"), image)
+    writeFileSync(path.join(root, "secret.png"), "not image data")
+    const token = "image-host-token"
+    const app = createAppServer({ authToken: token })
+    const port = await listen(app)
+    const url = "/api/v1/host/commands/files.readImage"
+    try {
+      for (const suppliedToken of [undefined, "wrong-token"]) {
+        const denied = await request(port, "POST", url, {
+          token: suppliedToken, body: { workspacePath, path: outside, allowOutsideWorkspace: true },
+        })
+        assert.equal(denied.status, 401)
+        assert.equal(denied.json.data, undefined)
+      }
+      const approval = await request(port, "POST", url, { token, body: { workspacePath, path: outside } })
+      assert.equal(approval.status, 403)
+      assert.equal(approval.json.code, "IMAGE_APPROVAL_REQUIRED")
+      assert.equal(approval.json.data, undefined)
+      for (const body of [
+        { workspacePath, path: outside, allowOutsideWorkspace: true },
+        { workspacePath, path: "inside.png" },
+      ]) {
+        const result = await request(port, "POST", url, { token, body })
+        assert.equal(result.status, 200)
+        assert.equal(result.json.data.encoding, "base64")
+        assert.equal(result.json.data.mimeType, "image/png")
+        assert.deepEqual(Buffer.from(result.json.data.content, "base64"), image)
+      }
+      const nonImage = await request(port, "POST", url, {
+        token, body: { workspacePath, path: path.join(root, "secret.png"), allowOutsideWorkspace: true },
+      })
+      assert.equal(nonImage.status, 415)
+      assert.equal(nonImage.json.code, "UNSUPPORTED_IMAGE_TYPE")
+      assert.equal(nonImage.json.data, undefined)
+      const missing = await request(port, "POST", url, { token, body: { workspacePath, path: "missing.png" } })
+      assert.equal(missing.status, 404)
+      assert.equal(missing.json.code, "FILE_NOT_FOUND")
+      const legacy = await request(port, "POST", "/api/v1/host/commands/files.read", {
+        token, body: { workspacePath, path: outside },
+      })
+      assert.equal(legacy.status, 403, "ordinary file reads remain workspace-bound")
+    } finally {
+      await app.dispose()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it("serves workspaces, files and git through the host surface", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "ompiui-http-host-"))
     writeFileSync(path.join(root, "hello.txt"), "hello ompiui", "utf8")
