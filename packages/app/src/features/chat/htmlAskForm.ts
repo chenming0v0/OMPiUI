@@ -110,7 +110,7 @@ export function parseHtmlAsk(html: string): HtmlAskForm {
           return []
         }
         field.options = [option]
-        field.label = element.closest('fieldset')?.querySelector('legend')?.textContent?.trim() || name.replace(/[_-]+/g, ' ')
+        field.label = element.closest('fieldset')?.querySelector('legend')?.textContent?.trim() || ''
         if (name) groups.set(key, fields.length)
       } else if (type === 'select') {
         field.options = Array.from(element.querySelectorAll('option')).map(option => ({ value: option.getAttribute('value') ?? plain(option), label: plain(option), checked: option.hasAttribute('selected'), disabled: disabled || option.hasAttribute('disabled') || !!option.closest('optgroup[disabled]') }))

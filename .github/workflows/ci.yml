@@ -267,6 +267,24 @@ jobs:
         run: npm run build -w @ompiui/app
       - name: Test frontend shard
         run: npm run test:run -w @ompiui/app -- --shard=${{ matrix.shard }}/2
+      - name: Install ask UI browser
+        if: matrix.platform == 'ubuntu' && matrix.shard == 1
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ask-browser" --no-save --package-lock=false playwright@1.56.1
+          "$RUNNER_TEMP/ask-browser/node_modules/.bin/playwright" install --with-deps chromium
+          echo "OMPIUI_PLAYWRIGHT_MODULE_DIR=$RUNNER_TEMP/ask-browser" >> "$GITHUB_ENV"
+      - name: Verify shared ask UI in browser
+        if: matrix.platform == 'ubuntu' && matrix.shard == 1
+        run: node scripts/verify-ask-gui.mjs
+      - name: Retain ask UI screenshots
+        if: always() && matrix.platform == 'ubuntu' && matrix.shard == 1
+        uses: actions/upload-artifact@v4
+        with:
+          name: ask-ui-screenshots
+          path: .slim/ask-gui/*.png
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 7
 
 
   # 计划跳过与失败分开处理；只有完整成功的检查才生成可复用证明。
