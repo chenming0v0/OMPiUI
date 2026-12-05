@@ -250,7 +250,7 @@ jobs:
     name: test app ${{ matrix.platform }} ${{ matrix.shard }}/2
     if: needs.plan.outputs.mode == 'full'
     needs: plan
-    runs-on: ${{ matrix.platform }}-latest
+    runs-on: ${{ matrix.platform == 'ubuntu' && 'ubuntu-24.04' || 'windows-latest' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
