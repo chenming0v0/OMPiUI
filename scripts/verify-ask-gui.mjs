@@ -27,6 +27,11 @@ import { themeStore } from '../src/store/themeStore'
 import { NativeAskQuestion } from '../src/features/chat/NativeAskQuestion'
 import { HtmlAskFormFields } from '../src/features/chat/HtmlAskFormFields'
 import { parseHtmlAsk, initialHtmlAskDraft, htmlAskData } from '../src/features/chat/htmlAskForm'
+import { extensionUiStore } from '../src/omp/extensionUiStore'
+import { ToolPartView } from '../src/features/message/parts/ToolPartView'
+import { useInlineAskRequests } from '../src/features/chat/InlineAskRequests'
+import { InlineAskRequestsContext } from '../src/features/chat/nativeAskContext'
+import { ChatViewportProvider, useChatViewportController } from '../src/features/chat/chatViewport'
 themeStore.init()
 const form = parseHtmlAsk('<form><p>测试 ask 工具：请填写或取消。</p><fieldset><legend>测试通道</legend><label><input type="radio" name="channel" value="ok" checked>正常回复</label><label><input type="radio" name="channel" value="cancel">取消表单</label></fieldset><label><input type="checkbox" name="extras" value="notify">同时测试多选项</label><label>数量 <input type="number" name="count" value="1" min="1"></label><label>备注 <input type="text" name="note" placeholder="可留空"></label><label>地区 <select name="region"><option value="local">本机</option><option value="remote">远程</option><option value="disabled" disabled>不可用</option></select></label></form>')
 function Fixture() {
@@ -40,7 +45,42 @@ function Fixture() {
     </div>
   </main>
 }
-createRoot(document.getElementById('root')!).render(<Fixture />)
+const richQuestions = [
+  { id: 'task', header: '任务', question: '这次要做什么？当前在 dev 分支（工作区干净，最新提交是「内联原生问卷并移除重复交互」）。', options: [
+    { label: '修一个具体 bug（我给现象/日志）', description: '你描述现象、会话 ID 或报错，我用 npm run diagnostics 做代码定位根因后修' },
+    { label: '继续打磨原生交互对齐（问卷/工具行/状态）', description: '沿方向继续对齐官方 TUI 的行为与显示' },
+    { label: '新功能 / 界面改动', description: '需要你说清目标界面、入口和验收标准' },
+    { label: '审阅现有改动或提 PR', description: '我读代码，指出风险并给出修复，或者准备 dev → main 的发布流程' },
+  ] },
+  { id: 'scope', header: '范围', question: '改动的边界偏好？', options: [
+    { label: '最小改动，只碰必要文件', description: '不做顺手重构，干净切掉旧不生效范围' },
+    { label: '顺手清理相关死代码/旧路径', description: '涉及到的旧分支、兼容层、废弃再导出一起删掉' },
+    { label: '允许拆成多个提交', description: '逻辑改动与清理分离，便于审阅和回滚' },
+  ] },
+  { id: 'verify', header: '验证', question: '验证方式（仓库规则禁止本地测试/smoke 脚本，只能靠 CI 和实际运行界面）？', options: [
+    { label: '我来跑界面并提供反馈', description: '我改完说明要验证的点，你启动应用确认' },
+    { label: '推送后看 CI 结果', description: '我提交并推送，读 Actions 日志确认；失败再修' },
+    { label: '先只出方案，不动代码', description: '给出定位、改法和风险，等你确认再改' },
+  ] },
+]
+const richHtml = '<form>' + richQuestions.map(q => '<fieldset><legend>' + q.header + '</legend><p>' + q.question + '</p>' + q.options.map((option, i) => '<label><input type="radio" name="' + q.id + '" value="' + i + '">' + option.label + '<small>' + option.description + '</small></label>').join('') + '</fieldset>').join('') + '</form>'
+const richMode = new URLSearchParams(location.search).get('rich')
+const richRequest = { sessionId: 'rich-ask', requestId: 'rich-request', workerGeneration: 'worker-1', title: 'Ask', createdAt: new Date().toISOString(), ...(richMode === 'legacy' ? { kind: 'ask', questions: richQuestions } : { kind: 'form', html: richHtml }) }
+const richExecution = { call: { type: 'toolCall', id: 'rich-call', name: 'ask', arguments: richMode === 'legacy' ? { questions: richQuestions } : { html: richHtml } }, isRunning: true }
+const richTimeline = [{ kind: 'tool_result', entryId: 'rich-start', timestamp: Date.now(), execution: richExecution }]
+function RichTool() {
+  const ask = useInlineAskRequests(richRequest.sessionId, richTimeline)
+  return <InlineAskRequestsContext.Provider value={ask.value}>
+    <ToolPartView execution={richExecution} partKey="rich-ask" compact defaultExpanded />
+    {ask.dialogs}
+  </InlineAskRequestsContext.Provider>
+}
+function RichFixture() {
+  const viewport = useChatViewportController({ sidebarExpanded: false, rightPanelOpen: false, requestedRightPanelWidth: 450 })
+  return <ChatViewportProvider value={viewport.value}><main ref={viewport.surfaceRef} className="min-h-full bg-bg-100 px-6 py-12 text-text-100"><div className="mx-auto max-w-[700px]"><RichTool /></div></main></ChatViewportProvider>
+}
+if (richMode) extensionUiStore.requestOpened(richRequest)
+createRoot(document.getElementById('root')!).render(richMode ? <RichFixture /> : <Fixture />)
 `)
   server = await createServer({ root: app, configFile: path.join(app, 'vite.config.ts'), server: { host: '127.0.0.1', port: 0, strictPort: false } })
   await server.listen()
@@ -59,7 +99,7 @@ createRoot(document.getElementById('root')!).render(<Fixture />)
     return [style.backgroundColor, style.borderColor, style.borderRadius, style.fontSize, style.padding, style.color]
   })
   assert.deepEqual(await selectedStyle(html.getByRole('button', { name: '正常回复', exact: true })), await selectedStyle(legacy.getByRole('button', { name: '正常回复', exact: true })))
-  await page.screenshot({ path: path.join(output, 'desktop-dark.png'), fullPage: true })
+  await page.screenshot({ path: path.join(output, 'basic-desktop-dark.png'), fullPage: true })
   await html.getByRole('button', { name: '取消表单', exact: true }).click()
   await html.getByRole('button', { name: '同时测试多选项', exact: true }).click()
   await html.getByRole('button', { name: '远程', exact: true }).click()
@@ -71,10 +111,42 @@ createRoot(document.getElementById('root')!).render(<Fixture />)
     await page.setViewportSize({ width: 390, height: 844 })
     await page.emulateMedia({ colorScheme })
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
-    await page.screenshot({ path: path.join(output, `mobile-${colorScheme}.png`), fullPage: true })
+    await page.screenshot({ path: path.join(output, `basic-mobile-${colorScheme}.png`), fullPage: true })
+  }
+  // The acceptance surface is the complete inline tool row, not isolated short chips.
+  const fixtureUrl = `${server.resolvedUrls.local[0]}${path.basename(fixture)}/index.html`
+  for (const mode of ['legacy', 'html']) {
+    await page.setViewportSize({ width: 1000, height: 900 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.goto(`${fixtureUrl}?rich=${mode}`)
+    const dialog = page.getByRole('dialog')
+    await dialog.waitFor()
+    assert.equal(await page.getByRole('dialog').count(), 1)
+    for (const heading of ['任务', '范围', '验证']) assert.equal(await dialog.getByText(heading, { exact: true }).count(), 1)
+    const bug = dialog.getByRole('button', { name: /修一个具体 bug/ })
+    const description = bug.getByText('你描述现象、会话 ID 或报错，我用 npm run diagnostics 做代码定位根因后修', { exact: true })
+    await description.waitFor({ state: 'visible' })
+    const buttonBox = await bug.boundingBox()
+    const descriptionBox = await description.boundingBox()
+    assert.ok(descriptionBox.y > buttonBox.y + 10, 'option description must be below the title')
+    assert.equal(await dialog.getByRole('button', { name: /其他/ }).count(), 3)
+    assert.equal(await dialog.getByRole('button', { name: '提交', exact: true }).isVisible(), true)
+    await page.screenshot({ path: path.join(output, `${mode}-questionnaire-desktop-dark.png`), fullPage: true })
+    await bug.click()
+    await dialog.getByRole('button', { name: /最小改动，只碰必要文件/ }).click()
+    await dialog.getByRole('button', { name: /推送后看 CI 结果/ }).click()
+    assert.equal(await dialog.getByRole('button', { name: '提交', exact: true }).isEnabled(), true)
+    for (const colorScheme of ['dark', 'light']) {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.emulateMedia({ colorScheme })
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+      const bounds = await bug.boundingBox()
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390, 'long option must fit the mobile viewport')
+      await page.screenshot({ path: path.join(output, `${mode}-questionnaire-mobile-${colorScheme}.png`), fullPage: true })
+    }
   }
   assert.deepEqual(errors, [])
-  console.log('PASS: shared chip appearance, HTML choice values, disabled option, custom answer, mobile layout, dark/light screenshots')
+  console.log('PASS: full inline legacy/HTML questionnaires, option descriptions, selection, submit availability, mobile wrapping, dark/light screenshots; short form values, disabled option and custom answer')
 } finally {
   await browser?.close()
   await server?.close()

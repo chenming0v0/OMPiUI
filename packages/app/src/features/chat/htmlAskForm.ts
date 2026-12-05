@@ -1,5 +1,5 @@
 export type HtmlAskData = Record<string, string | number | string[]>
-export interface HtmlAskOption { value: string; label: string; checked: boolean; disabled: boolean }
+export interface HtmlAskOption { value: string; label: string; description?: string; checked: boolean; disabled: boolean }
 export interface HtmlAskField {
   name: string
   label: string
@@ -35,16 +35,24 @@ export function parseHtmlAsk(html: string): HtmlAskForm {
   const fields: HtmlAskField[] = []
   const hidden: [string, string][] = []
   const groups = new Map<string, number>()
-  const labels = new Map<string, string>()
-  const plain = (element: Element): string => {
+  const labels = new Map<string, Element>()
+  const plain = (element: Element, lines = false): string => {
     const copy = element.cloneNode(true) as Element
     copy.querySelectorAll('script,style,input,select,textarea,button,svg').forEach(child => child.remove())
     copy.querySelectorAll('img').forEach(image => image.replaceWith(image.getAttribute('alt') ?? ''))
+    if (lines) {
+      // Source indentation is whitespace; only semantic breaks separate descriptions.
+      const text = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT)
+      while (text.nextNode()) text.currentNode.textContent = (text.currentNode.textContent ?? '').replace(/\s+/g, ' ')
+      copy.querySelectorAll('br').forEach(child => child.replaceWith('\n'))
+      copy.querySelectorAll('small,p,div').forEach(child => { child.prepend('\n'); child.append('\n') })
+      return (copy.textContent ?? '').split('\n').map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n')
+    }
     return (copy.textContent ?? '').replace(/\s+/g, ' ').trim()
   }
   root.querySelectorAll('label[for]').forEach(label => {
     const id = label.getAttribute('for')!
-    if (!labels.has(id)) labels.set(id, plain(label))
+    if (!labels.has(id)) labels.set(id, label)
   })
   const number = (element: Element, name: string) => {
     const raw = element.getAttribute(name)
@@ -90,8 +98,10 @@ export function parseHtmlAsk(html: string): HtmlAskForm {
         if (name && !disabled) hidden.push([name, value])
         return []
       }
-      const wrapping = element.closest('label')
-      const label = (wrapping ? plain(wrapping) : '') || labels.get(element.id) || element.getAttribute('aria-label') || element.getAttribute('title') || ''
+      const labelElement = element.closest('label') ?? labels.get(element.id)
+      const choice = type === 'radio' || type === 'checkbox'
+      const labelText = (labelElement ? plain(labelElement, choice) : '') || element.getAttribute('aria-label') || element.getAttribute('title') || ''
+      const [label, ...description] = choice ? labelText.split('\n') : [labelText]
       const field: HtmlAskField = {
         name, label: label || name.replace(/[_-]+/g, ' '), type, value, disabled, required: element.hasAttribute('required'),
         placeholder: element.getAttribute('placeholder') ?? '', rows: Math.max(1, Math.min(20, number(element, 'rows') ?? 4)),
@@ -100,7 +110,7 @@ export function parseHtmlAsk(html: string): HtmlAskForm {
         multi: type === 'checkbox' || (type === 'select' && element.hasAttribute('multiple')), other: false,
       }
       if (type === 'radio' || type === 'checkbox') {
-        const option = { value: element.getAttribute('value') ?? 'on', label: label || value || name, checked: element.hasAttribute('checked'), disabled }
+        const option = { value: element.getAttribute('value') ?? 'on', label: label || value || name, ...(description.length ? { description: description.join(' ') } : {}), checked: element.hasAttribute('checked'), disabled }
         const key = `${type}\0${name}`
         const existing = name ? groups.get(key) : undefined
         if (existing !== undefined) {
