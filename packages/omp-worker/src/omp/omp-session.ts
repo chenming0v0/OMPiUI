@@ -610,9 +610,6 @@ export class OmpRpcSession implements SessionRuntime {
           typeof raw.id !== "string" && typeof progress?.id === "string"
             ? { ...raw, id: progress.id }
             : raw;
-        // 活会话订阅覆盖 task 监视器的事件，避免同一消息边界被发送两次。
-        if (kind === "event" && typeof payload.id === "string" &&
-          this.subagentObservations.get(payload.id)?.eventsSubscribed === true) return;
         const tracked = this.trackSubagentFrame(kind, {
           ...payload,
           ...(isJsonObject(frame.payload) && frame.payload.parentToolCallId !== undefined
@@ -620,6 +617,10 @@ export class OmpRpcSession implements SessionRuntime {
           ...(isJsonObject(frame.payload) && frame.payload.runId !== undefined
             ? { runId: frame.payload.runId } : {}),
         });
+        // Keep an in-flight message on its original source when a cross-thread
+        // observer attaches; subscribing does not replay its queued boundaries.
+        if (tracked && kind === "event" && typeof payload.id === "string" && isJsonObject(payload.event) &&
+          !this.acceptSubagentEventSource(payload.id, payload.event, "native")) return;
         if (tracked) this.subagentEvents.push(kind, tracked);
         return;
       }
@@ -1483,6 +1484,7 @@ export class OmpRpcSession implements SessionRuntime {
 
   private readonly subagentRuns = new Map<string, JsonObject>();
   private readonly subagentObservations = new Map<string, JsonObject>();
+  private readonly subagentMessageSources = new Map<string, { timestamp: number; source: "native" | "observer" }>();
   private readonly retiredSubagentObservations = new Set<string>();
   private readonly supersededSubagentParents = new Map<string, Set<string>>();
   private subagentRunSequence = 0;
@@ -1496,8 +1498,25 @@ export class OmpRpcSession implements SessionRuntime {
       );
       const id = removable?.[0] ?? this.subagentRuns.keys().next().value!;
       this.subagentRuns.delete(id);
+      this.subagentMessageSources.delete(`${id}\0assistant`);
+      this.subagentMessageSources.delete(`${id}\0user`);
       this.supersededSubagentParents.delete(id);
     }
+  }
+
+  private acceptSubagentEventSource(id: string, event: JsonObject, source: "native" | "observer"): boolean {
+    const message = isJsonObject(event.message) ? event.message : undefined;
+    if (message && (message.role === "assistant" || message.role === "user") &&
+      typeof message.timestamp === "number" &&
+      ["message_start", "message_update", "message_end"].includes(String(event.type))) {
+      const key = `${id}\0${message.role}`;
+      const previous = this.subagentMessageSources.get(key);
+      if (previous?.timestamp === message.timestamp) return previous.source === source;
+      if (previous && previous.timestamp > message.timestamp) return false;
+      this.subagentMessageSources.set(key, { timestamp: message.timestamp, source });
+      return true;
+    }
+    return source === "observer" || this.subagentObservations.get(id)?.eventsSubscribed !== true;
   }
 
   private trackSubagentFrame(kind: string, payload: JsonObject): JsonObject | undefined {
@@ -1518,7 +1537,11 @@ export class OmpRpcSession implements SessionRuntime {
     const started = kind === "lifecycle" && payload.status === "started";
     const restart = started && Boolean(existing && (existing.nativeStarted === true || parentChanged || fileChanged || terminal));
     const incomingStatus = kind === "progress" && isJsonObject(payload.progress) ? payload.progress.status : payload.status;
-    if (fileChanged) this.subagentObservations.delete(id);
+    if (fileChanged) {
+      this.subagentObservations.delete(id);
+      this.subagentMessageSources.delete(`${id}\0assistant`);
+      this.subagentMessageSources.delete(`${id}\0user`);
+    }
     const observed = this.subagentObservations.get(id);
     const observedIdle = observed?.activity === "idle" && observed.pendingAsync === false;
     if (!started && existing?.identityAmbiguous === true && typeof payload.runId !== "string" &&
@@ -1560,7 +1583,12 @@ export class OmpRpcSession implements SessionRuntime {
     if (restart) merged.isFollowUp = typeof parent === "string" && parent === existing?.parentToolCallId &&
       typeof payload.sessionFile === "string" && payload.sessionFile === existing?.sessionFile;
     merged.identityAmbiguous = restart ? !parentChanged && !fileChanged : existing?.identityAmbiguous === true;
-    if (observedIdle && ["completed", "failed", "aborted"].includes(String(incomingStatus))) merged.identityAmbiguous = false;
+    if (observedIdle && ["completed", "failed", "aborted"].includes(String(incomingStatus))) {
+      merged.identityAmbiguous = false;
+      // Current idle + native terminal settles this monitor. Quarantined older
+      // terminals are diagnostic evidence, never completion for the new run.
+      delete merged.unassignedTerminals;
+    }
     if (started) { merged.nativeStarted = true; merged.startToken = runId; }
     tracked.isFollowUp = merged.isFollowUp;
     tracked.identityAmbiguous = merged.identityAmbiguous;
@@ -1629,6 +1657,7 @@ export class OmpRpcSession implements SessionRuntime {
     this.applySubagentActivity(merged, observation);
     this.rememberSubagent(id, merged);
     if (isJsonObject(event)) {
+      if (!this.acceptSubagentEventSource(id, event, "observer")) return;
       const tracked = this.trackSubagentFrame("event", {
         ...projectSubagentPayload("event", { id, event }), sessionFile: observation.sessionFile,
       });
@@ -2072,6 +2101,7 @@ export class OmpRpcSession implements SessionRuntime {
     this.scopedModelPatterns = [];
     this.subagentRuns.clear();
     this.subagentObservations.clear();
+    this.subagentMessageSources.clear();
     this.retiredSubagentObservations.clear();
     this.supersededSubagentParents.clear();
     this.subagentRunSequence = 0;

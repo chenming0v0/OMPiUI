@@ -23,6 +23,45 @@ describe('ompSubagentStore state', () => {
     })
   })
 
+  it.each(['completed', 'failed', 'aborted'] as const)('settles authoritative %s carried by an observation and restores it on reconnect', status => {
+    const identity = { id: 'Scout', rootSessionId: 'parent', runId: 'runtime:Scout:1',
+      parentToolCallId: 'task', sessionFile: 'Scout.jsonl', agent: 'scout',
+      observationEpoch: 'observer', observationId: 'attachment' }
+    ompSubagentStore.applyObservation('parent', { ...identity, observationSequence: 1, activityVersion: 1,
+      activity: 'unavailable', pendingAsync: false, identityAmbiguous: true, status: 'unknown' })
+    ompSubagentStore.applyProgress('parent', { id: identity.id, runId: identity.runId,
+      progress: { status: 'running', currentTool: 'read' } })
+    const terminal = { ...identity, observationSequence: 2, activityVersion: 2,
+      activity: 'idle', pendingAsync: false, identityAmbiguous: false, status }
+    const previous = ompSubagentStore.getRunsForToolCall('task', 'parent')
+    ompSubagentStore.applyObservation('parent', terminal)
+    const run = ompSubagentStore.getRunsForToolCall('task', 'parent')[0]
+    expect(ompSubagentStore.getRunsForToolCall('task', 'parent')).not.toBe(previous)
+    expect(run).toMatchObject({ status, identityAmbiguous: false, agent: 'scout',
+      endedAt: expect.any(Number), progress: { status, currentTool: undefined } })
+    ompSubagentStore.clearAll()
+    ompSubagentStore.applySnapshot('parent', [terminal], true)
+    expect(ompSubagentStore.getRunsForToolCall('task', 'parent')[0]).toMatchObject({
+      status, identityAmbiguous: false, endedAt: expect.any(Number) })
+  })
+
+  it('rejects stale observation status and identity before applying metadata', () => {
+    const current = { id: 'Scout', rootSessionId: 'parent', runId: 'runtime:Scout:2',
+      parentToolCallId: 'task', sessionFile: 'Scout.jsonl', isFollowUp: true,
+      observationEpoch: 'observer', observationId: 'attachment', observationSequence: 4,
+      activityVersion: 4, activity: 'idle', pendingAsync: true, status: 'pending', identityAmbiguous: true }
+    ompSubagentStore.applyObservation('parent', current)
+    const pending = ompSubagentStore.getRunsForToolCall('task', 'parent')[0]
+    expect(pending).toMatchObject({ status: 'pending', isFollowUp: true })
+    ompSubagentStore.applyObservation('parent', { ...current, activityVersion: 3,
+      parentToolCallId: 'old-task', status: 'completed', identityAmbiguous: false, pendingAsync: false })
+    expect(ompSubagentStore.getRunsForToolCall('task', 'parent')[0]).toBe(pending)
+    expect(ompSubagentStore.getRunsForToolCall('old-task', 'parent')).toEqual([])
+    ompSubagentStore.applyObservation('parent', { ...current, observationSequence: 5, activityVersion: 5,
+      activity: 'idle', pendingAsync: false, status: 'unknown' })
+    expect(ompSubagentStore.getRunsForToolCall('task', 'parent')[0]).toMatchObject({ status: 'unknown', endedAt: undefined })
+  })
+
   it('applySnapshot restores detached runs from the worker registry snapshot', () => {
     ompSubagentStore.applySnapshot('session-b', [
       { id: 'snap-1', detached: true, agent: 'task', status: 'running', task: 'do work', index: 0 },

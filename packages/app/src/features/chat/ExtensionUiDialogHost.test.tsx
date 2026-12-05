@@ -35,6 +35,8 @@ describe('ExtensionUiDialogHost', () => {
   it('renders a select request and submits the chosen option', async () => {
     extensionUiStore.requestOpened(selectRequest())
     render(<ExtensionUiDialogHost sessionId="session-1" />)
+    expect(screen.queryByRole('button', { name: /Other|其他/i })).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
 
     fireEvent.click(screen.getByText('build'))
     fireEvent.click(screen.getByRole('button', { name: /submit|提交/i }))

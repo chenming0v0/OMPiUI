@@ -110,7 +110,11 @@ class PiBranchStore {
     // A reconnect may replace the event epoch. Keep terminal evidence for calls
     // still in this branch, but never leak it into an unrelated navigated branch.
     for (const [id, execution] of Object.entries(entry.data?.client?.toolExecutions ?? {})) {
-      if ((execution.error || execution.completedAt !== undefined || execution.result) && visibleCallIds.has(id) && !executions[id]?.result) executions[id] = execution
+      if (!(execution.error || execution.completedAt !== undefined || execution.result) || (!visibleCallIds.has(id) && !results.has(id))) continue
+      const incoming = executions[id]
+      executions[id] = incoming?.result
+        ? { ...incoming, startedAt: incoming.startedAt ?? execution.startedAt, completedAt: execution.completedAt ?? incoming.completedAt }
+        : execution
     }
     for (const [id, result] of results) {
       if (executions[id]) executions[id] = { ...executions[id], result, isRunning: false, error: undefined, interruption: undefined, endedAt: undefined }

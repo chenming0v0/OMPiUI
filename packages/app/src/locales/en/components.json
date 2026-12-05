@@ -399,6 +399,18 @@
     "ask": "Ask",
     "other": "Other (type your own)",
     "customInput": "Custom answer / notes",
+    "formValidation": {
+      "required": "Required. Select or enter an answer.",
+      "number": "Enter a number.",
+      "min": "Must be at least {{min}}.",
+      "max": "Must be at most {{max}}.",
+      "minLength": "Needs at least {{minLength}} characters.",
+      "maxLength": "At most {{maxLength}} characters.",
+      "email": "Enter an email address.",
+      "url": "Enter a full URL.",
+      "pattern": "The answer does not match the requested format.",
+      "date": "Enter a valid date."
+    },
     "recommended": "Recommended",
     "reviewAnswers": "Review answers",
     "questionProgress": "Question {{current}} of {{total}}",
