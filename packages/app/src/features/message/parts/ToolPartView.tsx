@@ -125,16 +125,17 @@ export const ToolPartView = memo(function ToolPartView({
   const now = useNow(250, isActive)
   const startTime = execution.startedAt
   const calibratedNow = isActive ? serverStore.getActiveCalibratedNow() : undefined
-  const endTime = result?.timestamp ?? execution.endedAt ?? execution.completedAt ?? (isActive ? (calibratedNow ?? now) : undefined)
+  // Completion evidence belongs to this call; later result delivery must not extend it.
+  const endTime = execution.completedAt ?? result?.timestamp ?? execution.endedAt ?? (isActive ? (calibratedNow ?? now) : undefined)
   const rawDuration = startTime !== undefined && endTime !== undefined ? endTime - startTime : undefined
   const duration = rawDuration !== undefined && isActive ? Math.max(0, rawDuration) : rawDuration
   const { immersiveMode } = useTheme()
   const isReadable = isReadableTool(toolName)
   const shouldStartExpanded =
-    defaultExpanded || isActive || (immersiveMode && descriptive && isStreaming && isReadable)
+    defaultExpanded || isActive || (immersiveMode && descriptive && isStreaming && isReadable && isQueued)
 
   const [expanded, setExpanded] = useUiDisclosureState(`message:${partKey}`, shouldStartExpanded)
-  const hasAutoExpandedReadableRef = useRef(shouldStartExpanded && immersiveMode && descriptive && isReadable)
+  const hasAutoExpandedRef = useRef(shouldStartExpanded && !defaultExpanded)
   const [isChildFullscreen, setIsChildFullscreen] = useState(false)
   const { rootRef, headerRef, withScrollLock } = useDisclosureScrollLock()
   const effectiveExpanded = expanded || isChildFullscreen
@@ -151,18 +152,17 @@ export const ToolPartView = memo(function ToolPartView({
     let frameId: number | null = null
 
     if (isActive) {
-      if (immersiveMode && descriptive && isReadable) {
-        hasAutoExpandedReadableRef.current = true
-      }
+      if (!defaultExpanded) hasAutoExpandedRef.current = true
       frameId = requestAnimationFrame(() => {
         setExpanded(true, { touched: false, respectUser: true })
       })
-    } else if (immersiveMode && descriptive && !isReadable) {
+    } else if ((status === 'completed' || isError) && hasAutoExpandedRef.current && !defaultExpanded && !pendingAsk && !isChildFullscreen) {
       frameId = requestAnimationFrame(() => {
         setExpanded(false, { touched: false, respectUser: true })
+        hasAutoExpandedRef.current = false
       })
-    } else if (immersiveMode && descriptive && isStreaming && isReadable && !hasAutoExpandedReadableRef.current) {
-      hasAutoExpandedReadableRef.current = true
+    } else if (isQueued && immersiveMode && descriptive && isStreaming && isReadable && !hasAutoExpandedRef.current) {
+      hasAutoExpandedRef.current = true
       frameId = requestAnimationFrame(() => {
         setExpanded(true, { touched: false, respectUser: true })
       })
@@ -173,6 +173,12 @@ export const ToolPartView = memo(function ToolPartView({
     }
   }, [
     isActive,
+    status,
+    isError,
+    isQueued,
+    defaultExpanded,
+    pendingAsk,
+    isChildFullscreen,
     immersiveMode,
     descriptive,
     isStreaming,
