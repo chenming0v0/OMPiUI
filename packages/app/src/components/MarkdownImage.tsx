@@ -7,7 +7,7 @@ import { postHostCommand } from '../omp/transport/index.js'
 import { getLocalMarkdownImagePath } from './markdownImagePath'
 import { inferImageDimensions } from './imageDimensions'
 
-type ImageResult = { url: string } | { error: string; approval: boolean }
+type ImageResult = { url: string } | { error: string; approval: boolean; unsupportedBackend: boolean }
 
 export function MarkdownImage({ src, alt, title }: { src: string; alt: string; title?: string }) {
   const { currentDirectory, currentSessionId } = useSessionNavigation()
@@ -49,6 +49,7 @@ function ScopedMarkdownImage({ src, path, directory, alt, title }: {
       setResult({
         error: error instanceof Error ? error.message : String(error),
         approval: !!error && typeof error === 'object' && 'code' in error && error.code === 'IMAGE_APPROVAL_REQUIRED',
+        unsupportedBackend: !!error && typeof error === 'object' && 'code' in error && error.code === 'UNKNOWN_COMMAND',
       })
     })
     return () => {
@@ -60,7 +61,7 @@ function ScopedMarkdownImage({ src, path, directory, alt, title }: {
   if (path && !directory) return <span role="alert">{t('markdown.imageNoWorkspace')} {alt}</span>
   if (decodeFailed || (result && 'error' in result && !result.approval)) {
     return <span role="alert" className="inline-block max-w-full break-words text-text-400" title={path ?? src}>
-      {t('markdown.imageFailed')} {alt}{result && 'error' in result ? ` — ${result.error}` : ''}
+      {t(result && 'error' in result && result.unsupportedBackend ? 'markdown.imageBackendUnsupported' : 'markdown.imageFailed')} {alt}{result && 'error' in result ? ` — ${result.error}` : ''}
     </span>
   }
   if (result && 'error' in result && result.approval) {

@@ -146,6 +146,20 @@ describe.each(['body', 'table'] as const)('MarkdownRenderer %s images', layout =
     expect(mocks.createObjectURL).not.toHaveBeenCalled()
   })
 
+  it('identifies an outdated backend without blaming the image or retrying through another file API', async () => {
+    mocks.postHostCommand.mockRejectedValueOnce(Object.assign(new Error('unknown host command: files.readImage'), {
+      code: 'UNKNOWN_COMMAND',
+    }))
+    renderImage('images/preview.jpg', layout)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Update and restart that backend')
+    expect(alert).not.toHaveTextContent('file may be missing')
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Allow loading/ })).not.toBeInTheDocument()
+    expect(mocks.postHostCommand).toHaveBeenCalledTimes(1)
+  })
+
   it('discards an old backend result while loading from the new generation', async () => {
     const oldRequest = Promise.withResolvers<FileReadResponse>()
     const newRequest = Promise.withResolvers<FileReadResponse>()

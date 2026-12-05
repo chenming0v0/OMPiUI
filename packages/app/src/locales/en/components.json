@@ -441,6 +441,7 @@
     "openLocalFileFailed": "Failed to open local file",
     "imageLoading": "Loading backend image…",
     "imageFailed": "Image unavailable: the file may be missing, unreadable, or invalid.",
+    "imageBackendUnsupported": "The connected backend does not support local image loading. Update and restart that backend; refreshing this page does not update it.",
     "imageUnsupported": "Unsupported image format",
     "imageNoWorkspace": "Cannot load this image without its session workspace.",
     "imageApprovalRequired": "This image is outside the session workspace on the connected backend. Allow reading this file?",
