@@ -37,6 +37,12 @@ async function screenshot(name) {
   await page.screenshot({ path: path.join(fixture.root, file), fullPage: true })
   report.screenshots.push(file)
 }
+async function openCompletedTask() {
+  const summary = page.getByRole('button', { name: 'Subagent finished', exact: true })
+  if (await summary.getAttribute('aria-expanded') === 'false') await summary.click()
+  const header = page.getByRole('button', { name: /^Task(?:\s|$)/ }).filter({ has: page.locator('[class*="font-medium"]') }).first()
+  if (await header.getAttribute('aria-expanded') === 'false') await header.click()
+}
 try {
   server = await startOmpiUiServer({ host: '127.0.0.1', port: 8800, authToken: SUBAGENT_COMPAT_AUTH_TOKEN, webRoot: path.join(repoRoot, 'packages/app/dist') }, { installSignalHandlers: false })
   // Authenticate first, then select the project in the regular UI: startup
@@ -158,18 +164,17 @@ try {
   const completedBefore = journalStamps(path.join(fixture.agent, 'sessions'))
   const completedRequestCount = fixture.requests.length
   const completedOffset = report.browserRequests.length
-  const taskSummary = page.getByRole('button', { name: 'Subagent finished', exact: true })
-  if (await taskSummary.getAttribute('aria-expanded') === 'false') await taskSummary.click()
-  const taskHeader = page.getByRole('button', { name: /^Task(?:\s|$)/ }).filter({ has: page.locator('[class*="font-medium"]') }).first()
-  if (await taskHeader.getAttribute('aria-expanded') === 'false') await taskHeader.click()
+  await openCompletedTask()
   await page.getByTestId('task-slot').getByRole('button', { name: 'task', exact: true }).click()
   await until('manual historical child selected', () => !page.url().includes(`/session/${parent.sessionId}`))
   await until('selected historical child remains in left list', async () => await page.locator('[data-fork-depth]').count() > 0)
   await screenshot('06-manual-child-history')
   await page.goto(parentUrl)
+  await openCompletedTask()
   await until('parent task restored', async () => await page.getByTestId('task-slot').getAttribute('data-status') === 'completed')
   await until('unselected historical child not permanently listed', async () => await page.locator('[data-fork-depth]').count() === 0)
   await page.reload()
+  await openCompletedTask()
   await until('completed task restored after reconnect', async () => await page.getByTestId('task-slot').getAttribute('data-status') === 'completed')
   await page.getByRole('button', { name: 'Agent directory', exact: true }).first().click()
   await page.getByRole('list', { name: 'Finished · 1', exact: true }).waitFor({ state: 'visible' })

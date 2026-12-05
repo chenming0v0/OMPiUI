@@ -86,6 +86,28 @@ test('live session subscription delivers each message boundary once and continue
   assert.ok(h.commands.every(command => command.type === 'get_subagents'))
 })
 
+test('attaching an observer mid-message keeps native text and its end on the same stream', t => {
+  const h = fixture(t)
+  h.frame({ type: 'subagent_lifecycle', payload: { ...owner, status: 'started' } })
+  const event = (type: string, content: string, timestamp = 1) => ({ type, message: { role: 'assistant', timestamp, content } })
+  const native = (value: JsonObject) => h.frame({ type: 'subagent_event', payload: { id: 'child', event: value } })
+  native(event('message_start', 'first'))
+  h.observe()
+  native(event('message_update', 'first and last'))
+  h.observe({ event: event('message_update', 'first and last') })
+  native(event('message_end', 'first and last'))
+  h.observe({ event: event('message_end', 'first and last') })
+  h.observe({ event: event('message_start', 'next', 2) })
+  native(event('message_start', 'next', 2))
+  h.observe({ event: event('message_end', 'next', 2) })
+  native(event('message_end', 'next', 2))
+  const events = h.frames.filter(frame => frame.kind === 'event').map(frame => (frame.payload as JsonObject).event as JsonObject)
+  assert.deepEqual(events.map(value => value.phase), ['message_start', 'message_update', 'message_end', 'message_start', 'message_end'])
+  assert.equal(events.slice(0, 3).map(value => value.textDelta).join(''), 'first and last')
+  assert.equal(new Set(events.slice(0, 3).map(value => value.messageId)).size, 1)
+  assert.equal(events.slice(3).map(value => value.textDelta).join(''), 'next')
+})
+
 test('observation-only child keeps its run when get_subagents fills in task ownership', async t => {
   const h = fixture(t)
   h.observe()
