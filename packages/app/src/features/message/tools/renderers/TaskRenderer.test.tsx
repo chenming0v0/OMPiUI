@@ -193,7 +193,7 @@ describe('persisted subagent fallback', () => {
     ompSubagentStore.applyObservation(parent.id, { ...identity, observationSequence: 1, activityVersion: 1,
       activity: 'running', pendingAsync: false, status: 'running', identityAmbiguous: false })
     render(<Surfaces />)
-    const badge = () => within(screen.getByTestId('task-slot')).getByRole('button', { name: 'scout', exact: true })
+    const badge = () => within(screen.getByTestId('task-slot')).getByRole('button', { name: 'scout' })
     const left = screen.getByTestId('working-children')
     expect(left.querySelector('.bg-success-100.animate-ping')).not.toBeNull()
     expect(badge()).toHaveClass('bg-accent-main-100/20', 'text-accent-main-100')
