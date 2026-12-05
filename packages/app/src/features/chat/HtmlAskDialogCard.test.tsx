@@ -52,12 +52,13 @@ describe('HTML native ask', () => {
       <label>Region <select name="region"><option value="eu">Europe</option><option value="us">US</option></select></label></form>`)
     const db = screen.getAllByRole('group', { name: 'Database' })[0]
     const features = screen.getAllByRole('group', { name: 'Features' })[0]
-    fireEvent.click(within(db).getByRole('radio', { name: /Other|其他/ }))
+    fireEvent.click(within(db).getByRole('button', { name: /Other|其他/ }))
     fireEvent.change(within(db).getByRole('textbox'), { target: { value: '  custom-db  ' } })
-    fireEvent.click(within(features).getByRole('checkbox', { name: /Other|其他/ }))
+    fireEvent.click(within(features).getByRole('button', { name: /Other|其他/ }))
     fireEvent.change(within(features).getByRole('textbox'), { target: { value: '  custom-feature  ' } })
-    fireEvent.change(screen.getByLabelText('Region'), { target: { value: '1' } })
-    expect(screen.getAllByRole('option')).toHaveLength(2)
+    const region = screen.getByRole('group', { name: 'Region' })
+    fireEvent.click(within(region).getByRole('button', { name: 'US' }))
+    expect(within(region).queryByRole('button', { name: /Other|其他/ })).toBeNull()
     submit()
     await waitFor(() => expect(respondPiExtensionUi).toHaveBeenCalledWith('session-1', 'form-1', expect.objectContaining({ data: { db: 'custom-db', features: ['x', 'custom-feature'], region: 'us' } })))
   })
@@ -68,11 +69,35 @@ describe('HTML native ask', () => {
     submit()
     expect(respondPiExtensionUi).not.toHaveBeenCalled()
     expect(screen.getAllByRole('alert')).toHaveLength(3)
-    fireEvent.click(screen.getByRole('checkbox', { name: 'A' }))
+    fireEvent.click(screen.getByRole('button', { name: 'A' }))
     fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: 'ada@example.com' } })
     fireEvent.change(screen.getByLabelText('Count'), { target: { value: '4' } })
     submit()
     await waitFor(() => expect(respondPiExtensionUi).toHaveBeenCalledWith('session-1', 'form-1', expect.objectContaining({ data: { features: ['a'], email: 'ada@example.com', count: 4 } })))
+  })
+
+  it('keeps distinct values behind identical chip labels and respects disabled choices', async () => {
+    openForm(`<form><fieldset><legend>Deployment</legend>
+      <label><input type="radio" name="target" value="local" checked>Same label</label>
+      <label><input type="radio" name="target" value="remote">Same label</label>
+      <label><input type="radio" name="target" value="blocked" disabled>Unavailable</label></fieldset>
+      <label><input type="checkbox" name="extras" value="notify">Notify me</label>
+      <label>Regions <select name="regions" multiple><option value="eu" selected>Europe</option><option value="us">US</option><option value="blocked" disabled>Blocked region</option></select></label></form>`)
+    expect(screen.getAllByText('Deployment')).toHaveLength(1)
+    expect(screen.queryByText('extras')).toBeNull()
+    const choices = screen.getAllByRole('button', { name: 'Same label' })
+    expect(choices[0]).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(choices[1])
+    expect(choices[0]).toHaveAttribute('aria-pressed', 'false')
+    expect(choices[1]).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Unavailable' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Blocked region' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Notify me' }))
+    fireEvent.click(screen.getByRole('button', { name: 'US' }))
+    submit()
+    await waitFor(() => expect(respondPiExtensionUi).toHaveBeenCalledWith('session-1', 'form-1', expect.objectContaining({
+      data: { target: 'remote', extras: 'notify', regions: ['eu', 'us'] },
+    })))
   })
 
   it('uses the send key, ignores IME, and cancels without validating', async () => {
