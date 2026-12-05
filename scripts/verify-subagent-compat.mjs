@@ -9,7 +9,7 @@ import { deriveTaskOutcome } from '../packages/app/src/omp/taskOutcome.ts'
 // This starts a local MODEL TEST FIXTURE, not a dev server. GUI preview is separate.
 const args = process.argv.slice(2)
 if (args.includes('--help')) {
-  console.info('node --import tsx scripts/verify-subagent-compat.mjs [--runtime-dir DIR] [--merge-only]\n--merge-only isolates task/yield + the one native merge when diagnosing observer prerequisites.\nRuns real managed rpc-ui OMP 18.12.6 task, structured yield, IRC warm reuse and one native Git branch conflict, against a local deterministic provider. No GUI state injection, downloads or merge retry. Evidence is retained under the printed isolated root. Launch GUI only with preview_start isolated-subagent-compat.')
+  console.info('node --import tsx scripts/verify-subagent-compat.mjs [--runtime-dir DIR] [--merge-only]\n--merge-only isolates task/yield + the one native merge when diagnosing observer prerequisites.\nRuns real managed rpc-ui OMP 18.12.6 or 19.0.0 task, structured yield, IRC warm reuse and one native Git branch conflict, against a local deterministic provider. No GUI state injection, downloads or merge retry. Evidence is retained under the printed isolated root. CI GUI evidence: node --import tsx scripts/verify-subagent-gui.mjs --runtime-dir DIR (regular built frontend, Playwright Chromium).')
   process.exit(0)
 }
 const mergeOnly = args.includes('--merge-only')
@@ -19,7 +19,7 @@ const fixture = await createSubagentCompatFixture(options[1])
 const { OmpRpcSession } = await import('../packages/omp-worker/src/omp/omp-session.ts')
 const sessions = [], frames = [], parentEvents = [], observations = [], checks = []
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
-const report = { fixture: path.join(fixture.root, 'subagent-compat-fixture.json'), runtime: fixture.runtime, checks, status: 'RUNNING', GUI: 'Not asserted by CLI; use the regular preview server and deliberate GUI commands' }
+const report = { fixture: path.join(fixture.root, 'subagent-compat-fixture.json'), runtime: fixture.runtime, checks, status: 'RUNNING', GUI: 'Not asserted by this CLI; run verify-subagent-gui.mjs in GitHub Actions for real browser evidence' }
 console.info(`SUBAGENT_COMPAT_FIXTURE ${fixture.root}`)
 function providerRecords() { return entries(fixture.providerEvidence) }
 async function until(label, predicate, ms = 35000) {
@@ -49,6 +49,14 @@ try {
   assert.equal(structuredEnd.event.result.details.results[0].exitCode, 0)
   assert.ok(frames.some(item => item.scenario === 'structured' && item.frame.kind === 'event' && item.frame.payload.event?.type === 'tool_execution_end' && item.frame.payload.event.toolName === 'yield'), 'Native child really executes yield')
   checks.push({ name: 'structured native task/yield', passed: true })
+  const structuredRun = await until('structured child terminal registry projection', async () => {
+    const child = (await structured.getState()).subagents?.find(item => item.id === 'YieldChild')
+    return child?.status === 'completed' && child.activity === 'idle' ? child : undefined
+  })
+  assert.equal(structuredRun.identityAmbiguous, false)
+  assert.equal(structuredRun.pendingAsync, false)
+  assert.ok(observations.some(item => item.scenario === 'structured' && item.activity === 'running'), 'Supported runtime exposes authoritative running activity')
+  checks.push({ name: 'structured child completion stays confirmed with native idle observation', passed: true, run: structuredRun })
 
   let ordering, first
   if (!mergeOnly) {
@@ -64,6 +72,11 @@ try {
   // Pending child async work is deliberate: wait for the parent's turn, not
   // global quiescence (which would deadlock the gate before the second wake).
   await until('parent wake-one turn ended', async () => (await ordering.getState()).isStreaming === false)
+  const pending = await until('native async work remains pending between turns', async () => {
+    const value = await run(ordering)
+    return value?.activity === 'idle' && value.pendingAsync && value.status === 'pending' ? value : undefined
+  })
+  checks.push({ name: 'native idle plus pending wake projects pending, not completed or unknown', passed: true, run: pending })
   await ordering.prompt('COMPAT_WAKE_TWO')
   await until('new child provider held', () => providerRecords().some(item => item.kind === 'provider-gate-held' && item.gate === 'new'))
   const current = await until('same-owner restart observed running', async () => { const value = await run(ordering); return value?.isFollowUp && value.activity === 'running' ? value : undefined })

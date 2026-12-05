@@ -51,6 +51,21 @@ class PublicSession {
   dispose(): never { throw new Error('native disposal is forbidden') }
   async refreshSkillsAndCommands() {}
 }
+
+// OMP 19's AgentSession, RemoteAgentSession and PeerAgentSession expose these
+// getters, not hasPendingAsyncWork. Paused runs retain runStartedAt.
+class PublicWakeSession extends PublicSession {
+  runStartedAt: number | undefined
+  constructor(id: string, file: string | null = `${id}.jsonl`) {
+    super(id, file)
+    Object.defineProperty(this, 'hasPendingAsyncWork', { value: undefined })
+  }
+  get hasPendingWake() { return this.isStreaming || this.pending }
+  override emit(activity: Activity) {
+    this.runStartedAt = activity === 'running' ? 100 : undefined
+    super.emit(activity)
+  }
+}
 interface PublicRef {
   id: string
   kind: 'main' | 'sub' | 'advisor'
@@ -401,6 +416,164 @@ test('run-state callback activity is authoritative and pending async polls are d
   assert.equal(latest.pendingAsync, false)
   assert.equal(latest.activityVersion, 4)
   assert.equal(new Set(h.observations().map(value => value.observationId)).size, 1)
+  h.shutdown()
+})
+
+test('OMP 19 local and mirrored handles seed running, paused and idle without legacy async API', () => {
+  const h = observationHarness()
+  const running = new PublicWakeSession('running')
+  running.emit('running')
+  const paused = new PublicWakeSession('paused')
+  paused.runStartedAt = 100
+  paused.pending = true
+  const idle = new PublicWakeSession('idle')
+  const waiting = new PublicWakeSession('waiting')
+  waiting.pending = true
+  for (const child of [running, paused, idle, waiting]) {
+    assert.equal(typeof child.hasPendingAsyncWork, 'undefined')
+    h.registry.add(child.id, 'sub', 'root-ref', child)
+  }
+  h.start()
+  assert.deepEqual(h.observations().map(value => [value.id, value.activity, value.pendingAsync]), [
+    ['running', 'running', false], ['paused', 'running', false],
+    ['idle', 'idle', false], ['waiting', 'idle', true],
+  ])
+  h.tick()
+  assert.equal(h.observations().length, 4, 'native subscriptions do not replay initial state')
+  h.shutdown()
+})
+
+test('OMP 19 wake polling and authoritative callbacks do not mistake an active run for async wait', () => {
+  const h = observationHarness()
+  const child = new PublicWakeSession('child')
+  h.registry.add('child', 'sub', 'root-ref', child)
+  h.start()
+  child.emit('running')
+  child.pending = true
+  h.tick()
+  assert.equal(h.observations().length, 2, 'active wake is not pendingAsync')
+  child.emit('idle')
+  h.tick()
+  child.pending = false
+  h.tick()
+  // A stale getter cannot overrule the last authoritative transition.
+  child.runStartedAt = 200
+  h.tick()
+  assert.deepEqual(h.observations().map(value => [value.activity, value.pendingAsync]), [
+    ['idle', false], ['running', false], ['idle', true], ['idle', false],
+  ])
+  child.emit('running')
+  child.emit('idle')
+  assert.deepEqual(h.observations().map(value => value.activityVersion), [1, 2, 3, 4, 5, 6])
+  h.shutdown()
+})
+
+test('OMP 19 subscription-time callbacks take precedence without transient unavailable publication', () => {
+  const h = observationHarness()
+  const child = new PublicWakeSession('child')
+  const subscribe = child.subscribeRunState.bind(child)
+  child.subscribeRunState = callback => {
+    const unsubscribe = subscribe(callback)
+    callback('running') // A cross-thread transition arrives while subscribing.
+    return unsubscribe
+  }
+  h.registry.add('child', 'sub', 'root-ref', child)
+  h.start()
+  assert.deepEqual(h.observations().map(value => [value.activity, value.pendingAsync]), [['running', false]])
+  h.shutdown()
+})
+
+test('OMP 19 wake capability wins over legacy async capability without calling it', () => {
+  const h = observationHarness()
+  const child = new PublicSession('child')
+  Object.defineProperty(child, 'hasPendingWake', { get: () => child.pending || child.isStreaming })
+  child.hasPendingAsyncWork = () => { throw new Error('legacy API must not be used') }
+  h.registry.add('child', 'sub', 'root-ref', child)
+  h.start()
+  child.emit('running')
+  child.pending = true
+  child.emit('idle')
+  assert.deepEqual(h.observations().map(value => [value.activity, value.pendingAsync]), [
+    ['idle', false], ['running', false], ['idle', true],
+  ])
+  h.shutdown()
+})
+
+test('OMP 18 async-only fallback remains independent of running state', () => {
+  const h = observationHarness()
+  const child = new PublicSession('child')
+  child.pending = true
+  child.emit('running')
+  h.registry.add('child', 'sub', 'root-ref', child)
+  h.start()
+  child.emit('idle')
+  child.pending = false
+  h.tick()
+  assert.deepEqual(h.observations().map(value => [value.activity, value.pendingAsync]), [
+    ['running', true], ['idle', true], ['idle', false],
+  ])
+  h.shutdown()
+})
+
+test('missing, malformed and throwing observation capabilities remain unavailable', () => {
+  const h = observationHarness()
+  for (const [id, descriptors] of [
+    ['missing-wake', { hasPendingAsyncWork: { value: undefined } }],
+    ['invalid-wake', { hasPendingAsyncWork: { value: undefined }, hasPendingWake: { value: 'true' } }],
+    ['throwing-wake', { hasPendingWake: { get() { throw new Error('bridge closed') } } }],
+    ['missing-subscription', { subscribeRunState: { value: undefined } }],
+    ['invalid-subscription', { subscribeRunState: { value: () => undefined } }],
+    ['throwing-subscription', { subscribeRunState: { value: () => { throw new Error('bridge closed') } } }],
+    ['invalid-initial-state', { runStartedAt: { value: Number.NaN } }],
+    ['missing-initial-state', { isStreaming: { value: undefined } }],
+  ] as Array<[string, PropertyDescriptorMap]>) {
+    const child = new PublicSession(id)
+    Object.defineProperties(child, descriptors)
+    h.registry.add(id, 'sub', 'root-ref', child)
+  }
+  h.start()
+  assert.equal(h.observations().length, 8)
+  assert.ok(h.observations().every(value => value.activity === 'unavailable' && !value.pendingAsync))
+  h.tick()
+  assert.equal(h.observations().length, 8)
+  h.shutdown()
+})
+
+test('OMP 19 silent attach, handle replacement and observer reconnect seed fresh paused run state', () => {
+  const h = observationHarness()
+  const ref = h.registry.add('child', 'sub', 'root-ref', null)
+  h.start()
+  const first = new PublicWakeSession('first', ref.sessionFile)
+  first.emit('running')
+  ref.session = first
+  h.tick()
+  const running = h.observations().at(-1)!
+  const replacement = new PublicWakeSession('replacement', ref.sessionFile)
+  replacement.runStartedAt = 200
+  replacement.pending = true
+  ref.session = replacement
+  first.staleCallbacks[0]!('idle')
+  assert.equal(h.observations().at(-1)!.observationSequence, running.observationSequence)
+  h.tick()
+  const paused = h.observations().at(-1)!
+  assert.notEqual(paused.observationId, running.observationId)
+  assert.equal(paused.activity, 'running')
+  assert.equal(paused.pendingAsync, false)
+  assert.equal(first.callbacks.size, 0)
+  h.replaceExtension()
+  h.start()
+  const reconnected = h.observations().at(-1)!
+  assert.notEqual(reconnected.observationEpoch, paused.observationEpoch)
+  assert.equal(reconnected.activity, 'running')
+  assert.equal(replacement.callbacks.size, 1)
+  replacement.staleCallbacks[0]!('idle')
+  assert.equal(h.observations().at(-1)!.observationSequence, reconnected.observationSequence)
+  replacement.pending = false
+  replacement.emit('idle')
+  const idle = h.observations().at(-1)!
+  assert.equal(idle.activity, 'idle')
+  assert.equal(idle.pendingAsync, false)
+  assert.ok(idle.observationSequence > reconnected.observationSequence)
   h.shutdown()
 })
 

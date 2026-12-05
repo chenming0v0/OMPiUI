@@ -1560,7 +1560,12 @@ export class OmpRpcSession implements SessionRuntime {
     if (restart) merged.isFollowUp = typeof parent === "string" && parent === existing?.parentToolCallId &&
       typeof payload.sessionFile === "string" && payload.sessionFile === existing?.sessionFile;
     merged.identityAmbiguous = restart ? !parentChanged && !fileChanged : existing?.identityAmbiguous === true;
-    if (observedIdle && ["completed", "failed", "aborted"].includes(String(incomingStatus))) merged.identityAmbiguous = false;
+    if (observedIdle && ["completed", "failed", "aborted"].includes(String(incomingStatus))) {
+      merged.identityAmbiguous = false;
+      // Current idle + native terminal settles this monitor. Quarantined older
+      // terminals are diagnostic evidence, never completion for the new run.
+      delete merged.unassignedTerminals;
+    }
     if (started) { merged.nativeStarted = true; merged.startToken = runId; }
     tracked.isFollowUp = merged.isFollowUp;
     tracked.identityAmbiguous = merged.identityAmbiguous;

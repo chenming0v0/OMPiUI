@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionNavigationContext } from '../../../../contexts/SessionNavigationContext'
@@ -12,10 +12,14 @@ import type { PiToolExecution } from '../../../../omp/domain/index.js'
 import type { ExtractedToolData } from '../types'
 import { buildPersistedSubagentRun, deriveChildSessionFile } from './persistedSubagentRun'
 import { TaskHeader, TaskRenderer } from './TaskRenderer'
+import { useWorkingChildSessions } from '../../../chat/sidebar/workingChildSessions'
+import { SessionChildrenSlot } from '../../../chat/sidebar/SessionChildrenSlot'
+import { SubagentPanel } from '../../../subagents/SubagentPanel'
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }))
+vi.mock('../../../subagents/SubagentChat', () => ({ SubagentChat: () => null }))
 
 const getOmpSubagentMessagesMock = vi.hoisted(() => vi.fn())
 vi.mock('../../../../omp/transport/index.js', () => ({
@@ -170,6 +174,51 @@ describe('persisted subagent fallback', () => {
     piSessionStateStore.clearAll()
     ompSubagentStore.clearAll()
     openSubagentSessionMock.mockReset()
+  })
+  it('keeps left active rows, existing badge colors and right catalog in sync through observations and reconnect', async () => {
+    const execution: PiToolExecution = { call: { type: 'toolCall', id: 'observed-task', name: 'task',
+      arguments: { tasks: [{ name: 'Scout', agent: 'scout', task: 'Inspect source' }] } }, startedAt: 1 }
+    const parent = { id: 'parent-session', title: 'Parent', directory: 'C:/proj', createdAt: 1, updatedAt: 1 }
+    function Surfaces() {
+      const working = useWorkingChildSessions()
+      return <SessionNavigationContext.Provider value={{ navigateToSession: vi.fn(), currentSessionId: parent.id, currentDirectory: parent.directory }}>
+        <aside data-testid="working-children"><SessionChildrenSlot parentSession={parent} selectedSessionId={parent.id}
+          children={working.get(parent.id)} onSelect={vi.fn()} /></aside>
+        <TaskRenderer execution={execution} partKey="observed" data={noopData} />
+        <SubagentPanel sessionId={parent.id} />
+      </SessionNavigationContext.Provider>
+    }
+    const identity = { id: 'Scout', rootSessionId: parent.id, runId: 'native:Scout:1', parentToolCallId: execution.call.id,
+      sessionFile: 'C:/sessions/parent/Scout.jsonl', agent: 'scout', observationEpoch: 'observer', observationId: 'child' }
+    ompSubagentStore.applyObservation(parent.id, { ...identity, observationSequence: 1, activityVersion: 1,
+      activity: 'running', pendingAsync: false, status: 'running', identityAmbiguous: false })
+    render(<Surfaces />)
+    const badge = () => within(screen.getByTestId('task-slot')).getByRole('button', { name: 'scout', exact: true })
+    const left = screen.getByTestId('working-children')
+    expect(left.querySelector('.bg-success-100.animate-ping')).not.toBeNull()
+    expect(badge()).toHaveClass('bg-accent-main-100/20', 'text-accent-main-100')
+    expect(screen.getByRole('list', { name: 'task.sidebar.active' })).toHaveTextContent('task.outcome.execution.running')
+    act(() => ompSubagentStore.applyObservation(parent.id, { ...identity, observationSequence: 2, activityVersion: 2,
+      activity: 'idle', pendingAsync: true, status: 'pending' }))
+    await waitFor(() => expect(screen.getByRole('list', { name: 'task.sidebar.active' })).toHaveTextContent('task.outcome.execution.pending'))
+    expect(left.querySelector('.bg-success-100')).not.toBeNull()
+    const terminal = { ...identity, observationSequence: 3, activityVersion: 3,
+      activity: 'idle', pendingAsync: false, status: 'completed', identityAmbiguous: false }
+    act(() => ompSubagentStore.applyObservation(parent.id, terminal))
+    await waitFor(() => expect(screen.getByTestId('task-slot')).toHaveAttribute('data-status', 'completed'))
+    expect(left).toBeEmptyDOMElement()
+    expect(badge()).toHaveClass('bg-accent-secondary-100/20', 'text-accent-secondary-100')
+    expect(screen.getByRole('list', { name: 'task.sidebar.finished' })).toHaveTextContent('task.outcome.execution.completed')
+    act(() => { ompSubagentStore.clearAll(); ompSubagentStore.applySnapshot(parent.id, [terminal], true) })
+    await waitFor(() => expect(badge()).toHaveClass('bg-accent-secondary-100/20'))
+    expect(left).toBeEmptyDOMElement()
+    act(() => ompSubagentStore.applyObservation(parent.id, { ...identity, runId: 'native:Scout:2',
+      observationSequence: 4, activityVersion: 4, isFollowUp: true, identityAmbiguous: true, activity: 'running', pendingAsync: false, status: 'running' }))
+    await waitFor(() => expect(screen.getByTestId('task-slot')).toHaveAttribute('data-status', 'running'))
+    act(() => ompSubagentStore.applyObservation(parent.id, terminal))
+    expect(badge()).toHaveClass('bg-accent-main-100/20')
+    expect(left.querySelector('.bg-success-100')).not.toBeNull()
+    expect(screen.getByRole('list', { name: 'task.sidebar.active' })).toHaveTextContent('task.outcome.execution.running')
   })
   it('does not load or animate a child for an unstarted task proposal', () => {
     piSessionStateStore.setState('parent-session', { sessionFile: 'C:/sessions/parent.jsonl', isIdle: true })

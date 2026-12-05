@@ -1,0 +1,67 @@
+name: Subagent compatibility
+
+on:
+  push:
+    branches: [dev, main]
+    paths:
+      - packages/omp-worker/**
+      - packages/app/src/omp/**
+      - packages/app/src/features/subagents/**
+      - packages/app/src/features/chat/sidebar/**
+      - packages/app/src/features/message/**
+      - scripts/*subagent*
+      - .github/workflows/subagent-compat.yml
+  pull_request:
+    branches: [dev]
+    paths:
+      - packages/omp-worker/**
+      - packages/app/src/omp/**
+      - packages/app/src/features/subagents/**
+      - packages/app/src/features/chat/sidebar/**
+      - packages/app/src/features/message/**
+      - scripts/*subagent*
+      - .github/workflows/subagent-compat.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: subagent-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-gui:
+    name: Subagent GUI OMP ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['18.12.6', '19.0.0']
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-workspace
+      - uses: ./.github/actions/setup-omp-test
+        with:
+          version: ${{ matrix.version }}
+      - name: Build frontend
+        run: npm run build -w @ompiui/app
+      - name: Install isolated browser driver
+        run: |
+          npm install --prefix "$RUNNER_TEMP/subagent-browser" --no-save --package-lock=false playwright@1.56.1
+          "$RUNNER_TEMP/subagent-browser/node_modules/.bin/playwright" install --with-deps chromium
+          echo "OMPIUI_PLAYWRIGHT_MODULE_DIR=$RUNNER_TEMP/subagent-browser" >> "$GITHUB_ENV"
+      - name: Verify native subagent GUI and reconnect
+        run: node --import tsx scripts/verify-subagent-gui.mjs --runtime-dir "$OMPI_OMP_RUNTIME_DIR"
+      - name: Verify native observation and terminal ordering
+        run: node --import tsx scripts/verify-subagent-runtime.mjs
+      - name: Retain native state and browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: subagent-gui-${{ matrix.version }}
+          path: .slim/subagent-compat-acceptance/**
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 7

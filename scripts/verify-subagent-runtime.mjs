@@ -143,6 +143,9 @@ const finished = new Set()
 const crashes = []
 const transcripts = new Map()
 const liveChildren = new Set()
+const observedRunning = new Set()
+const observedIdle = new Set()
+const terminalWithoutIdle = new Set()
 let largestSubagentFrame = 0
 let subagentFrames = 0
 try {
@@ -160,6 +163,16 @@ try {
   runtime.onSubagentFrame(frame => {
     largestSubagentFrame = Math.max(largestSubagentFrame, Buffer.byteLength(JSON.stringify(frame)))
     subagentFrames += 1
+    // These are generated-bridge observations of the real native handles, not
+    // the task monitor's optimistic progress status (#524, OMP 18.12.6/19.0.0).
+    const observed = frame.payload
+    if (frame.kind === "observation" || frame.kind === "event") {
+      if (observed?.activity === "running") {
+        observedRunning.add(observed.id)
+        observedIdle.delete(observed.id)
+      }
+      if (observed?.activity === "idle" && observed.pendingAsync === false) observedIdle.add(observed.id)
+    }
     if (frame.kind === "event" && frame.payload?.event) {
       const id = frame.payload.id
       const items = appendTranscriptEvent(frame.payload.event, transcripts.get(id) ?? [])
@@ -168,7 +181,11 @@ try {
         liveChildren.add(id)
       }
     }
-    if (frame.kind === "lifecycle" && frame.payload?.status === "completed") finished.add(frame.payload.id)
+    if (frame.kind === "lifecycle" && frame.payload?.status === "completed") {
+      const id = frame.payload.id
+      if (!observedIdle.has(id)) terminalWithoutIdle.add(id)
+      finished.add(id)
+    }
   })
   await runtime.prompt("Start ten offline children and collect their results.")
   await runtime.waitForIdle()
@@ -182,6 +199,9 @@ try {
   assert.equal(childRequests, 20)
   assert.ok(maxActiveChildren > 1, "first-level children must still run concurrently")
   assert.equal(liveChildren.size, 10, "every child must render output before completion")
+  assert.equal(observedRunning.size, 10, "every native child must be observed running, not unknown")
+  assert.equal(observedIdle.size, 10, "every native child must be observed quiescent")
+  assert.deepEqual([...terminalWithoutIdle], [], "native idle must precede terminal lifecycle")
   for (const id of finished) {
     const items = transcripts.get(id) ?? []
     assert.ok(items.some(item => item.kind === "assistant" && item.text === childText),
@@ -195,8 +215,15 @@ try {
   assert.ok(largestSubagentFrame < 50000, `large subagent frame: ${largestSubagentFrame}`)
   const state = await runtime.getState()
   assert.equal(state.isIdle, true)
+  for (const id of finished) {
+    const child = state.subagents?.find(run => run.id === id)
+    assert.ok(child, `${id}: completed child must remain available as history`)
+    assert.equal(child.status, "completed", `${id}: native terminal must settle the projected run`)
+    assert.notEqual(child.identityAmbiguous, true, `${id}: settled run must not retain ambiguity`)
+  }
   console.info(`PASS: ${finished.size} children completed; peak parallel model requests=${maxActiveChildren}; no child task tool; runtime idle`)
   console.info(`PASS: ${liveChildren.size} live UI transcripts; ${subagentFrames} frames; largest frame=${largestSubagentFrame} bytes; full replies and tool states restored`)
+  console.info(`PASS: ${observedRunning.size} native running observations; ${observedIdle.size} idle-before-terminal observations; completed projection retained`)
 } finally {
   await runtime?.dispose()
   server.closeAllConnections()
