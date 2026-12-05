@@ -127,3 +127,23 @@ it('does not let an unseen delayed start erase a prehydration crash boundary', (
   expect(piBranchStore.getData('delayed-start')?.client?.toolExecutions?.['new-call']).toMatchObject({ isRunning: true })
   expect(piBranchStore.getData('delayed-start')?.client?.toolExecutions?.['new-call'].error).toBeUndefined()
 })
+
+it.each([false, true])('retains completion timing when a reconnect snapshot already contains a result (orphan=%s)', orphan => {
+  const call = { type: 'toolCall' as const, id: 'read', name: 'read', arguments: { path: 'file.txt' } }
+  const result = { role: 'toolResult' as const, toolCallId: call.id, toolName: call.name, content: [], timestamp: 21_000, isError: false }
+  const owner = { type: 'message', id: 'assistant', parentId: null, timestamp: new Date(900).toISOString(), message: { role: 'assistant', content: [call], timestamp: 900 } } as PiBranchPage['items'][number]
+  const branch: PiBranchPage = { ...page(0), items: [owner] }
+  piBranchStore.setData('timed-reconnect', branch)
+  piBranchStore.patchToolExecution('timed-reconnect', call.id, { call, startedAt: 1_000, completedAt: 1_200, isRunning: false })
+  const snapshot: PiBranchPage = {
+    ...branch,
+    head: { ...branch.head, epoch: 'reconnected' },
+    items: [...(orphan ? [] : [owner]), { type: 'message', id: 'result', parentId: 'assistant', timestamp: new Date(21_000).toISOString(), message: result }],
+    client: { toolExecutions: { read: { call, result, isRunning: false } } },
+  }
+  piBranchStore.setData('timed-reconnect', snapshot)
+  expect(piBranchStore.getData('timed-reconnect')?.client?.toolExecutions?.read).toMatchObject({ startedAt: 1_000, completedAt: 1_200, result, isRunning: false })
+  // An unrelated branch must not inherit the previous branch's timing.
+  piBranchStore.setData('timed-reconnect', page(0))
+  expect(piBranchStore.getData('timed-reconnect')?.client?.toolExecutions?.read).toBeUndefined()
+})
