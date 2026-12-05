@@ -151,6 +151,7 @@ let runtime
 const finished = new Set()
 const crashes = []
 const transcripts = new Map()
+const transcriptFrames = new Map()
 const liveChildren = new Set()
 const observedRunning = new Set()
 const observedIdle = new Set()
@@ -184,6 +185,13 @@ try {
     }
     if (frame.kind === "event" && frame.payload?.event) {
       const id = frame.payload.id
+      const event = frame.payload.event
+      const trace = transcriptFrames.get(id) ?? []
+      trace.push({ type: event.type, phase: event.phase, messageId: event.messageId,
+        offset: event.textOffset, deltaLength: event.textDelta?.length,
+        deltaTail: event.textDelta?.slice(-40), tailOffset: event.textTailOffset,
+        tail: event.textTail?.slice(-40), tool: event.toolName })
+      transcriptFrames.set(id, trace)
       const items = appendTranscriptEvent(frame.payload.event, transcripts.get(id) ?? [])
       transcripts.set(id, items)
       if (!finished.has(id) && items.some(item => item.streaming && item.text.includes("LIVE_CHILD_OUTPUT"))) {
@@ -218,6 +226,9 @@ try {
     // Live frames are bounded previews, not the durable transcript. Their offset
     // identifies the retained suffix; the UI recovers the full reply from history.
     const preview = items.find(item => item.kind === "assistant" && item.text.endsWith("FINAL_CHILD_OUTPUT"))
+    if (!preview) console.info(JSON.stringify({ missingFinalPreview: id,
+      items: items.map(item => ({ ...item, text: item.text.slice(-100), length: item.text.length })),
+      frames: transcriptFrames.get(id) }))
     assert.ok(preview, `${id}: final streamed text must reach the UI decoder`)
     assert.equal(preview.streaming, false, `${id}: final preview must settle`)
     assert.equal(preview.text, childText.slice(preview.textOffset ?? 0), `${id}: preview offset must account for every retained byte`)

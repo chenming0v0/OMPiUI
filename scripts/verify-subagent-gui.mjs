@@ -158,6 +158,8 @@ try {
   const completedBefore = journalStamps(path.join(fixture.agent, 'sessions'))
   const completedRequestCount = fixture.requests.length
   const completedOffset = report.browserRequests.length
+  const taskSummary = page.getByRole('button', { name: 'Subagent finished', exact: true })
+  if (await taskSummary.getAttribute('aria-expanded') === 'false') await taskSummary.click()
   await page.getByTestId('task-slot').getByRole('button', { name: 'task', exact: true }).click()
   await until('manual historical child selected', () => !page.url().includes(`/session/${parent.sessionId}`))
   await until('selected historical child remains in left list', async () => await page.locator('[data-fork-depth]').count() > 0)
