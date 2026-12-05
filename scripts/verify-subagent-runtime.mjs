@@ -152,6 +152,7 @@ const finished = new Set()
 const crashes = []
 const transcripts = new Map()
 const transcriptFrames = new Map()
+const rawTranscriptFrames = []
 const liveChildren = new Set()
 const observedRunning = new Set()
 const observedIdle = new Set()
@@ -160,6 +161,21 @@ let largestSubagentFrame = 0
 let subagentFrames = 0
 try {
   runtime = await OmpRpcSession.open(cwd)
+  runtime.client.on('frame', frame => {
+    if (frame.type === 'subagent_event') {
+      const event = frame.payload?.event
+      if (event?.type?.startsWith('message_')) rawTranscriptFrames.push({ source: 'native', id: frame.payload.id, type: event.type,
+        length: JSON.stringify(event.message?.content)?.length })
+    }
+    if (frame.type === 'extension_ui_request' && frame.message?.startsWith('ompiui-subagent-observation:')) {
+      try {
+        const value = JSON.parse(frame.message.slice('ompiui-subagent-observation:'.length))
+        rawTranscriptFrames.push({ source: 'observer', id: value.id, type: value.event?.type,
+          length: JSON.stringify(value.event?.message?.content)?.length,
+          sequence: value.observationSequence, attachment: value.observationId })
+      } catch { rawTranscriptFrames.push({ source: 'invalid-observer', length: frame.message.length, tail: frame.message.slice(-120) }) }
+    }
+  })
   runtime.onCrash(error => crashes.push(error))
   runtime.onPiEvent(event => {
     if (event.type === "message_end" && event.message?.stopReason === "error") {
@@ -228,7 +244,7 @@ try {
     const preview = items.find(item => item.kind === "assistant" && item.text.endsWith("FINAL_CHILD_OUTPUT"))
     if (!preview) console.info(JSON.stringify({ missingFinalPreview: id,
       items: items.map(item => ({ ...item, text: item.text.slice(-100), length: item.text.length })),
-      frames: transcriptFrames.get(id) }))
+      frames: transcriptFrames.get(id), rawFrames: rawTranscriptFrames.filter(frame => frame.id === id || frame.source === 'invalid-observer') }))
     assert.ok(preview, `${id}: final streamed text must reach the UI decoder`)
     assert.equal(preview.streaming, false, `${id}: final preview must settle`)
     assert.equal(preview.text, childText.slice(preview.textOffset ?? 0), `${id}: preview offset must account for every retained byte`)

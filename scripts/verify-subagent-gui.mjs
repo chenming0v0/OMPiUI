@@ -160,6 +160,8 @@ try {
   const completedOffset = report.browserRequests.length
   const taskSummary = page.getByRole('button', { name: 'Subagent finished', exact: true })
   if (await taskSummary.getAttribute('aria-expanded') === 'false') await taskSummary.click()
+  const taskHeader = page.getByRole('button', { name: /^Task(?:\s|$)/ }).filter({ has: page.locator('[class*="font-medium"]') }).first()
+  if (await taskHeader.getAttribute('aria-expanded') === 'false') await taskHeader.click()
   await page.getByTestId('task-slot').getByRole('button', { name: 'task', exact: true }).click()
   await until('manual historical child selected', () => !page.url().includes(`/session/${parent.sessionId}`))
   await until('selected historical child remains in left list', async () => await page.locator('[data-fork-depth]').count() > 0)
