@@ -174,6 +174,32 @@ describe('HTML native ask', () => {
     target.remove()
   })
 
+  it('renders multi-question option descriptions below labels and submits only authored values', async () => {
+    openForm(`<form><fieldset><legend>任务</legend><p>这次要做什么？</p>
+      <label><input type="radio" name="task" value="fix"><strong>修一个具体
+      bug</strong><small>提供现象和日志<script>bad()</script></small></label>
+      <label><input type="radio" name="task" value="feature">新增功能<br>先确认入口和验收标准</label></fieldset>
+      <fieldset><legend>范围</legend><p>改动的边界偏好？</p>
+      <input id="scope-min" type="radio" name="scope" value="minimal"><label for="scope-min"><span>最小改动</span><div>只碰必要文件</div></label>
+      <label><input type="radio" name="scope" value="cleanup">清理旧实现<small>删除重复分支</small></label></fieldset>
+      <fieldset><legend>验证</legend><p>验证方式？</p>
+      <label><input type="radio" name="verify" value="ci">推送后看 CI<small>只在 Actions 中运行测试</small></label>
+      <label><input type="radio" name="verify" value="manual">人工反馈<small>提供截图</small></label></fieldset></form>`)
+    for (const [label, description] of [
+      ['修一个具体 bug', '提供现象和日志'], ['新增功能', '先确认入口和验收标准'],
+      ['最小改动', '只碰必要文件'], ['清理旧实现', '删除重复分支'],
+      ['推送后看 CI', '只在 Actions 中运行测试'], ['人工反馈', '提供截图'],
+    ]) {
+      const button = screen.getByRole('button', { name: name => name.startsWith(label) })
+      expect(within(button).getByText(description)).toBeVisible()
+    }
+    fireEvent.click(screen.getByRole('button', { name: /^修一个具体 bug/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^最小改动/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^推送后看 CI/ }))
+    submit()
+    await waitFor(() => expect(respondPiExtensionUi).toHaveBeenCalledWith('session-1', 'form-1', expect.objectContaining({ data: { task: 'fix', scope: 'minimal', verify: 'ci' } })))
+  })
+
   it('renders context and safe SVG only, never executing authored DOM capabilities', () => {
     const { container } = openForm(`<form action="https://evil.test" onsubmit="alert(1)"><script>alert(1)</script><style>body{display:none}</style><iframe src="https://evil.test"></iframe>
       <p onclick="alert(1)" style="position:fixed">Read <strong>carefully</strong></p><pre> first\n  second</pre><ul><li>one</li><li>two</li></ul><table><tr><th>Key</th><th>Value</th></tr><tr><td>A</td><td>B</td></tr></table>

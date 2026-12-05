@@ -34,7 +34,7 @@ export function HtmlAskFormFields({ form, drafts, disabled, showErrors, onChange
       const label = field.label || field.options.map(option => option.label).join(' / ')
       control = <NativeAskQuestion
         question={{ id, question: field.type === 'select' ? field.label : '', multi: field.multi,
-          options: field.options.map((option, position) => ({ label: option.label, value: String(position), disabled: option.disabled })) }}
+          options: field.options.map((option, position) => ({ label: option.label, description: option.description, value: String(position), disabled: option.disabled })) }}
         answer={{ id, selectedOptions: draft.checked.map(String), customInput: draft.custom ? draft.other : undefined }}
         custom={draft.custom}
         disabled={locked}
@@ -54,5 +54,5 @@ export function HtmlAskFormFields({ form, drafts, disabled, showErrors, onChange
       {error && <span id={`${id}-error`} role="alert" className="block text-[length:var(--fs-sm)] text-danger-100">{t(`dialog.formValidation.${error}`, { min: field.min, max: field.max, minLength: field.minLength, maxLength: field.maxLength })}</span>}
     </span>
   }
-  return <div className="space-y-2 break-words text-[length:var(--fs-sm)] text-text-200 [&_pre]:overflow-auto [&_pre]:whitespace-pre-wrap [&_pre]:rounded-md [&_pre]:bg-bg-200/40 [&_pre]:p-2 [&_table]:w-full [&_td]:border [&_td]:border-border-200/60 [&_td]:p-2 [&_th]:border [&_th]:border-border-200/60 [&_th]:p-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_legend]:font-medium [&_svg]:max-h-80 [&_svg]:max-w-full">{form.nodes.map(renderNode)}</div>
+  return <div className="space-y-3 break-words text-[length:var(--fs-sm)] text-text-200 [&_pre]:overflow-auto [&_pre]:whitespace-pre-wrap [&_pre]:rounded-md [&_pre]:bg-bg-200/40 [&_pre]:p-2 [&_table]:w-full [&_td]:border [&_td]:border-border-200/60 [&_td]:p-2 [&_th]:border [&_th]:border-border-200/60 [&_th]:p-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_fieldset>legend]:mb-0.5 [&_fieldset>legend]:text-[length:var(--fs-xs)] [&_fieldset>legend]:font-medium [&_fieldset>legend]:text-text-400 [&_fieldset>p]:text-[length:var(--fs-md)] [&_fieldset>p]:text-text-100 [&_svg]:max-h-80 [&_svg]:max-w-full">{form.nodes.map(renderNode)}</div>
 }
