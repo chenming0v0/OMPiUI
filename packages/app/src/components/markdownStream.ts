@@ -394,7 +394,7 @@ export function splitMarkdownStream(markdown: string, isStreaming: boolean): Mar
       }
       if (block.token?.type === 'table') {
         return {
-          key: `table:${block.start}:${hashString(block.raw)}`,
+          key: `table:${block.start}`,
           raw: block.raw,
           src: block.raw,
           mode: 'table' as const,
@@ -435,7 +435,8 @@ export function splitMarkdownStream(markdown: string, isStreaming: boolean): Mar
     }
     if (block.token?.type === 'table') {
       return {
-        key: `table:${block.start}:${hashString(block.raw)}`,
+        // Keep image resources and approval state when rows or trailing text stream in.
+        key: `table:${block.start}`,
         raw: block.raw,
         src: block.raw,
         mode: 'table' as const,

@@ -1298,12 +1298,15 @@ export function statusForError(error: unknown): number {
     case "PATH_OUTSIDE_WORKSPACE":
     case "SYMLINK_ESCAPE":
     case "PROJECT_TRUST_REQUIRED":
+    case "IMAGE_APPROVAL_REQUIRED":
+    case "PERMISSION_DENIED":
       return 403;
     case "NOT_FOUND":
     case "UNKNOWN_COMMAND":
     case "SESSION_NOT_FOUND":
     case "WORKSPACE_NOT_FOUND":
     case "TERMINAL_NOT_FOUND":
+    case "FILE_NOT_FOUND":
       return 404;
     case "TERMINAL_CURSOR_EXPIRED":
       return 409;
@@ -1315,6 +1318,8 @@ export function statusForError(error: unknown): number {
     case "FILE_TOO_LARGE":
     case "GIT_OUTPUT_LIMIT":
       return 413;
+    case "UNSUPPORTED_IMAGE_TYPE":
+      return 415;
     case "GIT_TIMEOUT":
       return 504;
     case "GIT_BASE_NOT_FOUND":
@@ -1337,6 +1342,7 @@ export function statusForError(error: unknown): number {
     case "WORKSPACE_BUSY":
     case "COMMAND_ALREADY_ACCEPTED":
     case "FILE_CONFLICT":
+    case "FILE_CHANGED":
     case "SESSION_CONFLICT":
     case "SESSION_IDENTITY_MISMATCH":
     case "RUNTIME_REPLACED":
