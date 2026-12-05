@@ -46,7 +46,7 @@ test('routes form requests, reconnect snapshots and typed data responses without
   const requestId = '1234567890123456'
   await assert.rejects(Promise.resolve(host.executeSessionCommand(id, 'respondExtensionUi', { requestId, response: { data: { invalid: true } } })), { code: 'INVALID_REQUEST' })
   assert.equal(ui.listPending().length, 1)
-  assert.deepEqual(responses, [])
+  assert.equal(responses.length, 0)
   const data = JSON.parse('{"__proto__":"kept","constructor":["one","two"],"toString":2}') as JsonObject
   const params = JSON.parse(JSON.stringify({ requestId, response: { responseId: 'web-response', data } })) as JsonObject
   await host.executeSessionCommand(id, 'respondExtensionUi', params)

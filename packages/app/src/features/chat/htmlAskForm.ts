@@ -132,7 +132,10 @@ export function parseHtmlAsk(html: string): HtmlAskForm {
 /** Local paths use the existing workspace-scoped, approval-gated image reader. */
 export function safeHtmlAskImage(source: string): string | undefined {
   const src = source.trim()
-  if (!src || /[\u0000-\u001f]/.test(src)) return undefined
+  if (!src) return undefined
+  for (let index = 0; index < src.length; index++) {
+    if (src.charCodeAt(index) < 32) return undefined
+  }
   if (/^data:image\/(?:png|jpeg|gif|webp|bmp|x-icon);base64,[a-z0-9+/=\s]+$/i.test(src)) return src
   if (/^https?:\/\//i.test(src)) return src
   if (/^file:/i.test(src)) {
