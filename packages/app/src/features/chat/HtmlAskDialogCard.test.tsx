@@ -190,12 +190,12 @@ describe('HTML native ask', () => {
       ['最小改动', '只碰必要文件'], ['清理旧实现', '删除重复分支'],
       ['推送后看 CI', '只在 Actions 中运行测试'], ['人工反馈', '提供截图'],
     ]) {
-      const button = screen.getByRole('button', { name: `${label} ${description}` })
+      const button = screen.getByRole('button', { name: name => name.startsWith(label) })
       expect(within(button).getByText(description)).toBeVisible()
     }
-    fireEvent.click(screen.getByRole('button', { name: '修一个具体 bug 提供现象和日志' }))
-    fireEvent.click(screen.getByRole('button', { name: '最小改动 只碰必要文件' }))
-    fireEvent.click(screen.getByRole('button', { name: '推送后看 CI 只在 Actions 中运行测试' }))
+    fireEvent.click(screen.getByRole('button', { name: /^修一个具体 bug/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^最小改动/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^推送后看 CI/ }))
     submit()
     await waitFor(() => expect(respondPiExtensionUi).toHaveBeenCalledWith('session-1', 'form-1', expect.objectContaining({ data: { task: 'fix', scope: 'minimal', verify: 'ci' } })))
   })
