@@ -7,7 +7,7 @@ import type { ExtensionUiDialogRequest, ExtensionUiSettlementReason, ExtensionUi
  * OMPiUI 的 extension.ui 协议事件（requested/settled/state/notify/editor），
  * 应答帧按 OMP 约定写回 stdin。
  *
- * OMP 帧方法（docs/rpc.md）：select / confirm / input / editor / cancel /
+ * OMP 帧方法（docs/rpc.md）：select / confirm / input / editor / ask / form / cancel /
  * notify / setStatus / setWidget / setTitle / set_editor_text / open_url。
  */
 export type OmpExtensionUiEvent =
@@ -58,7 +58,8 @@ export class OmpExtensionUiBridge {
       case "confirm":
       case "input":
       case "editor":
-      case "ask": {
+      case "ask":
+      case "form": {
         this.openDialog(method, ompId, frame)
         return
       }
@@ -126,6 +127,7 @@ export class OmpExtensionUiBridge {
 
   private openDialog(kind: ExtensionUiDialogRequest["kind"], ompId: string, frame: JsonObject): void {
     if (!ompId || this.pendingByOmpId.has(ompId) || this.settledOmpIds.has(ompId)) return
+    if (kind === "form" && typeof frame.html !== "string") return
     const title = typeof frame.title === "string" ? frame.title : ""
     const timeout = typeof frame.timeout === "number" ? frame.timeout : undefined
     const base = stripUndefined({
@@ -135,12 +137,14 @@ export class OmpExtensionUiBridge {
       createdAt: new Date().toISOString(),
       ...(timeout !== undefined ? { expiresAt: new Date(Date.now() + timeout).toISOString() } : {}),
     })
-    const request: ExtensionUiDialogRequest = kind === "ask"
-      ? { ...base, kind, title: "Ask", questions: frame.questions as unknown as NativeAskQuestion[] }
-      : kind === "select"
-        ? { ...base, kind, options: Array.isArray(frame.options) ? frame.options.map(String) : [],
-            ...(Array.isArray(frame.optionDetails) ? { optionDetails: frame.optionDetails.map(detail =>
-              isJsonObject(detail) && typeof detail.description === "string" ? { description: detail.description } : {}) } : {}) }
+    const request: ExtensionUiDialogRequest = kind === "form"
+      ? { ...base, kind, title: title || "Ask", html: frame.html as string }
+      : kind === "ask"
+        ? { ...base, kind, title: "Ask", questions: frame.questions as unknown as NativeAskQuestion[] }
+        : kind === "select"
+          ? { ...base, kind, options: Array.isArray(frame.options) ? frame.options.map(String) : [],
+              ...(Array.isArray(frame.optionDetails) ? { optionDetails: frame.optionDetails.map(detail =>
+                isJsonObject(detail) && typeof detail.description === "string" ? { description: detail.description } : {}) } : {}) }
         : kind === "confirm"
           ? { ...base, kind, message: typeof frame.message === "string" ? frame.message : "" }
           : kind === "input"
@@ -161,10 +165,15 @@ export class OmpExtensionUiBridge {
   respond(requestId: string, response: JsonObject): boolean {
     const pending = this.pending.get(requestId)
     if (!pending) return false
+    if (pending.request.kind === "form" && !isCancelled(response) && !isFormData(response.data)) {
+      throw Object.assign(new Error("form response must carry a data object with string, finite number or string-array values"), { code: "INVALID_REQUEST" })
+    }
     this.clearPending(requestId)
     const ompResponse: JsonObject = { type: "extension_ui_response", id: pending.ompId }
     if (isCancelled(response)) {
       ompResponse.cancelled = true
+    } else if (pending.request.kind === "form") {
+      ompResponse.data = response.data!
     } else if (pending.request.kind === "ask") {
       ompResponse.answers = response.answers ?? []
     } else if (pending.request.kind === "confirm") {
@@ -228,6 +237,15 @@ export class OmpExtensionUiBridge {
   getStateMirror(): ExtensionUiStatePatch[] {
     return [...this.stateMirror]
   }
+}
+
+function isFormData(value: unknown): boolean {
+  if (!isJsonObject(value)) return false
+  const prototype = Object.getPrototypeOf(value)
+  if (prototype !== Object.prototype && prototype !== null) return false
+  return Object.values(value).every(entry => typeof entry === "string"
+    || (typeof entry === "number" && Number.isFinite(entry))
+    || (Array.isArray(entry) && entry.every(item => typeof item === "string")))
 }
 
 function isCancelled(response: JsonObject): boolean {

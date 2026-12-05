@@ -9,7 +9,7 @@ import { NativeAskDialogDock } from './NativeAskDialogDock'
 import { NativeAskQuestion } from './NativeAskQuestion'
 
 export function ExtensionUiDialogCard(props: Omit<Parameters<typeof BasicExtensionUiDialogCard>[0], 'request'> & { request: ExtensionUiDialogRequest }) {
-  if (props.request.kind === 'ask') return <NativeAskDialogDock {...props} request={props.request} />
+  if (props.request.kind === 'ask' || props.request.kind === 'form') return <NativeAskDialogDock {...props} request={props.request} />
   return <BasicExtensionUiDialogCard {...props} request={props.request} />
 }
 
@@ -32,7 +32,7 @@ function BasicExtensionUiDialogCard({
   onCollapse,
   onQueueNav,
 }: {
-  request: Exclude<ExtensionUiDialogRequest, { kind: 'ask' }>
+  request: Exclude<ExtensionUiDialogRequest, { kind: 'ask' | 'form' }>
   queueLength?: number
   /** 当前显示的请求在队列中的位置（0-based）；仅 host 分页传入 */
   queueIndex?: number
@@ -72,16 +72,11 @@ function BasicExtensionUiDialogCard({
     id: request.kind === 'select' ? request.requestId : '',
     selectedOptions: request.kind === 'select' && request.options[0] ? [request.options[0]] : [],
   }))
-  const [selectCustom, setSelectCustom] = useState(false)
   // 同步 selectAnswer → value：直接在 onChange 包装里同步更新，避免 effect 延迟
   const handleSelectChange = (answer: NativeAskAnswer) => {
     setSelectAnswer(answer)
     const selected = answer.selectedOptions[0]
     if (selected !== undefined) setValue(selected)
-    else if (answer.customInput !== undefined) setValue(answer.customInput)
-  }
-  const handleSelectCustomChange = (enabled: boolean) => {
-    setSelectCustom(enabled)
   }
 
   // 多行输入框（input kind）：随内容自动增高，封顶后内部滚动
@@ -240,10 +235,10 @@ function BasicExtensionUiDialogCard({
           <NativeAskQuestion
             question={selectQuestion}
             answer={selectAnswer}
-            custom={selectCustom}
+            custom={false}
+            allowCustom={false}
             disabled={submitting}
             onChange={handleSelectChange}
-            onCustomChange={handleSelectCustomChange}
           />
         )}
 

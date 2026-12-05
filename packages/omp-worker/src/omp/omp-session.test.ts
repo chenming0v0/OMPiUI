@@ -91,6 +91,31 @@ async function sessionFixture(t: TestContext) {
   }
 }
 
+it('roundtrips the OMP 19.1.1 form RPC frame through session snapshots and the response command', async t => {
+  const { session, frame, responses } = await sessionFixture(t)
+  const context = { requireRuntime: () => session } as CommandContext
+  // requestRpcFormDialog emits html + timeout, without title, questions or options.
+  const nativeFrame = JSON.parse('{"type":"extension_ui_request","id":"1234567890123456","method":"form","html":"<form><input name=\\"name\\"><input type=\\"number\\" name=\\"count\\"><select name=\\"tags\\" multiple><option value=\\"a\\">A</option></select></form>","timeout":60000}') as JsonObject
+  const events: JsonObject[] = []
+  const unsubscribe = session.onExtensionUi(event => events.push(event))
+  t.after(unsubscribe)
+  frame(nativeFrame as OmpRpcFrame)
+  const pending = (await session.getState()).pendingExtensionUiRequests as JsonObject[]
+  assert.equal(pending.length, 1)
+  assert.equal(pending[0]!.kind, 'form')
+  assert.equal(pending[0]!.html, nativeFrame.html)
+  assert.equal(pending[0]!.sessionId, session.getSessionId())
+  assert.ok(pending[0]!.expiresAt)
+  assert.deepEqual(events[0], { type: 'requested', request: pending[0] })
+  const params = { requestId: nativeFrame.id, response: { data: { name: 'Alice', count: 2, tags: ['a'] } } }
+  validateParams(getCommandCapability('respondExtensionUi')!.paramsSchema, params)
+  await COMMAND_HANDLERS.respondExtensionUi!(context, params)
+  assert.deepEqual(responses, [{ type: 'extension_ui_response', id: nativeFrame.id, data: params.response.data }])
+  assert.deepEqual((await session.getState()).pendingExtensionUiRequests, [])
+  await assert.rejects(COMMAND_HANDLERS.respondExtensionUi!(context, params), { code: 'EXTENSION_UI_CANCELLED' })
+  assert.equal(responses.length, 1)
+})
+
 it('subagent.steer delivers through native child admission, never the parent prompt or queue', async t => {
   const { session, rpc, commands } = await sessionFixture(t)
   const context = { requireRuntime: () => session } as CommandContext

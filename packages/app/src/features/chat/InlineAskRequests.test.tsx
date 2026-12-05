@@ -54,6 +54,52 @@ beforeEach(async () => {
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
+
+const htmlRequest: NativeAskRequest = {
+  kind: 'form', sessionId: request.sessionId, workerGeneration: 'worker-1', requestId: 'html-ask', title: 'Ask', createdAt: request.createdAt,
+  html: '<form><p>Choose the deployment.</p><label>Deployment notes <textarea name="notes">Default notes</textarea></label></form>',
+}
+const htmlExecution: PiToolExecution = { call: { type: 'toolCall', id: 'html-call', name: 'ask', arguments: { html: htmlRequest.html } }, isRunning: true }
+const htmlItems: PiTimelineItem[] = [{ kind: 'tool_result', entryId: 'html-start', timestamp: 1, execution: htmlExecution }]
+
+describe('HTML ask ownership', () => {
+  it('matches HTML requests only to one unfinished call with the same HTML', () => {
+    expect(matchNativeAskRequests(htmlItems, [htmlRequest]).get('html-call')).toBe(htmlRequest)
+    expect(matchNativeAskRequests(items, [htmlRequest]).size).toBe(0)
+    expect(matchNativeAskRequests(htmlItems, [htmlRequest, { ...htmlRequest, requestId: 'duplicate' }]).size).toBe(0)
+    const completed: PiTimelineItem = { ...htmlItems[0], kind: 'tool_result', execution: { ...htmlExecution, completedAt: 2 }, entryId: 'done', timestamp: 2 }
+    expect(matchNativeAskRequests([completed], [htmlRequest]).size).toBe(0)
+  })
+
+  it('keeps one editable HTML form and its draft across inline/dock moves, then submits data', async () => {
+    extensionUiStore.requestOpened(htmlRequest)
+    const { rerender } = render(<Harness timeline={htmlItems} />)
+    expect(screen.getAllByRole('dialog', { name: 'Ask' })).toHaveLength(1)
+    expect(screen.getByTestId('dock')).toBeEmptyDOMElement()
+    fireEvent.change(within(screen.getByTestId('tool')).getByRole('textbox', { name: 'Deployment notes' }), { target: { value: 'Keep HTML draft' } })
+    fireEvent.click(screen.getByTestId('tool').querySelector('button[aria-expanded]')!)
+    expect(within(screen.getByTestId('dock')).getByRole('textbox', { name: 'Deployment notes' })).toHaveValue('Keep HTML draft')
+    rerender(<Harness timeline={htmlItems} showTool={false} />)
+    expect(screen.getByRole('textbox', { name: 'Deployment notes' })).toHaveValue('Keep HTML draft')
+    rerender(<Harness timeline={htmlItems} duplicate />)
+    expect(screen.getAllByRole('dialog', { name: 'Ask' })).toHaveLength(1)
+    expect(screen.getByRole('textbox', { name: 'Deployment notes' })).toHaveValue('Keep HTML draft')
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+    await waitFor(() => expect(respondPiExtensionUi).toHaveBeenCalledWith(htmlRequest.sessionId, htmlRequest.requestId, expect.objectContaining({ data: { notes: 'Keep HTML draft' } })))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('shows official HTML answer labels after completion without splitting free text at commas', () => {
+    const completed: PiToolExecution = { ...htmlExecution, isRunning: false, result: {
+      role: 'toolResult', toolCallId: htmlExecution.call.id, toolName: 'ask', content: [], isError: false, timestamp: 2,
+      details: { answers: [{ name: 'notes', question: 'Deployment notes', answer: 'Deploy first, then monitor' }] },
+    } }
+    render(<Harness timeline={[{ kind: 'tool_result', entryId: 'html-done', timestamp: 2, execution: completed }]} />)
+    expect(within(screen.getByTestId('tool')).getByText('Deployment notes')).toBeInTheDocument()
+    expect(within(screen.getByTestId('tool')).getByText('Deploy first, then monitor')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
 describe('native ask ownership', () => {
   it('matches an assistant tool using native question identity without optional-field differences', () => {
     const call = { ...execution.call, arguments: { questions: [{ ...request.questions[0], header: '', multi: false }] } }

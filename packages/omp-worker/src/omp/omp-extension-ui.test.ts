@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { OmpExtensionUiBridge } from "./omp-extension-ui.js"
+import type { JsonObject } from "@ompiui/protocol"
 
 function bridge() {
   const ui = new OmpExtensionUiBridge()
@@ -108,7 +109,7 @@ describe("OMP extension UI wire contract", () => {
     assert.deepEqual(newResponses, [{ type: "extension_ui_response", id: "dialog", value: "new answer" }])
   })
 
-  for (const kind of ["select", "confirm", "input", "editor"] as const) {
+  for (const kind of ["select", "confirm", "input", "editor", "form"] as const) {
     it(`preserves ${kind} submission, cancellation and timeout outcomes`, t => {
       t.mock.timers.enable({ apis: ["setTimeout"] })
       const ui = new OmpExtensionUiBridge()
@@ -116,16 +117,17 @@ describe("OMP extension UI wire contract", () => {
       const reasons: string[] = []
       ui.bind("session", response => responses.push(response))
       ui.onEvent(event => { if (event.type === "settled") reasons.push(event.reason) })
-      ui.handleOmpRequest({ method: kind, id: "submit", title: "Submit", options: ["choice"] })
-      ui.respond("submit", kind === "confirm" ? { confirmed: true } : { value: "choice" })
-      ui.handleOmpRequest({ method: kind, id: "cancel", title: "Cancel" })
+      const answer = kind === "form" ? { data: { choice: "choice" } } : kind === "confirm" ? { confirmed: true } : { value: "choice" }
+      ui.handleOmpRequest({ method: kind, id: "submit", title: "Submit", options: ["choice"], html: '<input name="choice">' })
+      ui.respond("submit", answer)
+      ui.handleOmpRequest({ method: kind, id: "cancel", title: "Cancel", html: '<input name="choice">' })
       ui.respond("cancel", { cancelled: true })
-      ui.handleOmpRequest({ method: kind, id: "timeout", title: "Timeout", timeout: 2 })
+      ui.handleOmpRequest({ method: kind, id: "timeout", title: "Timeout", html: '<input name="choice">', timeout: 2 })
       t.mock.timers.tick(3)
       assert.deepEqual(ui.listPending(), [])
       assert.deepEqual(reasons, ["submitted", "user_cancelled", "timeout"])
       assert.deepEqual(responses, [
-        { type: "extension_ui_response", id: "submit", ...(kind === "confirm" ? { confirmed: true } : { value: "choice" }) },
+        { type: "extension_ui_response", id: "submit", ...answer },
         { type: "extension_ui_response", id: "cancel", cancelled: true },
         { type: "extension_ui_response", id: "timeout", cancelled: true, timedOut: true },
       ])
@@ -164,5 +166,72 @@ describe("OMP extension UI wire contract", () => {
     t.mock.timers.tick(1)
     assert.deepEqual(ui.listPending(), [])
     assert.deepEqual(responses, [{ type: "extension_ui_response", id: "expired", cancelled: true, timedOut: true }])
+  })
+
+  it("keeps malformed form responses pending and preserves every JSON field name and value", () => {
+    const ui = new OmpExtensionUiBridge()
+    const responses: JsonObject[] = []
+    ui.bind("session-1", response => responses.push(response))
+    ui.handleOmpRequest({ type: "extension_ui_request", method: "form", id: "form", html: '<input name="__proto__"><input name="constructor"><input name="toString">' })
+    const pending = ui.listPending()[0]
+    for (const response of [{}, { value: "wrong shape" }, { data: null }, { data: [] }, { data: "text" },
+      { data: { checked: true } }, { data: { nested: {} } }, { data: { mixed: ["yes", 1] } }, { data: { invalid: NaN } },
+      { data: { invalid: Infinity } }, { data: Object.create({ inherited: "not a field" }) }] as JsonObject[]) {
+      assert.throws(() => ui.respond("form", response), { code: "INVALID_REQUEST" })
+      assert.deepEqual(ui.listPending(), [pending])
+      assert.deepEqual(responses, [])
+    }
+    const data = JSON.parse('{"__proto__":"ordinary value","constructor":["a","b"],"toString":3,"empty":"","zero":0,"negative":-2,"none":[]}') as JsonObject
+    assert.equal(ui.respond("form", { responseId: "client-response", data }), true)
+    assert.deepEqual(responses, [{ type: "extension_ui_response", id: "form", data }])
+    assert.deepEqual(JSON.parse(JSON.stringify(responses[0])).data, data)
+    assert.equal(Object.getPrototypeOf(data), Object.prototype)
+    assert.equal(Object.hasOwn(data, "__proto__"), true)
+    assert.equal(ui.respond("form", { data }), false)
+    ui.handleOmpRequest({ method: "form", id: "form", html: "replayed" })
+    assert.deepEqual(ui.listPending(), [])
+    ui.handleOmpRequest({ method: "form", id: "empty", html: "<p>No fields</p>" })
+    assert.equal(ui.respond("empty", { data: Object.create(null) }), true)
+    assert.equal(JSON.stringify(responses[1]), '{"type":"extension_ui_response","id":"empty","data":{}}')
+  })
+
+  it("aborts a form without replying or leaving its timer and permits native IDs after session replacement", t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] })
+    const ui = new OmpExtensionUiBridge()
+    const responses: JsonObject[] = []
+    const reasons: string[] = []
+    ui.bind("old", response => responses.push(response))
+    ui.onEvent(event => { if (event.type === "settled") reasons.push(event.reason) })
+    ui.handleOmpRequest({ method: "form", id: "aborted", html: "<p>Aborted</p>", timeout: 5 })
+    ui.handleOmpRequest({ method: "cancel", id: "cancel-frame", targetId: "aborted" })
+    assert.equal(ui.respond("aborted", { data: {} }), false)
+    ui.handleOmpRequest({ method: "form", id: "replace", html: "<p>Old</p>", timeout: 5 })
+    ui.bind("new", response => responses.push(response))
+    ui.handleOmpRequest({ method: "form", id: "replace", html: "<p>New</p>" })
+    t.mock.timers.tick(10)
+    assert.deepEqual(responses, [])
+    assert.deepEqual(reasons, ["aborted", "session_replaced"])
+    assert.equal(ui.listPending()[0]?.sessionId, "new")
+    assert.equal(ui.respond("replace", { data: {} }), true)
+    assert.deepEqual(responses, [{ type: "extension_ui_response", id: "replace", data: {} }])
+  })
+
+  it("retains the original form and deadline on duplicate opens and reconnects", t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] })
+    const ui = new OmpExtensionUiBridge()
+    const responses: JsonObject[] = []
+    ui.bind("session", response => responses.push(response))
+    ui.handleOmpRequest({ method: "form", id: "dialog", html: '<input name="answer">', timeout: 5 })
+    const pending = ui.listPending()
+    assert.ok(pending[0]?.expiresAt)
+    ui.bind("session", response => responses.push(response))
+    ui.handleOmpRequest({ method: "form", id: "dialog", html: "duplicate", timeout: 100 })
+    assert.deepEqual(ui.listPending(), pending)
+    assert.throws(() => ui.respond("dialog", { answers: [] }), { code: "INVALID_REQUEST" })
+    t.mock.timers.tick(5)
+    ui.handleOmpRequest({ type: "extension_ui_request", method: "cancel", id: "upstream-timeout", targetId: "dialog" })
+    assert.deepEqual(ui.listPending(), [])
+    assert.deepEqual(responses, [{ type: "extension_ui_response", id: "dialog", cancelled: true, timedOut: true }])
+    assert.equal(ui.respond("dialog", { data: {} }), false)
   })
 })

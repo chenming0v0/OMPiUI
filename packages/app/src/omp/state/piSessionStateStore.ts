@@ -149,7 +149,7 @@ class PiSessionStateStore {
     const pending = state.pendingExtensionUiRequests
     if (Array.isArray(pending)) {
       let requests = pending.filter((raw): raw is JsonObject => isJsonObject(raw) && typeof raw.requestId === 'string'
-        && raw.sessionId === sessionId && typeof raw.kind === 'string' && ['select', 'confirm', 'input', 'editor', 'ask'].includes(raw.kind)) as unknown as ExtensionUiDialogRequest[]
+        && raw.sessionId === sessionId && typeof raw.kind === 'string' && ['select', 'confirm', 'input', 'editor', 'ask', 'form'].includes(raw.kind)) as unknown as ExtensionUiDialogRequest[]
       const cursor = state.pendingExtensionUiCursor
       if (isJsonObject(cursor) && typeof cursor.epoch === 'string' && typeof cursor.sequence === 'number') {
         requests = extensionUiStore.reconcilePending(sessionId, requests, cursor as EventCursor, since)

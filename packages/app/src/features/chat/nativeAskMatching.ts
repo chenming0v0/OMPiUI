@@ -1,7 +1,7 @@
 import { isJsonObject, type ExtensionUiDialogRequest } from '@ompiui/protocol'
 import type { PiTimelineItem, PiToolExecution } from '../../omp/domain'
 
-export type NativeAskRequest = Extract<ExtensionUiDialogRequest, { kind: 'ask' }>
+export type NativeAskRequest = Extract<ExtensionUiDialogRequest, { kind: 'ask' | 'form' }>
 
 export function askRequestKey(request: ExtensionUiDialogRequest): string {
   return JSON.stringify([request.sessionId, request.workerGeneration, request.requestId])
@@ -24,9 +24,15 @@ function questionSignature(questions: unknown): string | undefined {
   return JSON.stringify(normalized)
 }
 
+function askSignature(arguments_: { html?: unknown; questions?: unknown }): string | undefined {
+  if (typeof arguments_.html === 'string') return `form:${arguments_.html}`
+  const signature = questionSignature(arguments_.questions)
+  return signature === undefined ? undefined : `ask:${signature}`
+}
+
 /** 官方 RPC 没有来源调用 ID；仅在未完成工具与问卷一一对应时认领。 */
 export function matchNativeAskRequests(items: PiTimelineItem[], pending: ExtensionUiDialogRequest[]): Map<string, NativeAskRequest> {
-  const asks = pending.filter((request): request is NativeAskRequest => request.kind === 'ask')
+  const asks = pending.filter((request): request is NativeAskRequest => request.kind === 'ask' || request.kind === 'form')
   const matches = new Map<string, NativeAskRequest>()
   if (asks.length === 0) return matches
   const calls = new Map<string, PiToolExecution>()
@@ -42,11 +48,11 @@ export function matchNativeAskRequests(items: PiTimelineItem[], pending: Extensi
   const candidates = [...calls.values()].filter(execution => execution.call.name === 'ask' && !execution.result && !execution.error && !execution.interruption && execution.completedAt === undefined)
   const requestsBySignature = new Map<string, NativeAskRequest[]>()
   for (const request of asks) {
-    const signature = questionSignature(request.questions)
+    const signature = askSignature(request)
     if (signature) requestsBySignature.set(signature, [...(requestsBySignature.get(signature) ?? []), request])
   }
   for (const [signature, requests] of requestsBySignature) {
-    const owners = candidates.filter(execution => questionSignature(execution.call.arguments.questions) === signature)
+    const owners = candidates.filter(execution => askSignature(execution.call.arguments) === signature)
     if (requests.length === 1 && owners.length === 1) matches.set(owners[0].call.id, requests[0])
   }
   return matches

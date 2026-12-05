@@ -396,6 +396,18 @@
     "ask": "提问",
     "other": "其他（自定义输入）",
     "customInput": "自定义答案／附注",
+    "formValidation": {
+      "required": "必填，请选择或输入答案。",
+      "number": "请输入数字。",
+      "min": "不得小于 {{min}}。",
+      "max": "不得大于 {{max}}。",
+      "minLength": "至少需要 {{minLength}} 个字符。",
+      "maxLength": "最多允许 {{maxLength}} 个字符。",
+      "email": "请输入电子邮箱地址。",
+      "url": "请输入完整的网址。",
+      "pattern": "答案不符合要求的格式。",
+      "date": "请输入有效日期。"
+    },
     "recommended": "推荐",
     "reviewAnswers": "检查答案",
     "questionProgress": "第 {{current}} 个问题，共 {{total}} 个",
