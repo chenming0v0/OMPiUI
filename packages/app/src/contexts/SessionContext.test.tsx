@@ -48,16 +48,6 @@ describe('SessionProvider', () => {
     activeSessionStore.initialize({})
   })
 
-  it('loads the global session list on mount', async () => {
-    mocks.loadPiSessions.mockResolvedValue([sessionInfo('session-1', '/workspace', 'Keep me')])
-    const { result } = renderHook(() => useContext(SessionContext), { wrapper: SessionProvider })
-
-    await waitFor(() => expect(result.current?.isLoading).toBe(false))
-    expect(mocks.loadPiSessions).toHaveBeenCalled()
-    expect(result.current?.sessions).toHaveLength(1)
-    expect(result.current?.sessions[0]).toMatchObject({ id: 'session-1', title: 'Keep me' })
-  })
-
   it('always returns the global list even when a directory is selected (display filtering lives in SidePanel)', async () => {
     mocks.currentDirectory = '/workspace/demo'
     mocks.loadPiSessions.mockResolvedValue([

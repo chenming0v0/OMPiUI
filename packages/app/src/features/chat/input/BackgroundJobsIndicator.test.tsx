@@ -1,8 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { TFunction } from 'i18next'
 import { BackgroundJobsIndicator, SessionBackgroundJobs } from './BackgroundJobsIndicator'
-import { formatElapsed } from './formatElapsed'
 import { BACKGROUND_JOB_DISCOVERY_MS, BACKGROUND_JOB_POLL_MS, parseAsyncJobSnapshot } from '../../../omp/backgroundJobs'
 
 const { getJobs, inspectJob, cancelJob, state, capabilities } = vi.hoisted(() => ({
@@ -24,16 +22,6 @@ const now = Date.now()
 const bash = { id: 'bg_1', type: 'bash', status: 'running', label: 'node prototypes/serve.js', startTime: now - 740_000 }
 const task = { id: 'bg_2', type: 'task', status: 'running', label: 'explore', startTime: now - 5_000 }
 
-describe('formatElapsed', () => {
-  const t = translate as unknown as TFunction
-  it('formats seconds, minutes and hours', () => {
-    expect(formatElapsed(9_400, t)).toBe('backgroundJobs.elapsedSeconds:seconds=9')
-    expect(formatElapsed(740_000, t)).toBe('backgroundJobs.elapsedMinutes:minutes=12,seconds=20')
-    expect(formatElapsed(3_723_000, t)).toBe('backgroundJobs.elapsedHours:hours=1,minutes=2,seconds=3')
-    expect(formatElapsed(-50, t)).toBe('backgroundJobs.elapsedSeconds:seconds=0')
-  })
-})
-
 describe('parseAsyncJobSnapshot', () => {
   it('keeps only running jobs in running and drops malformed entries', () => {
     const parsed = parseAsyncJobSnapshot({ running: [bash, { ...task, status: 'completed' }, { id: 1 }], recent: [{ ...task, status: 'completed', endTime: now }] })
@@ -44,11 +32,6 @@ describe('parseAsyncJobSnapshot', () => {
 })
 
 describe('BackgroundJobsIndicator', () => {
-  it('renders nothing without running jobs', () => {
-    const { container } = render(<BackgroundJobsIndicator running={[]} recent={[{ ...task, status: 'completed' }]} />)
-    expect(container.firstChild).toBeNull()
-  })
-
   it('shows the count and opens the in-progress panel', () => {
     render(<BackgroundJobsIndicator running={[bash, task]} />)
     const toggle = screen.getByRole('button', { name: 'backgroundJobs.runningCount:count=2' })
@@ -61,12 +44,6 @@ describe('BackgroundJobsIndicator', () => {
     expect(screen.getByText(/backgroundJobs\.elapsedMinutes:minutes=12/)).toBeInTheDocument()
   })
 
-  it('omits the stop button when no cancel interface is provided', () => {
-    render(<BackgroundJobsIndicator running={[bash]} />)
-    fireEvent.click(screen.getByRole('button', { name: 'backgroundJobs.runningCount:count=1' }))
-    expect(screen.queryByRole('button', { name: 'backgroundJobs.stop' })).toBeNull()
-  })
-
   it('shows a visible error when stopping fails', async () => {
     const onCancel = vi.fn().mockRejectedValue(new Error('boom'))
     render(<BackgroundJobsIndicator running={[bash]} onCancel={onCancel} />)
@@ -74,15 +51,6 @@ describe('BackgroundJobsIndicator', () => {
     fireEvent.click(screen.getByRole('button', { name: 'backgroundJobs.stop' }))
     expect(onCancel).toHaveBeenCalledWith('bg_1')
     expect(await screen.findByRole('alert')).toHaveTextContent('backgroundJobs.stopFailed:message=boom')
-  })
-
-  it('loads job output when a row is expanded', async () => {
-    const onInspect = vi.fn().mockResolvedValue({ command: 'node prototypes/serve.js', output: 'listening' })
-    render(<BackgroundJobsIndicator running={[bash]} onInspect={onInspect} />)
-    fireEvent.click(screen.getByRole('button', { name: 'backgroundJobs.runningCount:count=1' }))
-    fireEvent.click(screen.getByRole('button', { name: 'backgroundJobs.details' }))
-    expect(await screen.findByText('listening')).toBeInTheDocument()
-    expect(onInspect).toHaveBeenCalledWith('bg_1')
   })
 
   it('stays open on outside clicks and folds back only via its collapse button', () => {

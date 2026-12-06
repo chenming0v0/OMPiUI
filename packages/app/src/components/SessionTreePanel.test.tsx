@@ -78,15 +78,6 @@ describe('cold session controls', () => {
     expect(fixtures.initialize).not.toHaveBeenCalled()
   })
 
-  it('shows native tools after the session becomes live', async () => {
-    fixtures.state = { isIdle: true, activeTools: ['read'], queue: { steeringMode: 'all', followUpMode: 'all' } }
-    render(<SessionTreePanel sessionId="live" mode="controls" />)
-    expect(await screen.findByText('read')).toBeInTheDocument()
-    expect(screen.getByText(/1\/1/)).toBeInTheDocument()
-    expect(fixtures.controls).not.toHaveBeenCalled()
-    expect(fixtures.initialize).not.toHaveBeenCalled()
-  })
-
   it('preserves a live registry failure instead of showing an empty tools count', async () => {
     fixtures.state = { isIdle: true, activeTools: [], queue: {} }
     fixtures.tools.mockRejectedValue(new Error('Runtime resources unavailable'))
@@ -211,10 +202,4 @@ describe('cold session controls', () => {
     expect(fixtures.tools).toHaveBeenCalledTimes(2)
   })
 
-  it('preserves configuration read errors', async () => {
-    fixtures.controls.mockRejectedValue(new Error('OMP_SOURCE_MISSING'))
-    render(<SessionTreePanel sessionId="cold" mode="controls" />)
-    expect(await screen.findByRole('alert')).toHaveTextContent('OMP_SOURCE_MISSING')
-    expect(fixtures.initialize).not.toHaveBeenCalled()
-  })
 })

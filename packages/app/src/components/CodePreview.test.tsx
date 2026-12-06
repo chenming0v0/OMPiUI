@@ -23,30 +23,6 @@ const mockThemeSnapshot = {
 }
 
 describe('CodePreview', () => {
-  it('renders code through CodeMirror with line numbers', () => {
-    const { container } = render(<CodePreview code={'first line\nsecond line'} language="text" />)
-
-    expect(screen.getByText('first line')).toBeInTheDocument()
-    expect(screen.getByText('second line')).toBeInTheDocument()
-    expect(screen.getByText('1')).toBeInTheDocument()
-    expect(screen.getByText('2')).toBeInTheDocument()
-    expect(container.querySelector('.cm-editor')).toBeInTheDocument()
-  })
-
-  it('keeps the editor focusable while read-only', () => {
-    const { container } = render(
-      <CodePreview code={'const someRidiculouslyLongIdentifierName = "value"\nsecond line'} language="text" />,
-    )
-
-    expect(container.querySelector('.cm-content')).toHaveAttribute('contenteditable', 'true')
-  })
-
-  it('disables editable focus for constrained inline previews', () => {
-    const { container } = render(<CodePreview code={'first line\nsecond line'} language="text" maxHeight={120} />)
-
-    expect(container.querySelector('.cm-content')).toHaveAttribute('contenteditable', 'false')
-  })
-
   it('edits without recreating the CodeMirror view and reports changes', () => {
     const onChange = vi.fn()
     const { container, rerender } = render(

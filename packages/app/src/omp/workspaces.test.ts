@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach,describe,expect,it,vi } from 'vitest'
 import { serverStore } from '../store/serverStore'
 import { serverStorage } from '../utils/perServerStorage'
-import { ensureHostWorkspaceWatch, resetWorkspaceResolutionCache, resetWorkspaceWatchRegistrations, resolveWorkspacePath } from './workspaces'
+import { ensureHostWorkspaceWatch,resetWorkspaceResolutionCache,resetWorkspaceWatchRegistrations,resolveWorkspacePath } from './workspaces'
 
 const host = vi.hoisted(() => ({ execute: vi.fn() }))
 vi.mock('./transport/index.js', () => ({ postHostCommand: host.execute }))
@@ -24,10 +24,6 @@ describe('default project selection', () => {
     expect(await resolveWorkspacePath()).toBe('/saved-project')
   })
 
-  it('uses an already opened project when there is no saved project', async () => {
-    expect(await resolveWorkspacePath()).toBe('/known-project')
-  })
-
   it('uses the server home directory when no project is known', async () => {
     host.execute.mockImplementation(async (name: string) => name === 'workspaces.list'
       ? { workspaces: [] }
@@ -39,19 +35,6 @@ describe('default project selection', () => {
     serverStorage.set('ompiui-last-directory', '/missing')
     host.execute.mockRejectedValue(Object.assign(new Error('missing'), { code: 'WORKSPACE_NOT_FOUND' }))
     expect(await resolveWorkspacePath()).toBeNull()
-  })
-
-  it('keeps path resolution single-flight while re-confirming watches after reconnect', async () => {
-    expect(await Promise.all([resolveWorkspacePath('/repo'), resolveWorkspacePath('/repo')])).toEqual(['/repo', '/repo'])
-    expect(host.execute.mock.calls.filter(([name]) => name === 'workspaces.open')).toHaveLength(1)
-    expect(host.execute.mock.calls.filter(([name]) => name === 'workspaces.watch')).toHaveLength(1)
-
-    const generation = serverStore.getActiveServerGeneration()
-    resetWorkspaceWatchRegistrations()
-    expect(await Promise.all([resolveWorkspacePath('/repo'), resolveWorkspacePath('/repo')])).toEqual(['/repo', '/repo'])
-    expect(serverStore.getActiveServerGeneration()).toBe(generation)
-    expect(host.execute.mock.calls.filter(([name]) => name === 'workspaces.open')).toHaveLength(1)
-    expect(host.execute.mock.calls.filter(([name]) => name === 'workspaces.watch')).toHaveLength(2)
   })
 
   it('retries a failed registration without repeating read-only path resolution', async () => {

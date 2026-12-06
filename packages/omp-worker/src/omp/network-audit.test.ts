@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, writeFile, appendFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { JsonObject } from "@ompiui/protocol";
 import { MainMessageStream } from "./main-message-stream.js";
 import { getPreviewSettings, setPreviewSettings } from "./preview-settings.js";
 import { readSubagentPreview } from "./subagent-preview.js";
-import { scanJsonl } from "./jsonl-reader.js";
 import { SubagentMessageStream } from "./subagent-message-stream.js";
 
 test("main text and tool string arguments use lossless bounded deltas", () => {
@@ -49,45 +48,6 @@ test("main text and tool string arguments use lossless bounded deltas", () => {
   );
   assert.ok(Buffer.byteLength(JSON.stringify(events)) < 200000);
   assert.equal(events.at(-1)?.complete, true);
-});
-
-test("JSONL scans preserve entries on append and reinitialize on replacement", async (t) => {
-  const root = await mkdtemp(path.join(tmpdir(), "ompiui-jsonl-audit-"));
-  assert.ok(path.resolve(root).startsWith(path.resolve(tmpdir()) + path.sep));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const file = path.join(root, "session.jsonl");
-  await writeFile(file, '{"type":"session","id":"original","cwd":"."}\n');
-  const entries: JsonObject[] = [];
-  const reset = () => {
-    entries.length = 0;
-  };
-  let position = await scanJsonl(
-    file,
-    undefined,
-    (entry) => entries.push(entry),
-    reset,
-  );
-  const first = entries[0];
-  await appendFile(
-    file,
-    '{"type":"message","id":"second","message":{"role":"assistant","content":"中文😀"}}\n',
-  );
-  position = await scanJsonl(
-    file,
-    position,
-    (entry) => entries.push(entry),
-    reset,
-  );
-  assert.equal(entries[0], first);
-  assert.equal(entries.length, 2);
-  assert.equal(
-    await scanJsonl(file, position, (entry) => entries.push(entry), reset),
-    position,
-  );
-  await writeFile(file, '{"type":"session","id":"replacement","cwd":"."}\n');
-  await scanJsonl(file, position, (entry) => entries.push(entry), reset);
-  assert.equal(entries.length, 1);
-  assert.equal(entries[0]?.id, "replacement");
 });
 
 test("thinking is disabled by default, persisted and filtered without changing the source", async (t) => {

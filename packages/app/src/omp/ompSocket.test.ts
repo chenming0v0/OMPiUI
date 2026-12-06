@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { openPiSocket, openPlatformSocket, PI_SOCKET_CLOSED, PI_SOCKET_OPEN } from './ompSocket'
-import { sendTerminalInput } from './terminalInput'
+import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
+import { openPiSocket,openPlatformSocket,PI_SOCKET_CLOSED,PI_SOCKET_OPEN } from './ompSocket';
 
 const { invokeMock, isTauriMock, getDshTunnelSocketAuthMock, bridgeState } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
@@ -121,32 +120,40 @@ describe('PiSocket Tauri bridge', () => {
     expect(browserSocket.close).toHaveBeenCalledOnce()
   })
 
-  it('serializes queued sends so a large paste survives bridge backpressure in order', async () => {
-    const sent: string[] = []
-    let release: (() => void) | undefined
+  it('serializes queued sends under native bridge backpressure', async () => {
+    const connected = Promise.withResolvers<void>()
+    const frames = ['first', '第二段', 'third'].map((data, index) => ({
+      data: JSON.stringify({ type: 'input', inputId: index + 1, data }),
+      started: Promise.withResolvers<string>(),
+      accepted: Promise.withResolvers<void>(),
+    }))
+    let started = 0
     invokeMock.mockImplementation((command: string, args: { data: string }) => {
-      if (command === 'ws_bridge_connect') return Promise.resolve(8)
+      if (command === 'ws_bridge_connect') {
+        connected.resolve()
+        return Promise.resolve(8)
+      }
       if (command === 'ws_bridge_send') {
-        sent.push(args.data)
-        return new Promise<void>(resolve => { release = resolve })
+        const frame = frames[started++]!
+        frame.started.resolve(args.data)
+        return frame.accepted.promise
       }
       return Promise.resolve()
     })
     const socket = openPiSocket('ws://127.0.0.1:8787/api/v1/host/terminals/test/stream')
-    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledWith('ws_bridge_connect', expect.any(Object)))
-    bridgeState.channel?.onmessage?.({ type: 'open' })
-    const text = 'x'.repeat(5 * 1024 * 1024)
-    sendTerminalInput(socket, text)
-    await vi.waitFor(() => expect(sent).toHaveLength(1))
-    expect(socket.readyState).toBe(PI_SOCKET_OPEN)
-    const frameCount = Math.ceil(text.length / (64 * 1024 - 128))
-    for (let index = 1; index < frameCount; index++) {
-      release?.()
-      await vi.waitFor(() => expect(sent).toHaveLength(index + 1), { interval: 1 })
+    try {
+      await connected.promise
+      bridgeState.channel?.onmessage?.({ type: 'open' })
+      for (const frame of frames) socket.send(frame.data)
+      for (const [index, frame] of frames.entries()) {
+        expect(await frame.started.promise).toBe(frame.data)
+        expect(started).toBe(index + 1)
+        frame.accepted.resolve()
+      }
+      expect(socket.readyState).toBe(PI_SOCKET_OPEN)
+    } finally {
+      socket.close()
+      for (const frame of frames) frame.accepted.resolve()
     }
-    release?.()
-    expect(sent.map(data => JSON.parse(data).data).join('')).toBe(text)
-    expect(socket.readyState).toBe(PI_SOCKET_OPEN)
-    socket.close()
   })
 })

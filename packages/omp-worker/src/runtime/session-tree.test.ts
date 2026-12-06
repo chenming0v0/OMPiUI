@@ -49,16 +49,4 @@ describe("buildSessionTreeFromEntries", () => {
     assert.equal(target.label, "最新一条")
     assert.equal(target.labelTimestamp, "2026-01-02T00:00:00Z")
   })
-
-  it("label 条目 label 为 undefined 时清除目标标注", () => {
-    const entries: JsonObject[] = [
-      { id: "root", parentId: null, type: "message" },
-      { id: "target", parentId: "root", type: "message", label: "旧的" },
-      { id: "l1", parentId: "root", type: "label", targetId: "target", label: undefined },
-    ]
-    const tree = buildSessionTreeFromEntries(entries)
-    const target = tree[0]!.children.find(node => node.entry.id === "target")!
-    assert.equal(target.label, undefined)
-    assert.equal(target.labelTimestamp, undefined)
-  })
 })

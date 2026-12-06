@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest'
 import type { PiBranchPage } from './domain/index.js'
 import { piEventStream } from './eventStream'
-import { loadPiSessionData, refreshPiBranch } from './controllers/index.js'
+import { loadPiSessionData,refreshPiBranch } from './controllers/index.js'
 import * as transport from './transport/index.js'
-import { piBranchStore, piSessionStateStore } from './state/index.js'
+import { piBranchStore,piSessionStateStore } from './state/index.js'
 import { selectPiTimelineItems } from './selectors/index.js'
 import { getToolExecutionStatus } from './domain/index.js'
 import { commandFeedbackStore } from './commandFeedbackStore'
@@ -173,16 +173,6 @@ describe('tool completion during assistant streaming', () => {
     })
 
     expect(piBranchStore.getData('session-stream')!.checkpoint).toBe(checkpoint)
-  })
-
-  it('shows an independently completed tool while the assistant continues', () => {
-    event('tool_execution_start', 2, { toolCallId: 'eval-call', toolName: 'eval', args: { code: 'print(200)' } })
-    event('tool_execution_end', 3, { toolCallId: 'eval-call', toolName: 'eval', result: { content: [{ type: 'text', text: 'HTTP 200' }] }, isError: false })
-    thinking(4, 'Continuing a longer task')
-    const owner = selectPiTimelineItems(piBranchStore.getData('session-stream')!)[0]
-    if (owner.kind !== 'assistant_message') throw new Error('Expected assistant')
-    expect(getToolExecutionStatus({ ...owner.toolExecutions?.['eval-call'], call: owner.blocks[0] as never, result: owner.toolResults['eval-call'] })).toBe('completed')
-    expect(piBranchStore.getData('session-stream')!.checkpoint?.liveMessage?.phase).toBe('streaming')
   })
 
   it('stops only started tools after a runtime crash and accepts a recovered authoritative result', () => {

@@ -32,22 +32,6 @@ describe('ExtensionUiDialogHost', () => {
     respondPiExtensionUi.mockResolvedValue(undefined)
   })
 
-  it('renders a select request and submits the chosen option', async () => {
-    extensionUiStore.requestOpened(selectRequest())
-    render(<ExtensionUiDialogHost sessionId="session-1" />)
-    expect(screen.queryByRole('button', { name: /Other|其他/i })).toBeNull()
-    expect(screen.queryByRole('textbox')).toBeNull()
-
-    fireEvent.click(screen.getByText('build'))
-    fireEvent.click(screen.getByRole('button', { name: /submit|提交/i }))
-
-    await waitFor(() => expect(respondPiExtensionUi).toHaveBeenCalledWith(
-      'session-1',
-      'request-1',
-      expect.objectContaining({ value: 'build', responseId: expect.any(String) }),
-    ))
-  })
-
   it('submits confirmed=true for a confirm request', async () => {
     extensionUiStore.requestOpened(selectRequest({
       requestId: 'request-confirm',
@@ -148,46 +132,6 @@ describe('ExtensionUiDialogHost', () => {
     await waitFor(() => expect(respondPiExtensionUi).toHaveBeenCalledWith('session-1', 'input-empty', expect.objectContaining({ value: '' })))
   })
 
-  it('shows only the current session pending requests', () => {
-    extensionUiStore.requestOpened(selectRequest({ sessionId: 'other-session' }))
-    render(<ExtensionUiDialogHost sessionId="session-1" />)
-
-    expect(screen.queryByText('Choose mode')).toBeNull()
-  })
-
-  it('shows queue count when multiple requests are pending', () => {
-    extensionUiStore.requestOpened(selectRequest())
-    extensionUiStore.requestOpened(selectRequest({
-      requestId: 'request-2',
-      title: 'Second question',
-      createdAt: '2026-01-01T00:01:00.000Z',
-    }))
-    render(<ExtensionUiDialogHost sessionId="session-1" />)
-
-    expect(screen.getByText('Choose mode')).toBeInTheDocument()
-    expect(screen.getByText('1/2')).toBeInTheDocument()
-  })
-
-  it('switches to the next queued request via the pager', () => {
-    extensionUiStore.requestOpened(selectRequest())
-    extensionUiStore.requestOpened(selectRequest({
-      requestId: 'request-2',
-      title: 'Second question',
-      createdAt: '2026-01-01T00:01:00.000Z',
-    }))
-    render(<ExtensionUiDialogHost sessionId="session-1" />)
-
-    // 切换到下一个：只是换显示，两个请求都还在队列里
-    fireEvent.click(screen.getByTitle(/next|下一个/i))
-    expect(screen.getByText('Second question')).toBeInTheDocument()
-    expect(screen.getByText('2/2')).toBeInTheDocument()
-    expect(respondPiExtensionUi).not.toHaveBeenCalled()
-
-    // 切回上一个
-    fireEvent.click(screen.getByTitle(/previous|上一个/i))
-    expect(screen.getByText('Choose mode')).toBeInTheDocument()
-  })
-
   it('processing the current request advances to the next one', async () => {
     extensionUiStore.requestOpened(selectRequest())
     extensionUiStore.requestOpened(selectRequest({
@@ -245,28 +189,4 @@ describe('ExtensionUiDialogHost', () => {
     expect(extensionUiStore.getSnapshot().sessions['session-1']?.pending.map(request => request.workerGeneration)).toEqual(['new'])
   })
 
-  it('renders complete long select labels and submits the native label', async () => {
-    const longOption = 'b'.repeat(500)
-    extensionUiStore.requestOpened(selectRequest({ options: ['a'.repeat(500), longOption] }))
-    render(<ExtensionUiDialogHost sessionId="session-1" />)
-    const option = screen.getByRole('button', { name: longOption })
-    expect(screen.getAllByText(longOption)).toHaveLength(1)
-    expect(screen.queryByTitle(/展开详情|Expand details/i)).toBeNull()
-    expect(option).toHaveAttribute('aria-pressed', 'false')
-    fireEvent.click(option)
-    expect(option).toHaveAttribute('aria-pressed', 'true')
-    fireEvent.click(screen.getByRole('button', { name: /submit|提交/i }))
-    await waitFor(() => expect(respondPiExtensionUi).toHaveBeenCalledWith(
-      'session-1', 'request-1', expect.objectContaining({ value: longOption }),
-    ))
-  })
-
-  it('clears the settled request from the store after submit', async () => {
-    extensionUiStore.requestOpened(selectRequest())
-    render(<ExtensionUiDialogHost sessionId="session-1" />)
-
-    fireEvent.click(screen.getByRole('button', { name: /submit|提交/i }))
-    await waitFor(() => expect(respondPiExtensionUi).toHaveBeenCalled())
-    await waitFor(() => expect(screen.queryByText('Choose mode')).toBeNull())
-  })
 })

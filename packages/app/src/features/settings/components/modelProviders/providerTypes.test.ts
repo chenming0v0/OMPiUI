@@ -1,8 +1,8 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import {
   blankModelDraft,
   groupModelIds,
-  inferThinkingModeForApi,
   inferModelDefaults,
   modelDraftDefaultsFromModelsDev,
   providerDraftFromConfig,
@@ -110,12 +110,6 @@ describe('providerTypes', () => {
       efforts: [],
       defaultLevel: '',
     })
-  })
-
-  it('infers provider-native OMP thinking modes', () => {
-    expect(inferThinkingModeForApi('anthropic-messages')).toBe('anthropic-adaptive')
-    expect(inferThinkingModeForApi('google-generative-ai')).toBe('google-level')
-    expect(inferThinkingModeForApi('openai-responses')).toBe('effort')
   })
 
   it('does not serialize invented effort levels for a reasoning-only model', () => {

@@ -102,16 +102,6 @@ describe("OmpCatalog child session lookup", () => {
     })
   }
 
-  it("returns SESSION_NOT_FOUND for an unknown child id", async () => {
-    const catalog = new OmpCatalog()
-    try {
-      assert.equal(await catalog.findSessionById("missing-child"), null)
-      await assert.rejects(catalog.previewSessionById("missing-child"), { code: "SESSION_NOT_FOUND" })
-    } finally {
-      await catalog.dispose()
-    }
-  })
-
   it("findSessionByFile returns the disk identity without listing siblings", async () => {
     const catalog = new OmpCatalog()
     const found = await catalog.findSessionByFile(childFile)

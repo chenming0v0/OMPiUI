@@ -35,7 +35,8 @@ test("concurrent sinks share admission before sending and drain large chunks in 
   } finally { sinks.forEach(sink => sink.dispose()); }
 });
 
-test("rate-limited batches pause the source and send the end marker only after the body", async () => {
+test("rate-limited batches pause the source and send the end marker only after the body", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const frames: Buffer[] = [];
   const order: string[] = [];
   const socket = {
@@ -47,51 +48,37 @@ test("rate-limited batches pause the source and send the end marker only after t
     },
   };
   let available = false;
+  const attempts: Array<[number, number]> = [];
   let pauses = 0;
   let resumes = 0;
   const source = { pause: () => pauses++, resume: () => resumes++ };
-  const sink = new BodySink(socket as unknown as WebSocket, () => available || 10);
+  const sink = new BodySink(socket as unknown as WebSocket, (bytes, count) => {
+    attempts.push([bytes, count]);
+    return available || 60;
+  });
+  const concatenate = t.mock.method(Buffer, "concat");
   try {
     sink.write(1, Buffer.from("one"), source);
     sink.write(1, Buffer.from("two"), source);
     sink.finish(1, () => order.push("end"));
     assert.ok(pauses > 0);
     assert.deepEqual(order, []);
+    // 先消耗小包的合并定时器，再观察配额返回的重试间隔。
+    t.mock.timers.tick(2);
+    assert.deepEqual(attempts.at(-1), [6 + 18, 1]);
+    const beforeRetry = attempts.length;
     available = true;
-    await new Promise((resolve) => setTimeout(resolve, 35));
+    t.mock.timers.tick(59);
+    assert.equal(attempts.length, beforeRetry);
+    assert.equal(concatenate.mock.callCount(), 0);
+    assert.deepEqual(order, []);
+    t.mock.timers.tick(1);
+    assert.equal(attempts.length, beforeRetry + 1);
     assert.deepEqual(order, ["body", "end"]);
     assert.equal(decodeFrameMessage(frames[0]!)?.payload.toString(), "onetwo");
+    t.mock.timers.tick(10);
     assert.ok(resumes > 0);
   } finally {
-    sink.dispose();
-  }
-});
-
-test("quota rejection happens before materializing frames and wakes at the returned delay", async () => {
-  const frames: Buffer[] = [];
-  const socket = { readyState: WebSocket.OPEN, bufferedAmount: 0, send: (data: Buffer) => frames.push(data) };
-  let calls = 0;
-  const sink = new BodySink(socket as unknown as WebSocket, (bytes, count) => {
-    calls++;
-    assert.equal(bytes, 32768 + 18);
-    assert.equal(count, 1);
-    return calls === 1 ? 60 : true;
-  });
-  const chunk = Buffer.alloc(32768);
-  let copies = 0;
-  const original = Buffer.concat;
-  Buffer.concat = (...args: Parameters<typeof Buffer.concat>) => { copies++; return original(...args) };
-  try {
-    sink.write(1, chunk, { pause() {}, resume() {} });
-    assert.equal(copies, 0);
-    assert.equal(frames.length, 0);
-    await new Promise(resolve => setTimeout(resolve, 30));
-    assert.equal(calls, 1);
-    await new Promise(resolve => setTimeout(resolve, 60));
-    assert.equal(frames.length, 1);
-    assert.equal(decodeFrameMessage(frames[0]!)?.payload.length, chunk.length);
-  } finally {
-    Buffer.concat = original;
     sink.dispose();
   }
 });

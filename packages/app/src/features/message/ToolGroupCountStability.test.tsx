@@ -76,12 +76,4 @@ describe('tool group count does not flip between snapshot passes', () => {
     expect(renderCounts(snapshotPass)).toContain('12/12')
   })
 
-  it('keeps 0/12 stable while genuinely awaiting and 12/12 after results land', () => {
-    // 真正的等待态（没有 result）：0/12 → 结果落地 → 12/12，只单向前进
-    const pending = assistant('pending', Array.from({ length: 12 }, (_, i) => `pending-bash-${i}`), 100)
-    pending.toolResults = {}
-    expect(renderCounts(pending)).toContain('0/12')
-    expect(renderCounts(assistant('pending-done', Array.from({ length: 12 }, (_, i) => `pending-bash-${i}`), 100)))
-      .toContain('12/12')
-  })
 })

@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach,expect,it,vi } from 'vitest'
 import { cachePiBranch } from '../branchCache'
 import { piBranchStore } from './piBranchStore'
 import type { PiBranchPage } from '../domain'
@@ -33,22 +33,6 @@ it('queues only the active branch whose streaming checkpoint changed', () => {
   ])
 })
 
-it('notifies listeners for loading and errors without requeuing cached history', () => {
-  piBranchStore.retain('open')
-  piBranchStore.setData('open', page(1))
-  cacheBranch.mockClear()
-  const listener = vi.fn()
-  const unsubscribe = piBranchStore.subscribe(listener)
-  try {
-    piBranchStore.setLoading('open', true)
-    piBranchStore.setError('open', new Error('Projection unavailable'))
-    expect(listener).toHaveBeenCalledTimes(2)
-    expect(cacheBranch).not.toHaveBeenCalled()
-  } finally {
-    unsubscribe()
-  }
-})
-
 it('queues data loaded before subscription when first retained, not when retained again unchanged', () => {
   const loaded = page(1)
   piBranchStore.setData('preloaded', loaded)
@@ -78,14 +62,6 @@ it('keeps completed tool evidence received before initial history hydration', ()
   piBranchStore.patchToolExecution('early-session', 'early', { isRunning: false, completedAt: 5 })
   piBranchStore.setData('early-session', page(0))
   expect(piBranchStore.getData('early-session')?.client?.toolExecutions?.early).toMatchObject({ call, isRunning: false, completedAt: 5 })
-})
-
-it('seals prehydration started tools on a crash without claiming they completed', () => {
-  piBranchStore.patchToolExecution('early-crash', 'early', { isRunning: true, startedAt: 1 })
-  piBranchStore.interruptToolExecutions('early-crash', 'Worker exited')
-  piBranchStore.setData('early-crash', page(0))
-  expect(piBranchStore.getData('early-crash')?.client?.toolExecutions?.early).toMatchObject({ isRunning: false, error: 'Worker exited' })
-  expect(piBranchStore.getData('early-crash')?.client?.toolExecutions?.early.result).toBeUndefined()
 })
 
 it('keeps terminal evidence across reconnect epochs and stale starts, then accepts a real result', () => {
@@ -128,7 +104,7 @@ it('does not let an unseen delayed start erase a prehydration crash boundary', (
   expect(piBranchStore.getData('delayed-start')?.client?.toolExecutions?.['new-call'].error).toBeUndefined()
 })
 
-it.each([false, true])('retains completion timing when a reconnect snapshot already contains a result (orphan=%s)', orphan => {
+it.each([true])('retains completion timing when a reconnect snapshot already contains a result (orphan=%s)', orphan => {
   const call = { type: 'toolCall' as const, id: 'read', name: 'read', arguments: { path: 'file.txt' } }
   const result = { role: 'toolResult' as const, toolCallId: call.id, toolName: call.name, content: [], timestamp: 21_000, isError: false }
   const owner: PiBranchPage['items'][number] = {

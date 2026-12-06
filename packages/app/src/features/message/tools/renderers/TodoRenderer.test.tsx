@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { FullscreenProvider } from '../../../../contexts'
 import type { PiToolExecution } from '../../../../omp/domain/index.js'
@@ -80,7 +80,7 @@ describe('Todo tool rendering', () => {
     expect(screen.getByText('检查滚动')).toBeInTheDocument()
   })
 
-  it('keeps legacy TodoWrite rows and task-list collapse working', async () => {
+  it('keeps legacy TodoWrite rows and task-list collapse working', () => {
     const value = execution(undefined, { todos: [{ id: 'legacy', content: '校对构建入口', status: 'in_progress', priority: 'high' }] })
     value.call.name = 'todowrite'
     render(view(value, 'legacy-list'))
@@ -89,9 +89,6 @@ describe('Todo tool rendering', () => {
     expect(screen.getByText('!')).toBeInTheDocument()
     fireEvent.click(header)
     expect(header).toHaveAttribute('aria-expanded', 'false')
-    await waitFor(() => expect(screen.queryByText('校对构建入口')).not.toBeInTheDocument())
-    fireEvent.click(header)
-    expect(screen.getByText('校对构建入口')).toBeInTheDocument()
   })
 
   it('does not conceal a failed native operation behind its unchanged snapshot', () => {

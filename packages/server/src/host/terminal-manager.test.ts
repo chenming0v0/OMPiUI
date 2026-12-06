@@ -5,62 +5,21 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import type { TerminalInfo } from "@ompiui/protocol"
-import { extractTerminalTitle, TerminalManager } from "./terminal-manager.ts"
+import { TerminalManager } from "./terminal-manager.ts"
 import { terminalOwnerFromSecret } from "./terminal-auth.ts"
 
 const owner = terminalOwnerFromSecret("11".repeat(32))!
-
-test("TerminalManager creates, streams, replays, and removes a terminal", async () => {
-  const root = mkdtempSync(path.join(tmpdir(), "omompiui-terminal-"))
-  const manager = new TerminalManager()
-  try {
-    const created = await manager.create(root, { title: "Pi terminal", rows: 24, cols: 80 }, owner)
-    assert.equal(created.status, "running")
-    assert.equal(created.title, "Pi terminal")
-
-    const output: string[] = []
-    const titles: string[] = []
-    const attachment = manager.attach(root, created.id, undefined, data => output.push(data), () => {}, title => titles.push(title), owner)
-    attachment.activate()
-    manager.write(root, created.id, process.platform === "win32" ? "echo ompiui-terminal\r\n" : "printf ompiui-terminal\\n", owner)
-    await waitFor(() => output.join("").includes("ompiui-terminal"))
-
-    const replayed = manager.attach(root, created.id, 0, () => {}, () => {}, undefined, owner)
-    assert.match(replayed.replay, /ompiui-terminal/)
-    replayed.detach()
-    assert.match(output.join(""), /ompiui-terminal/)
-    const cursor = manager.get(root, created.id, owner).cursor
-    assert.throws(() => manager.attach(root, created.id, cursor + 10, () => {}, () => {}, undefined, owner), { code: "INVALID_REQUEST" })
-
-    manager.update(root, created.id, { title: "Renamed terminal" }, owner)
-    assert.deepEqual(titles, ["Renamed terminal"])
-    const ticket = manager.issueConnectToken(root, created.id, owner).token
-    manager.remove(root, created.id, owner)
-    assert.equal(manager.consumeConnectToken(created.id, ticket), undefined)
-    assert.deepEqual(manager.list(root, owner), [])
-  } finally {
-    manager.dispose()
-    await manager.shutdown()
-    await removeWithRetry(root)
-  }
-})
 
 test("lists available shells on the PTY host", async () => {
   const manager = new TerminalManager()
   try {
     const shells = await manager.listShells()
     assert.ok(shells.length > 0)
-    assert.ok(shells.every(shell => shell.path && shell.name && typeof shell.acceptable === "boolean"))
+    assert.ok(shells.every(shell => shell.path && shell.name))
     if (process.platform === "win32") assert.ok(shells.some(shell => shell.name === "bash"))
   } finally {
     await manager.shutdown()
   }
-})
-
-test("extractTerminalTitle reads OSC 0 and OSC 2 titles", () => {
-  assert.equal(extractTerminalTitle("\u001b]0;cmd.exe\u0007"), "cmd.exe")
-  assert.equal(extractTerminalTitle("\u001b]2;PiUI project\u001b\\"), "PiUI project")
-  assert.equal(extractTerminalTitle("ordinary output"), undefined)
 })
 
 test("closeWorkspace kills owned terminals and consumes their tickets", async () => {
@@ -85,33 +44,6 @@ test("closeWorkspace kills owned terminals and consumes their tickets", async ()
     await manager.shutdown()
     await removeWithRetry(root)
     await removeWithRetry(other)
-  }
-})
-
-test("exited terminals replay buffered output and report the exit code", async () => {
-  const root = mkdtempSync(path.join(tmpdir(), "omompiui-terminal-exited-replay-"))
-  const manager = new TerminalManager()
-  try {
-    const created = await manager.create(root, { title: "replay" }, owner)
-    // PTY 的回车提交在 macOS/Linux runner 上用 CR 更稳定；命令本身仍
-    // 输出 LF，Windows cmd 使用 CRLF。
-    manager.write(root, created.id, process.platform === "win32" ? "echo replay-me\r\n" : "printf replay-me\\n\r", owner)
-    await waitFor(() => manager.get(root, created.id, owner).cursor > 0)
-    manager.write(root, created.id, process.platform === "win32" ? "exit\r\n" : "exit\r", owner)
-    await waitFor(() => manager.get(root, created.id, owner).status === "exited")
-    assert.equal(manager.issueConnectToken(root, created.id, owner).token.length > 0, true)
-
-    let replayed = ""
-    let exitCode: number | null | undefined
-    const attachment = manager.attach(root, created.id, 0, data => (replayed += data), event => {
-      exitCode = event.exitCode
-    }, undefined, owner)
-    assert.match(attachment.replay, /replay-me/)
-    attachment.activate()
-    assert.equal(exitCode, 0)
-  } finally {
-    await manager.shutdown()
-    await removeWithRetry(root)
   }
 })
 

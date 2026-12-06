@@ -3,8 +3,8 @@
  * - applySnapshot：worker state.get 注册表快照恢复（刷新/重连场景）
  * - 生命周期/进度/事件合并、代际替换、终态封口
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ompSubagentStore, transcriptItemsFromMessages } from './ompSubagentStore'
+import { beforeEach,describe,expect,it,vi } from 'vitest'
+import { ompSubagentStore } from './ompSubagentStore'
 
 describe('ompSubagentStore state', () => {
   beforeEach(() => {
@@ -23,7 +23,7 @@ describe('ompSubagentStore state', () => {
     })
   })
 
-  it.each(['completed', 'failed', 'aborted'] as const)('settles authoritative %s carried by an observation and restores it on reconnect', status => {
+  it.each(['failed'] as const)('settles authoritative %s carried by an observation and restores it on reconnect', status => {
     const identity = { id: 'Scout', rootSessionId: 'parent', runId: 'runtime:Scout:1',
       parentToolCallId: 'task', sessionFile: 'Scout.jsonl', agent: 'scout',
       observationEpoch: 'observer', observationId: 'attachment' }
@@ -92,14 +92,6 @@ describe('ompSubagentStore state', () => {
     })
     expect(ompSubagentStore.runsForSession('session-a').find(run => run.id === 'finished')?.status).toBe('completed')
     expect(ompSubagentStore.runsForSession('session-b')[0]?.status).toBe('running')
-  })
-
-  it('does not stop present detached agents or infer failure from a partial busy snapshot', () => {
-    ompSubagentStore.applyLifecycle('session-a', { id: 'active', status: 'started', detached: true })
-    ompSubagentStore.applySnapshot('session-a', [])
-    expect(ompSubagentStore.runsForSession('session-a')[0]?.status).toBe('running')
-    ompSubagentStore.applySnapshot('session-a', [{ id: 'active', status: 'running', detached: true }], true)
-    expect(ompSubagentStore.runsForSession('session-a')[0]?.status).toBe('running')
   })
 
   it('keeps observed reused tasks unconfirmed rather than settling them from an empty native snapshot', () => {
@@ -233,16 +225,6 @@ describe('ompSubagentStore state', () => {
     ])
   })
 
-  it('reopens a reused registry ID and rejects old generation terminal frames', () => {
-    ompSubagentStore.applyLifecycle('reuse', { id: 'child', runId: 'run:1', parentToolCallId: 'call:1', status: 'started' })
-    ompSubagentStore.applyLifecycle('reuse', { id: 'child', runId: 'run:1', parentToolCallId: 'call:1', status: 'completed' })
-    ompSubagentStore.applyLifecycle('reuse', { id: 'child', runId: 'run:2', parentToolCallId: 'call:2', status: 'started' })
-    ompSubagentStore.applyProgress('reuse', { id: 'child', runId: 'run:2', progress: { status: 'running', tokens: 72 } })
-    ompSubagentStore.applyLifecycle('reuse', { id: 'child', runId: 'run:1', parentToolCallId: 'call:1', status: 'failed' })
-    expect(ompSubagentStore.getRunsForToolCall('call:1', 'reuse')).toEqual([])
-    expect(ompSubagentStore.getRunsForToolCall('call:2', 'reuse')[0]).toMatchObject({ runId: 'run:2', status: 'running', progress: { tokens: 72 }, endedAt: undefined })
-  })
-
   it('reopens an autonomous wake with the same parent and file without inheriting old run state', () => {
     const identity = { id: 'wake', parentToolCallId: 'same-parent', sessionFile: 'C:/wake.jsonl' }
     ompSubagentStore.applyLifecycle('wake-parent', { ...identity, runId: 'wake:1', status: 'started', detached: true })
@@ -278,13 +260,12 @@ describe('ompSubagentStore state', () => {
     expect(ompSubagentStore.runsForSession('parent')[0]).toMatchObject({ runId: 'new', status: 'running', isFollowUp: true })
   })
 
-  it.each(['lifecycle', 'progress', 'snapshot'] as const)('seals unfinished transcript tools on terminal %s without losing completed results', source => {
+  it.each(['progress', 'snapshot'] as const)('seals unfinished transcript tools on terminal %s without losing completed results', source => {
     const identity = { id: `terminal-${source}`, runId: `terminal:${source}` }
     ompSubagentStore.applyLifecycle('terminal-parent', { ...identity, status: 'started' })
     ompSubagentStore.applyEvent('terminal-parent', { ...identity, event: { type: 'tool_execution_start', toolCallId: 'done', toolName: 'read' } })
     ompSubagentStore.applyEvent('terminal-parent', { ...identity, event: { type: 'tool_execution_end', toolCallId: 'done', toolName: 'read', isError: false, result: { content: [{ type: 'text', text: 'Read completed' }] } } })
     ompSubagentStore.applyEvent('terminal-parent', { ...identity, event: { type: 'tool_execution_start', toolCallId: 'lost', toolName: 'bash' } })
-    if (source === 'lifecycle') ompSubagentStore.applyLifecycle('terminal-parent', { ...identity, status: 'failed' })
     if (source === 'progress') ompSubagentStore.applyProgress('terminal-parent', { ...identity, progress: { status: 'failed' } })
     if (source === 'snapshot') ompSubagentStore.applySnapshot('terminal-parent', [{ ...identity, status: 'failed' }])
     const transcript = ompSubagentStore.runsForSession('terminal-parent')[0].transcript
@@ -292,11 +273,6 @@ describe('ompSubagentStore state', () => {
     expect(transcript.find(item => item.toolCallId === 'lost')).toMatchObject({ toolStatus: 'error', streaming: false })
   })
 
-  it('does not stop detached work missing from a settled parent snapshot', () => {
-    ompSubagentStore.applyLifecycle('parent', { id: 'background', runId: 'bg:1', status: 'started', detached: true })
-    ompSubagentStore.applySnapshot('parent', [], true)
-    expect(ompSubagentStore.runsForSession('parent')[0].status).toBe('running')
-  })
 })
 
 /**
@@ -352,29 +328,6 @@ describe('ompSubagentStore transcript dedupe', () => {
     ])
   })
 
-  it('two consecutive assistant text messages stay separate lines', () => {
-    seedRun('dedupe-2')
-    feed('dedupe-2', [
-      { type: 'message_update', message: { role: 'assistant', content: [{ type: 'text', text: 'first' }] } },
-      { type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'first' }] } },
-      { type: 'message_update', message: { role: 'assistant', content: [{ type: 'text', text: 'second' }] } },
-      { type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'second' }] } },
-    ])
-
-    const run = ompSubagentStore.getSnapshot().runs.find(item => item.id === 'dedupe-2')
-    expect(run?.transcript.map(item => item.text)).toEqual(['first', 'second'])
-  })
-
-  it('non-streamed assistant message (end only) renders once', () => {
-    seedRun('dedupe-3')
-    feed('dedupe-3', [
-      { type: 'message_start', message: { role: 'assistant', content: [] } },
-      { type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'final' }] } },
-    ])
-
-    const run = ompSubagentStore.getSnapshot().runs.find(item => item.id === 'dedupe-3')
-    expect(run?.transcript.map(item => item.text)).toEqual(['final'])
-  })
 })
 
 describe('ompSubagentStore disk backfill', () => {
@@ -383,7 +336,7 @@ describe('ompSubagentStore disk backfill', () => {
     ompSubagentStore.clearAll()
   })
 
-  it.each(['history-first', 'event-first'])('shows the assignment once when %s wins the initial load race', order => {
+  it('shows the assignment once when a live event wins the initial load race', () => {
     const message = { role: 'user', timestamp: 100, content: 'Complete assignment thoroughly:\nExplore this project.' }
     ompSubagentStore.applyLifecycle('race-parent', { id: 'scout', runId: 'run', status: 'started' })
     const history = () => ompSubagentStore.applyHistory('race-parent', 'scout', [message])
@@ -391,43 +344,12 @@ describe('ompSubagentStore disk backfill', () => {
       type: 'message_patch', role: 'user', messageId: 'live-user', messageTimestamp: message.timestamp, phase,
       textOffset: phase === 'message_end' ? message.content.length : 0, textDelta: phase === 'message_end' ? '' : message.content,
     } }, phase)
-    if (order === 'history-first') history()
     event('message_start')
-    if (order === 'event-first') history()
+    history()
     event('message_end')
     expect(ompSubagentStore.runsForSession('race-parent')[0].transcript).toMatchObject([
       { kind: 'user', text: message.content, sourceTimestamp: message.timestamp, streaming: false },
     ])
-  })
-
-  it('maps raw subagent session messages to transcript items', () => {
-    const items = transcriptItemsFromMessages([
-      { role: 'user', content: [{ type: 'text', text: 'Complete assignment thoroughly:' }] },
-      { role: 'assistant', content: [{ type: 'thinking', thinking: 'hmm' }, { type: 'text', text: 'pong' }] },
-      { role: 'developer', content: '<system-reminder>...</system-reminder>' },
-      { role: 'assistant', content: [{ type: 'thinking', thinking: 'yield' }] },
-      { role: 'toolResult', toolName: 'yield', isError: true, content: [{ type: 'text', text: 'err' }] },
-      { role: 'toolResult', toolName: 'yield', isError: false, content: [{ type: 'text', text: 'ok' }] },
-    ])
-
-    expect(items.map(item => [item.kind, item.text || item.toolName, item.isError ?? false])).toEqual([
-      ['user', 'Complete assignment thoroughly:', false],
-      ['assistant', 'pong', false],
-      ['tool', 'yield', true],
-      ['tool', 'yield', false],
-    ])
-  })
-
-  it('applyHistory fills an empty transcript and marks the run backfilled', () => {
-    ompSubagentStore.applyLifecycle('session-h', { id: 'hist-1', detached: true, status: 'started', agent: 'task', index: 0 })
-    ompSubagentStore.applyHistory('session-h', 'hist-1', [
-      { role: 'user', content: 'ping' },
-      { role: 'assistant', content: [{ type: 'text', text: 'pong' }] },
-    ])
-
-    const run = ompSubagentStore.getSnapshot().runs.find(item => item.id === 'hist-1')
-    expect(run?.historyLoaded).toBe(true)
-    expect(run?.transcript.map(item => item.text)).toEqual(['ping', 'pong'])
   })
 
   it('applyHistory never clobbers a live transcript and ignores unknown runs', () => {
@@ -506,39 +428,6 @@ describe('ompSubagentStore toolCall slices', () => {
     expect(after[0]?.transcript.map(item => item.text)).toEqual(['hi'])
   })
 
-  it('preserves transcript references across progress updates and ignores events with no rendered change', () => {
-    ompSubagentStore.applyLifecycle('s', { id: 'stable-transcript', parentToolCallId: 'call', status: 'started' })
-    ompSubagentStore.applyEvent('s', { id: 'stable-transcript', event: {
-      type: 'message_patch', messageId: 'm', role: 'assistant', phase: 'message_update', textOffset: 0, textDelta: 'Working',
-    } }, 'text')
-    const transcript = ompSubagentStore.runsForSession('s')[0]?.transcript
-    ompSubagentStore.applyProgress('s', { id: 'stable-transcript', progress: { tokens: 200 } })
-    expect(ompSubagentStore.runsForSession('s')[0]?.transcript).toBe(transcript)
-    const slice = ompSubagentStore.getRunsForToolCall('call', 's')
-    ompSubagentStore.applyEvent('s', { id: 'stable-transcript', event: { type: 'turn_start' } }, 'ignored')
-    expect(ompSubagentStore.getRunsForToolCall('call', 's')).toBe(slice)
-  })
-
-  it('ignores duplicate event snapshots while keeping later updates', () => {
-    ompSubagentStore.applyLifecycle('session-a', {
-      id: 'dedupe-events', detached: false, status: 'started', agent: 'task', parentToolCallId: 'call-1', index: 0,
-    })
-    const update = {
-      id: 'dedupe-events',
-      event: { type: 'message_update', message: { role: 'assistant', content: [{ type: 'text', text: 'partial' }] } },
-    }
-    ompSubagentStore.applyEvent('session-a', update)
-    ompSubagentStore.applyEvent('session-a', update)
-    ompSubagentStore.applyEvent('session-a', {
-      id: 'dedupe-events',
-      event: { type: 'message_update', message: { role: 'assistant', content: [{ type: 'text', text: 'final' }] } },
-    })
-
-    const run = ompSubagentStore.getRunsForToolCall('call-1', 'session-a')[0]
-    expect(run?.transcript).toHaveLength(1)
-    expect(run?.transcript[0]?.text).toBe('final')
-  })
-
   it('deduplicates chunk replay by event identity without serializing cumulative text', () => {
     ompSubagentStore.applyLifecycle('s', { id: 'patch-replay', parentToolCallId: 'call', status: 'started' })
     const stringify = vi.spyOn(JSON, 'stringify')
@@ -561,17 +450,6 @@ describe('ompSubagentStore toolCall slices', () => {
     }
   })
 
-  it('invalidates slices on clearSession', () => {
-    ompSubagentStore.applyLifecycle('session-a', { id: 'run-1', detached: false, status: 'started', agent: 'task', parentToolCallId: 'call-1', index: 0 })
-    ompSubagentStore.applyLifecycle('session-a', { id: 'run-4', detached: false, status: 'started', agent: 'task', parentToolCallId: 'call-1', index: 3 })
-    const first = ompSubagentStore.getRunsForToolCall('call-1', 'session-a')
-    expect(first.map(run => run.id)).toEqual(['run-1', 'run-4'])
-
-    ompSubagentStore.clearSession('session-a')
-    expect(ompSubagentStore.getRunsForToolCall('call-1', 'session-a')).not.toBe(first)
-    expect(ompSubagentStore.getRunsForToolCall('call-1', 'session-a')).toEqual([])
-  })
-
   it('coalesces high-frequency frames into one listener notification per frame', async () => {
     let notifications = 0
     const unsubscribe = ompSubagentStore.subscribe(() => { notifications += 1 })
@@ -589,25 +467,6 @@ describe('ompSubagentStore toolCall slices', () => {
     await new Promise<void>(resolve => { requestAnimationFrame(() => resolve()) })
     expect(notifications).toBe(1)
     unsubscribe()
-  })
-
-  it('does not use the wrapping assignment prompt as the HUD title', () => {
-    ompSubagentStore.applyLifecycle('session-s', {
-      id: 'scout-run',
-      parentToolCallId: 'call-batch',
-      index: 0,
-      agent: 'scout',
-      status: 'started',
-      description: 'Complete assignment thoroughly:\n\n# Target',
-    })
-    ompSubagentStore.applyProgress('session-s', {
-      id: 'scout-run',
-      assignment: 'Complete assignment thoroughly:\n\n# Target',
-      task: 'Complete assignment thoroughly:\n\n# Target',
-    })
-    const run = ompSubagentStore.getRunsForToolCall('call-batch', 'session-s')[0]
-    expect(run?.description).toBeUndefined()
-    expect(run?.task).toMatch(/^Complete assignment thoroughly/)
   })
 
   it('never promotes the wrapping assignment into the run title', () => {

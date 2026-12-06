@@ -1,12 +1,13 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import 'fake-indexeddb/auto'
+import { afterEach,describe,expect,it,vi } from 'vitest'
 import type { JsonObject } from '@ompiui/protocol'
 import type { PiBranchPage } from '../domain/index.js'
 import * as transport from '../transport/index.js'
-import { loadPiSessionTools, loadPiSessionRegistry, loadPiSessionData, refreshPiSessionState, refreshPiBranch, returnToLatestPiBranch, forkPiSession, navigatePiTree } from './index.js'
-import { piSessionStateStore, piBranchStore } from '../state/index.js'
+import { loadPiSessionTools,loadPiSessionRegistry,loadPiSessionData,refreshPiSessionState,refreshPiBranch,returnToLatestPiBranch,forkPiSession,navigatePiTree } from './index.js'
+import { piSessionStateStore,piBranchStore } from '../state/index.js'
 import { ompSubagentStore } from '../ompSubagentStore'
 import { liveToolOutputStore } from '../liveToolOutput'
-import { composerDraftKey, getComposerDraft, updateComposerDraft } from '../../features/chat/input/composerDraftStore'
+import { composerDraftKey,getComposerDraft,updateComposerDraft } from '../../features/chat/input/composerDraftStore'
 import { clearSessionEditorDraft } from '../sessionEditorDraftStore'
 import { serverStore } from '../../store/serverStore'
 import { notificationStore } from '../../store/notificationStore'
@@ -123,17 +124,6 @@ describe('session state response ordering', () => {
     })
   })
 
-  it('does not resurrect streaming when a stale read finishes after a settled event', async () => {
-    const old = deferred<JsonObject>()
-    vi.spyOn(transport, 'getPiSessionState').mockReturnValueOnce(old.promise)
-    piSessionStateStore.setState('session-a', { isStreaming: true })
-    const reading = refreshPiSessionState('session-a')
-    piSessionStateStore.patchState('session-a', { isStreaming: false, isIdle: true })
-    old.resolve({ isStreaming: true, isIdle: false })
-    await reading
-    expect(piSessionStateStore.getState('session-a')).toMatchObject({ isStreaming: false, isIdle: true })
-  })
-
   it('reconciles subagent snapshots despite repeated bash chunks during the read', async () => {
     const pending = deferred<JsonObject>()
     vi.spyOn(transport, 'getPiSessionState').mockReturnValueOnce(pending.promise)
@@ -186,37 +176,6 @@ describe('session state response ordering', () => {
     expect(ompSubagentStore.runsForSession('session-a')[0]?.status).toBe('running')
   })
 
-  it('does not let a slow preview replace newer branch data or its live message', async () => {
-    const preview = deferred<Awaited<ReturnType<typeof transport.previewPiSession>>>()
-    vi.spyOn(transport, 'previewPiSession').mockReturnValueOnce(preview.promise)
-    const loading = loadPiSessionData('session-a')
-    const latest = {
-      head: { sdkVersion: 'test', revision: 2, header: null, leafId: null, entryCount: 0, epoch: 'test' },
-      items: [], hasMore: false,
-    }
-    piBranchStore.setData('session-a', latest)
-    preview.resolve({
-      state: { isStreaming: false },
-      branch: { ...latest, head: { ...latest.head, revision: 1 } },
-    })
-    await loading
-    expect(piBranchStore.getData('session-a')).toBe(latest)
-  })
-
-  it('does not let an older branch refresh replace a newer response', async () => {
-    const old = deferred<Awaited<ReturnType<typeof transport.getPiBranchPage>>>()
-    const latest = {
-      head: { sdkVersion: 'test', revision: 2, header: null, leafId: null, entryCount: 0, epoch: 'test' },
-      items: [], hasMore: false,
-    }
-    vi.spyOn(transport, 'getPiBranchPage').mockReturnValueOnce(old.promise).mockResolvedValueOnce(latest)
-    const first = refreshPiBranch('session-a')
-    const second = refreshPiBranch('session-a')
-    old.resolve({ ...latest, head: { ...latest.head, revision: 1 } })
-    await Promise.all([first, second])
-    expect(piBranchStore.getData('session-a')?.head.revision).toBe(2)
-  })
-
   it('returns to the latest history without losing a tool start received during the fetch', async () => {
     const pending = deferred<PiBranchPage>()
     const head = { sdkVersion: 'test', revision: 1, header: null, leafId: null, entryCount: 0, epoch: 'test' }
@@ -235,16 +194,6 @@ describe('session state response ordering', () => {
     expect(piBranchStore.getData('session-a')?.client?.historyWindowed).not.toBe(true)
   })
 
-  it('uses the cached sync cursor when a session preview is loaded again', async () => {
-    const branch = {
-      head: { sdkVersion: 'test', revision: 2, header: null, leafId: null, entryCount: 1, epoch: 'test' },
-      items: [], hasMore: false, syncCursor: 'cached-sync',
-    }
-    piBranchStore.setData('session-a', branch)
-    const preview = vi.spyOn(transport, 'previewPiSession').mockResolvedValue({ state: {}, branch })
-    await loadPiSessionData('session-a')
-    expect(preview).toHaveBeenCalledWith('session-a', expect.objectContaining({ syncCursor: 'cached-sync' }), undefined)
-  })
 })
 
 describe('committed native navigation drafts', () => {

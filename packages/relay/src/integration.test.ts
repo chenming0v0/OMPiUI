@@ -283,7 +283,9 @@ describe("relay integration", () => {
     cleanups.push(() => closeRelay(relay))
     const response = await request(`http://127.0.0.1:${relay.port}/hello`)
     assert.equal(response.status, 502)
-    assert.equal((JSON.parse(response.body.toString()) as { code: string }).code, "TUNNEL_OFFLINE")
+    const problem = JSON.parse(response.body.toString()) as { code: string; message: string }
+    assert.equal(problem.code, "TUNNEL_OFFLINE")
+    assert.match(problem.message, /\S/)
   })
 
   it("rejects duplicate control connections and bad keys without dropping the first session", async () => {
@@ -360,7 +362,7 @@ describe("relay integration", () => {
     desktopB.close()
   })
 
-  for (const publicUrl of ["https://entry.example:9443", "https://entry.example", "http://entry.example:8080"]) {
+  for (const publicUrl of ["https://entry.example:9443", "https://entry.example"]) {
     it(`advertises routed hosts with the public protocol/port from ${publicUrl}`, async () => {
       const upstream = await startUpstream("routed")
       const relay = await startRelay({

@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExtensionsPanel } from './ExtensionsPanel'
 import { commandFeedbackStore } from '../omp/commandFeedbackStore'
 import { extensionDiagnosticStore } from '../omp/extensionDiagnosticStore'
@@ -7,8 +7,15 @@ import { extensionUiStore } from '../omp/extensionUiStore'
 import { extensionTuiStore } from '../omp/extensionTuiStore'
 import i18n from '../i18n'
 
+const { piFetch } = vi.hoisted(() => ({ piFetch: vi.fn() }))
+vi.mock('../omp/httpClient', async importOriginal => ({
+  ...await importOriginal<typeof import('../omp/httpClient')>(),
+  piFetch,
+}))
+
 describe('native command feedback panel', () => {
   beforeEach(async () => {
+    piFetch.mockReset().mockImplementation(async () => Response.json({ entries: [] }))
     commandFeedbackStore.reset()
     extensionDiagnosticStore.reset()
     extensionUiStore.reset()
@@ -17,7 +24,7 @@ describe('native command feedback panel', () => {
   })
   afterEach(cleanup)
 
-  it('shows host diagnostics across session switches and with no active session, clearing them independently', () => {
+  it('shows host diagnostics across session switches and with no active session, clearing them independently', async () => {
     commandFeedbackStore.addNativeEvent('a', { type: 'command_output', text: 'session feedback' })
     extensionDiagnosticStore.addNativeEvent({ workerGeneration: 'worker', runtimeId: 'host-a', frame: {
       type: 'extension_error', extensionPath: '<timer>', event: 'timeout_callback', error: 'original error\nlast line',
@@ -30,7 +37,10 @@ describe('native command feedback panel', () => {
     expect(screen.getByText(/original error/)).toBeInTheDocument()
     rerender(<ExtensionsPanel sessionId={null} />)
     expect(screen.getByText(/last line/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Clear runtime diagnostics' }))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Clear runtime diagnostics' })))
+    expect(piFetch).toHaveBeenCalledWith(expect.stringMatching(/\?kind=diagnostics$/), expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ action: 'clear' }),
+    }))
     expect(screen.queryByText(/original error/)).toBeNull()
     expect(commandFeedbackStore.getSnapshot().sessions.a?.[0]?.message).toBe('session feedback')
   })
@@ -42,7 +52,7 @@ describe('native command feedback panel', () => {
     expect(container.querySelector('pre')?.textContent).toBe(message)
   })
 
-  it('keeps a background pane result in its session and clears only the displayed session', () => {
+  it('keeps a background pane result in its session and clears only the displayed session', async () => {
     commandFeedbackStore.addNativeEvent('a', { type: 'command_output', text: 'workspace-a\nextra-a' })
     const { rerender } = render(<ExtensionsPanel sessionId="b" />)
     act(() => {
@@ -51,7 +61,10 @@ describe('native command feedback panel', () => {
     })
     expect(screen.queryByText('Fast mode is off.')).toBeNull()
     expect(screen.getByText('workspace-b')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Clear' })))
+    expect(piFetch).toHaveBeenCalledWith(expect.stringMatching(/\?kind=feedback&sessionId=b$/), expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ action: 'clear' }),
+    }))
     expect(screen.queryByText('workspace-b')).toBeNull()
     rerender(<ExtensionsPanel sessionId="a" />)
     expect(screen.getByText('Fast mode is off.')).toBeInTheDocument()

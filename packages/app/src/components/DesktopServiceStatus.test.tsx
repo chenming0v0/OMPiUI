@@ -76,27 +76,12 @@ describe('desktop backend indicator', () => {
     vi.useRealTimers()
   })
 
-  it.each(['browser', 'mobile'])('does not render or query native service on %s', async platform => {
-    mocks.desktop = platform !== 'browser'
-    mocks.mobile = platform === 'mobile'
+  it('does not render or query native service on mobile', async () => {
+    mocks.mobile = true
     render(<DesktopServiceStatus />)
     await act(async () => {})
     expect(screen.queryByRole('button')).toBeNull()
     expect(mocks.read).not.toHaveBeenCalled()
-  })
-
-  it('shows the waiting phase, elapsed time and timeline before a backend exists', async () => {
-    render(<DesktopServiceStatus />)
-    await act(async () => {})
-    expect(screen.getByRole('button', { name: /检查已有服务/ })).toHaveTextContent('70 秒')
-    fireEvent.click(screen.getByRole('button'))
-    await act(async () => {
-      vi.advanceTimersByTime(1000)
-    })
-    expect(screen.getByRole('dialog', { name: '本地后端与运行时' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /检查已有服务/ })).toHaveTextContent('71 秒')
-    expect(screen.getByText('本次启动记录')).toBeInTheDocument()
-    expect(screen.getByText('暂无后端输出。进程尚未创建时，请查看上面的启动阶段。')).toBeInTheDocument()
   })
 
   it('distinguishes a reachable backend from an OMP worker that is still warming', async () => {

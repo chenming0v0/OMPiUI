@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import {
   DSH_REMOTE_ORIGIN, createDshIdentity, dshPairingFingerprint, dshPairingProof, dshPairingQr,
@@ -26,6 +27,9 @@ test('pairing proofs match the upstream interoperability vectors', () => {
     '3izg2tEapIkukkVFqJc7cPhHHtGLUEgHzs8f_O0r-Ag')
   assert.equal(dshPairingProof(devicePrivateKey, serverPublicKey, sessionId, 'host', `${root}/host/confirm`,
     '{"submissionId":"fixed-submission-0001","verificationCode":"00123456"}'), 'G3Ujz3E507BAwAtWVyPZCN8KJNb4-sGy84ff4nLGi18')
+
+  const digest = createHash('sha256').update(Buffer.from(serverPublicKey, 'base64url')).digest('hex')
+  assert.equal(dshPairingFingerprint(serverPublicKey), digest.match(/.{4}/g)!.join(' '))
 })
 
 function pairing() {
@@ -77,8 +81,4 @@ test('a pairing status is accepted only for the pinned computer, phone and own c
   assert.throws(() => parseDshPairingStatus(completed, session, 'host', host))
   assert.equal(parseDshPairingStatus({ ...status, state: 'failed', failureReason: 'verification_failed' }, session, 'mobile', phone).failureReason,
     'verification_failed')
-})
-
-test('the fingerprint is the grouped SHA-256 of the public key', () => {
-  assert.match(dshPairingFingerprint(serverPublicKey), /^(?:[\da-f]{4} ){15}[\da-f]{4}$/)
 })

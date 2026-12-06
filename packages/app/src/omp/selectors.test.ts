@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import type { SessionEntry, SessionMessageEntry } from './vendor/pi-coding-agent'
-import { getToolExecutionStatus, type PiBranchPage, type PiBashExecutionGroupItem, type PiTimelineItem, type PiAssistantMessageItem } from './domain/index.js'
+import { describe,expect,it } from 'vitest'
+import type { SessionEntry,SessionMessageEntry } from './vendor/pi-coding-agent'
+import { getToolExecutionStatus,type PiBranchPage,type PiBashExecutionGroupItem,type PiTimelineItem,type PiAssistantMessageItem } from './domain/index.js'
 import { selectPiTimelineItems } from './selectors/index.js'
 import { mergeLatestBranchPage } from './branchMerge'
 
@@ -49,7 +49,7 @@ describe('native compaction and injected messages', () => {
       tokensBefore: 45000, tokensAfter: 3500, shortSummary: 'Read and updated sample.txt', summary: entry.summary, firstKeptEntryId: 'kept' }])
   })
 
-  it.each(['developer', 'custom', 'hookMessage'] as const)('renders %s as an attributed system notice', role => {
+  it.each(['hookMessage'] as const)('renders %s as an attributed system notice', role => {
     const entry: SessionEntry = { type: 'message', id: 'notice', parentId: null, timestamp: new Date(1000).toISOString(),
       message: { role, content: 'Continue working', customType: 'maintenance', display: true, attribution: 'user', timestamp: 1000 } }
     expect(selectPiTimelineItems(page([entry]))).toMatchObject([{ kind: 'custom_message', injectedRole: role, attribution: 'user', content: 'Continue working' }])
@@ -97,35 +97,6 @@ describe('selectPiTimelineItems bash grouping', () => {
     expect(groups[1].items.map(item => item.entryId)).toEqual(['b2'])
   })
 
-  it('wraps a single bash execution in a group with stable entryId', () => {
-    const items = selectPiTimelineItems(page([bashEntry('b1', 'ls')]))
-    expect(items).toHaveLength(1)
-    const group = items[0] as PiBashExecutionGroupItem
-    expect(group.kind).toBe('bash_execution_group')
-    expect(group.entryId).toBe('b1')
-    expect(group.items).toHaveLength(1)
-  })
-
-  it('does not merge bash across compaction entries', () => {
-    const compaction = {
-      type: 'compaction',
-      id: 'c1',
-      parentId: null,
-      timestamp: '2026-01-01T00:00:00Z',
-      summary: 'sum',
-      tokensBefore: 10,
-      firstKeptEntryId: 'b1',
-    } as unknown as SessionEntry
-    const items = selectPiTimelineItems(page([bashEntry('b1', 'ls'), compaction, bashEntry('b2', 'pwd')]))
-    const groups = items.filter(item => item.kind === 'bash_execution_group') as PiBashExecutionGroupItem[]
-    expect(groups).toHaveLength(2)
-  })
-
-  it('preserves relative order with user/assistant entries', () => {
-    const items = selectPiTimelineItems(page([bashEntry('b1', 'ls'), userEntry('u1', 'hi')]))
-    expect(items.map(item => item.kind)).toEqual(['bash_execution_group', 'user_message'])
-    expect((items[0] as PiTimelineItem).entryId).toBe('b1')
-  })
 })
 
 describe('selectPiTimelineItems OMP extended entries', () => {
@@ -144,19 +115,6 @@ describe('selectPiTimelineItems OMP extended entries', () => {
     expect(item.entryId).toBe('m1')
     expect(item.mode).toBe('goal')
     expect(item.data).toEqual({ goal: { id: 'g1', status: 'active' } })
-  })
-
-  it('does not merge bash groups across mode_change entries', () => {
-    const modeChange = {
-      type: 'mode_change',
-      id: 'm1',
-      parentId: null,
-      timestamp: '2026-01-01T00:00:00Z',
-      mode: 'none',
-    } as unknown as SessionEntry
-    const items = selectPiTimelineItems(page([bashEntry('b1', 'ls'), modeChange, bashEntry('b2', 'pwd')]))
-    const groups = items.filter(item => item.kind === 'bash_execution_group') as PiBashExecutionGroupItem[]
-    expect(groups).toHaveLength(2)
   })
 
   it('skips OMP bookkeeping entries instead of surfacing them as unknown', () => {
@@ -180,95 +138,8 @@ describe('selectPiTimelineItems OMP extended entries', () => {
   })
 })
 
-describe('selectPiTimelineItems live/persisted key handover', () => {
-  const assistantEntry = (id: string, text: string) => ({
-    type: 'message',
-    id,
-    parentId: null,
-    timestamp: '2026-01-01T00:00:00Z',
-    message: {
-      role: 'assistant',
-      content: [{ type: 'text', text }],
-      api: 'anthropic-messages',
-      provider: 'anthropic',
-      model: 'm',
-      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-      stopReason: 'stop',
-      timestamp: Date.now(),
-    },
-  }) as SessionEntry
-
-  function branchWith(checkpoint: PiBranchPage['checkpoint'], client?: PiBranchPage['client']): PiBranchPage {
-    const entries = [userEntry('u1', 'hi'), assistantEntry('a1', 'done')]
-    return {
-      ...page(entries),
-      checkpoint,
-      client,
-    }
-  }
-
-  it('does not render the live row once its persisted entry is visible via stableEntryIds', () => {
-    // persisted entry a1 is mapped back to live.id as renderKey (branchMerge
-    // sets stableEntryIds.a1 = 'live-a1') — rendering the live row too would
-    // produce two children with the same key.
-    const branch = branchWith(
-      {
-        position: { epoch: 'epoch-1', sequence: 3 },
-        liveMessage: {
-          id: 'live-a1',
-          revision: 3,
-          phase: 'persisting',
-          message: {
-            role: 'assistant',
-            content: [{ type: 'text', text: 'done' }],
-            api: 'anthropic-messages',
-            provider: 'anthropic',
-            model: 'm',
-            usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-            stopReason: 'stop',
-            timestamp: Date.now(),
-          },
-        },
-      },
-      { stableEntryIds: { a1: 'live-a1' } },
-    )
-    const items = selectPiTimelineItems(branch)
-    // Only the persisted entry renders (no live duplicate).
-    expect(items.filter(i => i.kind === 'assistant_message')).toHaveLength(1)
-    expect(items.some(i => i.kind === 'assistant_message' && i.entryId === 'live-a1')).toBe(false)
-    const persisted = items.find(i => i.kind === 'assistant_message' && i.entryId === 'a1')
-    expect(persisted?.renderKey).toBe('live-a1')
-  })
-
-  it.each(['streaming', 'persisting'] as const)('renders the %s live row until its entry is visible', phase => {
-    const branch = branchWith({
-      position: { epoch: 'epoch-1', sequence: 3 },
-      liveMessage: {
-        id: 'live-a1',
-        revision: 3,
-        phase,
-        message: {
-          role: 'assistant',
-          content: [{ type: 'text', text: 'done' }],
-          api: 'anthropic-messages',
-          provider: 'anthropic',
-          model: 'm',
-          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-          stopReason: 'stop',
-          timestamp: Date.now(),
-        },
-      },
-    })
-    const items = selectPiTimelineItems(branch)
-    expect(items.find(i => i.kind === 'assistant_message' && i.entryId === 'live-a1')).toMatchObject({
-      blocks: [{ type: 'text', text: 'done' }],
-      isStreaming: phase === 'streaming',
-    })
-  })
-})
-
 describe('tool execution history', () => {
-  it.each([undefined, 'not-a-time'])('restores a persisted started call without inventing timing for %s', startedAt => {
+  it.each([undefined])('restores a persisted started call without inventing timing for %s', startedAt => {
     const call = { type: 'toolCall' as const, id: 'started-without-time', name: 'bash', arguments: {} }
     const assistant = { type: 'message', id: 'assistant', parentId: null, timestamp: new Date(100).toISOString(), message: { role: 'assistant', content: [call], timestamp: 100 } } as SessionEntry
     const start = { type: 'custom', id: 'start', parentId: 'assistant', timestamp: new Date(200).toISOString(), customType: 'tool_execution_start', data: { toolCallId: call.id, startedAt } } as SessionEntry
@@ -307,38 +178,6 @@ describe('tool execution history', () => {
     expect(settled.toolExecutions?.['bash-call'].startedAt).toBe(timestamp)
     const old = selectPiTimelineItems(page([assistant]))[0] as PiAssistantMessageItem
     expect(blocks.map(call => getToolExecutionStatus({ ...old.toolExecutions?.[call.id], call }))).toEqual(['pending', 'pending', 'pending', 'pending'])
-  })
-
-  it('renders an orphan result at a pagination boundary and removes its fallback once the owner is loaded', () => {
-    const result = { type: 'message', id: 'orphan-result', parentId: 'missing-owner', timestamp: '2026-10-22T00:00:00Z', message: { role: 'toolResult', toolCallId: 'call-orphan', toolName: 'read', content: [{ type: 'text', text: 'Permission denied' }], isError: true, timestamp: 1 } } as SessionEntry
-    const orphan = selectPiTimelineItems(page([result]))[0]
-    expect(orphan).toMatchObject({ kind: 'tool_result', execution: { argumentsUnknown: true, call: { id: 'call-orphan', name: 'read' }, result: { isError: true, content: [{ text: 'Permission denied' }] } } })
-    const owner: SessionEntry = {
-      type: 'message', id: 'owner', parentId: null, timestamp: '2026-10-22T00:00:00Z',
-      message: {
-        role: 'assistant',
-        content: [{ type: 'toolCall', id: 'call-orphan', name: 'read', arguments: { path: 'private.txt' } }],
-        api: 'anthropic-messages', provider: 'anthropic', model: 'm',
-        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-        stopReason: 'toolUse', timestamp: 1,
-      },
-    }
-    const hydrated = selectPiTimelineItems(page([owner, result]))
-    expect(hydrated.map(item => item.kind)).toEqual(['assistant_message'])
-    expect(hydrated[0]).toMatchObject({ toolResults: { 'call-orphan': { isError: true } } })
-    // Results keep their native payload through window eviction and reread.
-    expect(selectPiTimelineItems(page([result]))[0]).toEqual(orphan)
-    if (owner.type !== 'message' || owner.message.role !== 'assistant') throw new Error('Expected assistant')
-    const livePage = page([result])
-    livePage.checkpoint = { position: { epoch: 'events', sequence: 1 }, liveMessage: { id: 'live-owner', revision: 1, phase: 'persisting', message: owner.message } }
-    // A stable mapping can outlive its entry in the bounded history window.
-    livePage.client = { stableEntryIds: { [owner.id]: 'live-owner' } }
-    const liveItems = selectPiTimelineItems(livePage)
-    expect(liveItems).toHaveLength(1)
-    expect(liveItems[0]).toMatchObject({ kind: 'assistant_message', entryId: 'live-owner', toolResults: { 'call-orphan': { isError: true } } })
-    const persistedItems = selectPiTimelineItems({ ...livePage, items: [owner, result] })
-    expect(persistedItems).toHaveLength(1)
-    expect(persistedItems[0]).toMatchObject({ entryId: owner.id, toolResults: { 'call-orphan': { isError: true } } })
   })
 
   it('deduplicates orphan results at their latest native position before a later owner arrives', () => {

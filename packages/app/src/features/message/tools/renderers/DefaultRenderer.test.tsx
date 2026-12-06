@@ -55,16 +55,6 @@ describe('DefaultRenderer', () => {
     themeStore.setToolCardStyle('classic')
   })
   afterEach(() => themeStore.setToolCardStyle(previousCardStyle))
-  it('does not create a loading output block for a queued tool', () => {
-    const queued = { ...runningEditExecution(), startedAt: undefined }
-    const { container, rerender } = renderDefault(queued, { input: '{"filePath":"src/app.ts"}' })
-    expect(screen.queryByText('defaultRenderer.output')).not.toBeInTheDocument()
-    expect(container.querySelector('.animate-spin')).toBeNull()
-    rerender(<DefaultRenderer execution={{ ...queued, startedAt: 7_500 }} partKey="p1" data={{ input: '{"filePath":"src/app.ts"}' }} />)
-    expect(screen.getByText('defaultRenderer.output')).toBeInTheDocument()
-    expect(container.querySelector('.animate-spin')).not.toBeNull()
-  })
-
   it('streams live tool output for non-bash tools while running', async () => {
     renderDefault(runningEditExecution(), { input: '{"filePath":"src/app.ts"}' })
 

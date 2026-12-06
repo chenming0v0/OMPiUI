@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import type { ActiveSessionEntry } from '../../../store/activeSessionStore'
 import { buildActiveSessionTree } from './activeSessionTree'

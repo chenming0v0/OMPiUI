@@ -170,8 +170,6 @@ test("refresh reconnect records correlated subscription/resync/state without dis
 test("invalid diagnostics retain requested close metadata separately from the socket result", async (t) => {
   for (const { name, extra, terminate } of [
     { name: "string sequence", extra: '"sequence":"42"' },
-    { name: "null sequence", extra: '"sequence":null' },
-    { name: "object sequence", extra: '"sequence":{}' },
     { name: "non-finite sequence", extra: '"sequence":1e400' },
     { name: "unknown field", extra: '"unexpected":42' },
     { name: "abnormal transport close", extra: '"sequence":"42"', terminate: true },

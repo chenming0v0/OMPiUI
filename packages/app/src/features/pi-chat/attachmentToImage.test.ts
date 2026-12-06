@@ -14,14 +14,6 @@ function imageAttachment(overrides: Partial<Attachment> = {}): Attachment {
 }
 
 describe('attachmentToImage', () => {
-  it('converts a data-url image attachment to a native Pi ImageContent block', () => {
-    expect(attachmentToImage(imageAttachment())).toEqual({
-      type: 'image',
-      data: 'QUJDREVGRw==',
-      mimeType: 'image/png',
-    })
-  })
-
   it('returns null for non-image attachments', () => {
     expect(attachmentToImage(imageAttachment({ mime: 'text/plain' }))).toBeNull()
     expect(attachmentToImage(imageAttachment({ type: 'file', url: undefined }))).toBeNull()

@@ -141,6 +141,7 @@ try {
   })
   assert.equal(completed.identityAmbiguous, false)
   report.snapshots.push({ phase: 'completed', run: completed })
+  await openCompletedTask()
   await until('task completion propagated', async () => await page.getByTestId('task-slot').getAttribute('data-status') === 'completed')
   assert.match(await page.getByTestId('task-slot').getByRole('button', { name: 'task', exact: true }).getAttribute('class'), /bg-accent-secondary-100\/20/)
   await until('automatic left child removed', async () => await page.locator('[data-fork-depth]').count() === 0)

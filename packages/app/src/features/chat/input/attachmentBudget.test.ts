@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest'
 import { assertAttachmentBudget, FILE_BYTE_LIMIT, TOTAL_FILE_BYTE_LIMIT } from './attachmentBudget'
 

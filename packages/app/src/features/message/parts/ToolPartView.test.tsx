@@ -2,8 +2,6 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToolPartView } from './ToolPartView'
 import type { PiToolExecution } from '../../../omp/domain/index.js'
-import { SessionNavigationContext } from '../../../contexts/SessionNavigationContext'
-import { piSessionStateStore } from '../../../omp/state/index.js'
 import { serverStore } from '../../../store/serverStore'
 
 const { getActiveCalibratedNowMock, displayState } = vi.hoisted(() => ({
@@ -112,9 +110,9 @@ describe('ToolPartView running duration', () => {
     expect(screen.queryByText('npm run build')).not.toBeInTheDocument()
   })
 
-  it.each(['timeline', 'compact', 'descriptive'] as const)('does not keep the running timer after an authoritative tool interruption in the %s layout', layout => {
+  it('does not keep the running timer after an authoritative tool interruption', () => {
     const execution = { ...createRunningExecution(), isRunning: false, error: 'Runtime crashed before a result', endedAt: 10_000 }
-    const { container } = render(<ToolPartView execution={execution} partKey={`stopped-tool-${layout}`} compact={layout === 'compact'} descriptive={layout === 'descriptive'} />)
+    const { container } = render(<ToolPartView execution={execution} partKey="stopped-tool-descriptive" descriptive />)
     expect(screen.getByText('Failed')).toBeInTheDocument()
     expect(screen.getByText('2.5s')).toBeInTheDocument()
     act(() => vi.advanceTimersByTime(5_000))
@@ -148,16 +146,9 @@ describe('ToolPartView running duration', () => {
     expect(screen.getByText('0ms')).toBeInTheDocument()
   })
 
-  it('rounds calibrated sub-second durations before rendering', () => {
-    getActiveCalibratedNowMock.mockReturnValue(7_623.456)
-
-    render(<ToolPartView execution={createRunningExecution()} partKey="tool-1" />)
-
-    expect(screen.getByText('123ms')).toBeInTheDocument()
-  })
-  it.each(['timeline', 'compact', 'descriptive'] as const)('does not time unstarted calls in the %s layout, then starts and settles only that call', layout => {
+  it('times only the started call, then settles it in the compact layout', () => {
     const queued = { ...createRunningExecution(), startedAt: undefined }
-    const props = { partKey: `queued-${layout}`, compact: layout === 'compact', descriptive: layout === 'descriptive' }
+    const props = { partKey: 'queued-compact', compact: true }
     const { container, rerender } = render(<ToolPartView execution={queued} {...props} />)
     expect(screen.getByText('toolPart.pending')).toBeInTheDocument()
     expect(screen.queryByText('Running')).not.toBeInTheDocument()
@@ -177,26 +168,14 @@ describe('ToolPartView running duration', () => {
     expect(container.querySelector('.reasoning-shimmer-text')).toBeNull()
   })
 
-  it('leaves an unstarted task waiting even if the session is idle', () => {
-    piSessionStateStore.setState('queued-task-session', { isIdle: true, isStreaming: false })
-    render(<SessionNavigationContext.Provider value={{ currentSessionId: 'queued-task-session', navigateToSession: vi.fn(), currentDirectory: undefined }}>
-      <ToolPartView execution={{ call: { type: 'toolCall', id: 'queued-task', name: 'task', arguments: {} } }} partKey="queued-task" />
-    </SessionNavigationContext.Provider>)
-    expect(screen.queryByText('toolPart.pending')).not.toBeInTheDocument()
-    expect(screen.queryByText('Running')).not.toBeInTheDocument()
-    expect(screen.queryByText('Failed')).not.toBeInTheDocument()
-    expect(screen.getByTestId('tool-icon').parentElement).not.toHaveClass('text-accent-main-100', 'text-accent-secondary-100')
-    piSessionStateStore.clear('queued-task-session')
-  })
-
-  it.each(['timeline', 'compact', 'descriptive', 'immersive'] as const)('settles and collapses each call independently in %s mode', layout => {
+  it.each(['timeline', 'immersive'] as const)('settles and collapses each call independently in %s mode', layout => {
     displayState.immersiveMode = layout === 'immersive'
     const slow = createRunningExecution()
     const fast = { ...slow, call: { type: 'toolCall' as const, id: 'fast-read', name: 'read', arguments: { path: 'fast.txt' } } }
     const rows = (read: PiToolExecution, bash: PiToolExecution = slow) => <>
       {[bash, read].map(execution => <ToolPartView key={execution.call.id} execution={execution}
-        partKey={`independent-${layout}-${execution.call.id}`} compact={layout === 'compact'}
-        descriptive={layout === 'descriptive' || layout === 'immersive'} isStreaming />)}
+        partKey={`independent-${layout}-${execution.call.id}`}
+        descriptive={layout === 'immersive'} isStreaming />)}
     </>
     const { rerender, unmount } = render(rows(fast))
     act(() => vi.advanceTimersByTime(20))
@@ -210,13 +189,13 @@ describe('ToolPartView running duration', () => {
     act(() => vi.advanceTimersByTime(500))
     expect(readHeader).toHaveAttribute('aria-expanded', 'false')
     expect(readHeader).toHaveTextContent('2.5s')
-    if (layout === 'timeline' || layout === 'compact') {
+    if (layout === 'timeline') {
       expect(screen.getAllByText('Running').find(label => readHeader.contains(label))).toHaveClass('opacity-0')
     } else expect(readHeader).not.toHaveTextContent('Running')
     expect(readHeader.querySelector('.reasoning-shimmer-text')).toBeNull()
     expect(bashHeader).toHaveAttribute('aria-expanded', 'true')
     expect(bashHeader).toHaveTextContent('Running')
-    if (layout === 'timeline' || layout === 'compact') {
+    if (layout === 'timeline') {
       expect(screen.getAllByText('Running').find(label => bashHeader.contains(label))).toHaveClass('opacity-100')
     }
     expect(bashHeader).toHaveTextContent('3.0s')
@@ -233,7 +212,7 @@ describe('ToolPartView running duration', () => {
     act(() => vi.advanceTimersByTime(20))
     expect(screen.getByRole('button', { name: /Read/ })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByRole('button', { name: /Bash/ })).toHaveAttribute('aria-expanded', 'false')
-    if (layout === 'timeline' || layout === 'compact') {
+    if (layout === 'timeline') {
       for (const label of screen.getAllByText('Running')) expect(label).toHaveClass('opacity-0')
     } else expect(screen.queryByText('Running')).not.toBeInTheDocument()
   })

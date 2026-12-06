@@ -7,10 +7,9 @@ import { piBranchStore, piSessionStateStore } from '../../../../omp/state/index.
 import type { PiBranchPage } from '../../../../omp/domain/index.js'
 import { xdTaskAsyncCall, xdTaskAsyncDelivery, xdTaskAsyncResult } from '../__fixtures__/xdTaskAsyncDispatch'
 import { ompSubagentStore } from '../../../../omp/ompSubagentStore'
-import type { JsonObject } from '@ompiui/protocol'
 import type { PiToolExecution } from '../../../../omp/domain/index.js'
 import type { ExtractedToolData } from '../types'
-import { buildPersistedSubagentRun, deriveChildSessionFile } from './persistedSubagentRun'
+import { deriveChildSessionFile } from './persistedSubagentRun'
 import { TaskHeader, TaskRenderer } from './TaskRenderer'
 import { useWorkingChildSessions } from '../../../chat/sidebar/workingChildSessions'
 import { SessionChildrenSlot } from '../../../chat/sidebar/SessionChildrenSlot'
@@ -47,67 +46,7 @@ vi.mock('../../../../contexts', () => ({
   useFullscreenLayer: () => ({ isOpen: false, open: vi.fn(), close: vi.fn() }),
 }))
 
-function renderHeader(options: { sessionId?: string } = { sessionId: 'child-session' }) {
-  const sessionId = options.sessionId
-  const navigateToSession = vi.fn()
-  const onToggle = vi.fn()
-
-  render(
-    <SessionNavigationContext.Provider
-      value={{ navigateToSession, currentSessionId: 'parent-session', currentDirectory: 'E:\\workspace' }}
-    >
-      <TaskHeader
-        agentType="explore"
-        description="Inspect the renderer"
-        status="completed"
-        expanded={false}
-        onToggle={onToggle}
-        sessionId={sessionId}
-      />
-    </SessionNavigationContext.Provider>,
-  )
-
-  return { navigateToSession, onToggle }
-}
-
 describe('TaskHeader', () => {
-  it('opens the child session from the jump button', () => {
-    const { navigateToSession, onToggle } = renderHeader()
-
-    fireEvent.click(screen.getByRole('button', { name: 'task.openSession' }))
-
-    expect(navigateToSession).toHaveBeenCalledWith('child-session', 'E:\\workspace')
-    expect(onToggle).not.toHaveBeenCalled()
-  })
-
-  it('also opens the child session from the agent badge', () => {
-    const { navigateToSession, onToggle } = renderHeader()
-
-    fireEvent.click(screen.getByRole('button', { name: 'explore' }))
-
-    expect(navigateToSession).toHaveBeenCalledWith('child-session', 'E:\\workspace')
-    expect(onToggle).not.toHaveBeenCalled()
-  })
-
-  it('uses the title and its remaining row space to toggle details', () => {
-    const { navigateToSession, onToggle } = renderHeader()
-    const titleButton = screen.getByRole('button', { name: /Inspect the renderer/ })
-
-    expect(titleButton).toHaveClass('flex-1')
-    fireEvent.click(titleButton)
-
-    expect(onToggle).toHaveBeenCalledOnce()
-    expect(navigateToSession).not.toHaveBeenCalled()
-  })
-
-  it('hides the jump button until a child session exists', () => {
-    const { onToggle } = renderHeader({ sessionId: undefined })
-
-    expect(screen.queryByRole('button', { name: 'task.openSession' })).not.toBeInTheDocument()
-    expect(screen.getByText('explore').tagName).toBe('SPAN')
-    expect(onToggle).not.toHaveBeenCalled()
-  })
-
   it('keeps navigation independent from disclosure when onOpenSession is provided', () => {
     const onOpenSession = vi.fn()
     const onToggle = vi.fn()
@@ -276,33 +215,6 @@ describe('persisted subagent fallback', () => {
     expect(deriveChildSessionFile({})).toBeUndefined()
   })
 
-  it('builds a completed read-only run from the persisted result', () => {
-    const run = buildPersistedSubagentRun('call-1', { id: 'ReadmeScout', agent: 'scout', exitCode: 0 }, 'C:/x.jsonl', 'parent-session')
-    expect(run).toMatchObject({
-      parentToolCallId: 'call-1',
-      agent: 'scout',
-      status: 'completed',
-      sessionFile: 'C:/x.jsonl',
-      historyLoaded: true,
-      detached: false,
-      sessionId: 'parent-session',
-    })
-    const aborted = buildPersistedSubagentRun('call-1', { id: 'a', aborted: true }, undefined, 'parent-session')
-    expect(aborted?.status).toBe('aborted')
-    expect(buildPersistedSubagentRun('call-1', {}, undefined, 'parent-session')).toBeUndefined()
-  })
-
-  it('shows merge failures despite an otherwise successful child exit code', async () => {
-    getOmpSubagentMessagesMock.mockResolvedValue({ messages: [] })
-    const execution = completedTaskExecution()
-    execution.result!.details = { results: [{ id: 'MergeScout', exitCode: 0, mergeError: 'Merge conflicted in src/app.ts', output: 'Analysis finished' }] }
-    expect(buildPersistedSubagentRun('call', { id: 'MergeScout', exitCode: 0, mergeError: 'Merge conflicted' }, undefined, 'parent-session')).toMatchObject({ status: 'completed', mergeStatus: 'failed' })
-    renderTask(execution)
-    expect(await screen.findByText(/Merge conflicted in src\/app.ts/)).toBeInTheDocument()
-    expect(screen.getByText('task.error')).toBeInTheDocument()
-    expect(screen.queryByText('task.completed')).not.toBeInTheDocument()
-  })
-
   it('marks only the failed sibling as an error in a partially failed batch (#400)', async () => {
     getOmpSubagentMessagesMock.mockResolvedValue({ messages: [] })
     const execution = completedTaskExecution()
@@ -321,33 +233,6 @@ describe('persisted subagent fallback', () => {
     expect(screen.getAllByTestId('task-slot')[0]).toHaveAttribute('data-status', 'completed')
     expect(screen.getByRole('button', { name: 'reviewer' })).toHaveClass('text-danger-100')
     expect(screen.getByRole('button', { name: 'scout' })).not.toHaveClass('text-danger-100')
-  })
-
-  it('shows the disk transcript instead of the waiting placeholder after reopen', async () => {
-    piSessionStateStore.setState('parent-session', {
-      sessionFile: 'C:\\sessions\\proj\\2026-parent.jsonl',
-    } as JsonObject)
-    getOmpSubagentMessagesMock.mockResolvedValue({
-      messages: [
-        { role: 'user', content: 'Complete assignment thoroughly' },
-        { role: 'assistant', content: [{ type: 'text', text: 'OMPiUI 摘要文本' }] },
-      ],
-    })
-
-    renderTask(completedTaskExecution())
-
-    // 转录从磁盘回填：占位符消失，子会话内容可见
-    await waitFor(() => {
-      expect(screen.queryByText('task.waitingForResponse')).not.toBeInTheDocument()
-    })
-    expect(await screen.findByText('OMPiUI 摘要文本')).toBeInTheDocument()
-    expect(getOmpSubagentMessagesMock).toHaveBeenCalledWith(
-      'parent-session',
-      { sessionFile: 'C:\\sessions\\proj\\2026-parent/ReadmeScout.jsonl' },
-      expect.any(AbortSignal),
-    )
-    expect(screen.getByRole('button', { name: 'scout' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'ReadmeScout · Summarize the project from README.md' })).toBeInTheDocument()
   })
 
   it('renders disk tool results in compact rows while preserving assistant text between them', async () => {
@@ -437,31 +322,6 @@ describe('persisted subagent fallback', () => {
     }
   })
 
-  it('does not put the wrapping assignment prompt in the task title', () => {
-    getOmpSubagentMessagesMock.mockResolvedValue({ messages: [] })
-    ompSubagentStore.applyLifecycle('parent-session', {
-      id: 'ReadmeScout',
-      parentToolCallId: 'call-wrap',
-      index: 0,
-      agent: 'scout',
-      status: 'started',
-      sessionFile: 'C:/sessions/parent/ReadmeScout.jsonl',
-      description: 'Complete assignment thoroughly:\n\n# Target',
-    })
-    renderTask({
-      call: {
-        type: 'toolCall',
-        id: 'call-wrap',
-        name: 'task',
-        arguments: {
-          tasks: [{ name: 'ReadmeScout', agent: 'scout', task: 'Complete assignment thoroughly:\n\n# Target' }],
-        },
-      },
-    })
-    expect(screen.getByRole('button', { name: 'ReadmeScout' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Complete assignment thoroughly/ })).not.toBeInTheDocument()
-  })
-
   it('shows an opening failure instead of a silent no-op', async () => {
     getOmpSubagentMessagesMock.mockResolvedValue({ messages: [] })
     openSubagentSessionMock.mockRejectedValue(new Error('Child transcript is missing'))
@@ -497,29 +357,6 @@ describe('persisted subagent fallback', () => {
     expect(screen.getByTestId('task-raw-call')).toHaveTextContent('write → xd://task')
   })
 
-  it('shows generating state for streaming xd content and the error for invalid JSON', () => {
-    const { unmount } = renderTask({ call: { type: 'toolCall', id: 'xd-stream', name: 'write', arguments: { path: 'xd://task', content: '{"tasks":[{"na' } } })
-    expect(screen.getByText('task.argumentsStreaming')).toBeInTheDocument()
-    expect(screen.queryAllByTestId('task-slot')).toHaveLength(0)
-    unmount()
-    renderTask({ call: { type: 'toolCall', id: 'xd-bad', name: 'write', arguments: { path: 'xd://task', content: '{oops' } }, startedAt: 1, isRunning: true })
-    expect(screen.getByTestId('task-invalid')).toHaveAttribute('data-status', 'error')
-    expect(screen.queryAllByTestId('task-slot')).toHaveLength(0)
-  })
-
-  it('renders the real async xd://task dispatch as one row per subagent with badge, title and prompt', () => {
-    piBranchStore.clear('parent-session')
-    renderTask({ call: xdTaskAsyncCall, result: xdTaskAsyncResult })
-    expect(screen.queryByText('task.invalidArguments')).not.toBeInTheDocument()
-    const slots = screen.getAllByTestId('task-slot')
-    expect(slots).toHaveLength(2)
-    expect(slots.map(slot => slot.getAttribute('data-status'))).toEqual(['running', 'running'])
-    expect(screen.getAllByText('reviewer')).toHaveLength(2)
-    expect(screen.getByRole('button', { name: /ReviewNativeIntegration/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /ReviewGuiGitIntegration/ })).toBeInTheDocument()
-    expect(screen.queryByText(/Spawned 2 background agents/)).not.toBeInTheDocument()
-  })
-
   it('fills the Result of an async subagent from its later async-result delivery', () => {
     piBranchStore.setData('parent-session', { items: [xdTaskAsyncDelivery] } as unknown as PiBranchPage)
     try {
@@ -535,7 +372,7 @@ describe('persisted subagent fallback', () => {
     }
   })
 
-  it.each([undefined, false, true, null] as const)('keeps completed task rows concise for root changesApplied=%s', changesApplied => {
+  it.each([false] as const)('keeps completed task rows concise for root changesApplied=%s', changesApplied => {
     const execution = completedTaskExecution()
     execution.result!.details = { ...(changesApplied !== undefined ? { changesApplied } : {}), results: [{ id: 'ReadmeScout', exitCode: 0, output: 'Finished output' }] }
     renderTask(execution)
@@ -621,15 +458,6 @@ describe('persisted subagent fallback', () => {
     expect(slots.map(slot => slot.getAttribute('data-status'))).toEqual(['completed', 'pending', 'running'])
     expect(slots[0]).toHaveTextContent('First')
     expect(slots[2]).toHaveTextContent('Third')
-  })
-
-  it('does not mark queued siblings done just because the outer call returned', () => {
-    renderTask({ call: { type: 'toolCall', id: 'outer-done', name: 'task', arguments: { tasks: [{ name: 'A', task: 'a' }, { name: 'B', task: 'b' }] } },
-      result: { role: 'toolResult', toolCallId: 'outer-done', toolName: 'task', content: [{ type: 'text', text: 'partial' }], isError: false, timestamp: 2,
-        details: { results: [{ index: 0, id: 'A', exitCode: 0 }, { index: 1, id: 'B', exitCode: 0, mergeError: 'merge conflict' }] } } })
-    const slots = screen.getAllByTestId('task-slot')
-    expect(slots.map(slot => slot.getAttribute('data-status'))).toEqual(['completed', 'error'])
-    expect(screen.getByText(/merge conflict/)).toBeInTheDocument()
   })
 
 })

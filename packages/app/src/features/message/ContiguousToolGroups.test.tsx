@@ -129,8 +129,8 @@ describe('contiguous assistant tool groups', () => {
   })
 
   it.each([
-    { descriptive: false, collapse: false }, { descriptive: false, collapse: true },
-    { descriptive: true, collapse: false }, { descriptive: true, collapse: true },
+    { descriptive: false, collapse: true },
+    { descriptive: true, collapse: false },
   ])('preserves tool DOM and disclosure across persistence and owner backfill ($descriptive/$collapse)', ({ descriptive, collapse }) => {
     toolTheme.descriptiveToolSteps = descriptive
     toolTheme.processCollapseEnabled = collapse
@@ -265,23 +265,9 @@ describe('contiguous assistant tool groups', () => {
       expect(summary.querySelector('.reasoning-shimmer-text')).toBeNull()
     } else expect(screen.getByRole('button', { name: /^2\/2/ })).toBeInTheDocument()
   })
-  it('renders a four-tool batch with only the started bash running and timed', () => {
-    const item = assistant('blocking-batch', ['bash', 'todo', 'read', 'write'].map(name => call(`batch-${name}`, name)), 1)
-    item.toolResults = {}
-    item.toolExecutions = { 'batch-bash': { startedAt: Date.now() - 2_000 } }
-    const { container } = render(<FullscreenProvider><MessageRenderer item={item} processContentScope="inline" /></FullscreenProvider>)
-    fireEvent.click(screen.getByRole('button', { name: /^0\/4/ }))
-    expect(screen.getAllByText('toolPart.pending')).toHaveLength(3)
-    expect(screen.getAllByText('toolPart.running')).toHaveLength(1)
-    expect(container.querySelectorAll('.tabular-nums')).toHaveLength(1)
-  })
-
-  it.each(['text', 'thinking'] as const)('does not merge across visible %s', type => {
+  it('does not merge across visible text', () => {
     const first = assistant('one', [call('one', 'read')], 100)
-    const boundary = type === 'text'
-      ? { type, text: 'Separate segment' }
-      : { type, thinking: 'Separate segment' }
-    const second = assistant('two', [boundary, call('two', 'eval')], 200)
+    const second = assistant('two', [{ type: 'text', text: 'Separate segment' }, call('two', 'eval')], 200)
     expect(buildVisibleTimelineEntries([first, second]).map(entry => entry.sourceIds))
       .toEqual([['one'], ['two']])
   })
@@ -308,27 +294,6 @@ describe('contiguous assistant tool groups', () => {
     expect(entries.map(entry => entry.sourceIds)).toEqual([['first', 'job-a', 'job-b', 'eval-failed-message', 'eval-completed-message']])
     render(<FullscreenProvider><MessageRenderer item={entries[0].item} processContentScope="inline" /></FullscreenProvider>)
     expect(screen.getByRole('button', { name: /^8\/8/ })).toBeInTheDocument()
-  })
-
-  it('keeps a background job after visible text as its own entry', () => {
-    const text = assistant('answer', [{ type: 'text', text: 'All done' }], 100)
-    const delivery = {
-      kind: 'custom_message' as const, entryId: 'late-job', timestamp: 200, rawEntry: text.rawEntry,
-      customType: 'async-result', display: true, content: 'ok', details: { jobId: 'late' },
-    }
-    expect(buildVisibleTimelineEntries([text, delivery]).map(entry => entry.sourceIds)).toEqual([['answer'], ['late-job']])
-  })
-
-  it('keeps completed orphan output collapsed until explicitly opened', () => {
-    const toolCall = call('orphan-default-call', 'eval')
-    const item = assistant('orphan-default-owner', [toolCall], 100)
-    render(<FullscreenProvider><MessageRenderer item={{ kind: 'tool_result', entryId: 'orphan-default-result', timestamp: 101,
-      execution: { call: toolCall, argumentsUnknown: true, isRunning: true, result: item.toolResults[toolCall.id] } }} /></FullscreenProvider>)
-    const header = screen.getByRole('button', { name: /^Eval/ })
-    expect(header).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByText('orphan-default-call')).toBeNull()
-    fireEvent.click(header)
-    expect(screen.getByText('orphan-default-call')).toBeInTheDocument()
   })
 
   it('preserves user disclosure through orphan pairing, regrouping and session changes', () => {

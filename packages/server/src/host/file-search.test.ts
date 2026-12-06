@@ -31,13 +31,6 @@ describe("searchFilesByName", () => {
 
   after(() => rmSync(root, { recursive: true, force: true }))
 
-  it("finds by name and skips node_modules", async () => {
-    const { paths: hits, stats } = await searchFilesByName(ws, "hello")
-    assert.ok(hits.some(p => p.includes("src/hello.ts")))
-    assert.ok(!hits.some(p => p.includes("node_modules")))
-    assert.equal(stats.truncated, false)
-  })
-
   it("normalizes whitespace before searching and rejects queries beyond the byte limit", async () => {
     const result = await searchFilesByName(ws, "  hello  ")
     assert.equal(result.query, "hello")

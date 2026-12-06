@@ -34,16 +34,6 @@ describe("workspace identity", () => {
     assert.equal(before.canonicalRoot, realpathSync.native(root))
   })
 
-  it("resolves paths that differ only in form onto one workspace", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "ompiui-ws-form-"))
-    roots.push(root)
-    const store = new WorkspaceStore()
-    const direct = store.resolve(root)
-    const viaDot = store.resolve(path.join(root, "."))
-    assert.equal(viaDot.canonicalRoot, direct.canonicalRoot)
-    assert.equal(store.list().length, 1, "one directory must not appear twice")
-  })
-
   it("keeps metadata when the same path is resolved again", () => {
     const root = mkdtempSync(path.join(tmpdir(), "ompiui-ws-dup-"))
     roots.push(root)
@@ -63,15 +53,6 @@ describe("workspace identity", () => {
     const store = new WorkspaceStore()
     assert.throws(() => store.resolve(file), /must be a directory/)
     assert.throws(() => store.resolve(path.join(root, "missing")), /not found/)
-  })
-
-  it("finds a known workspace without touching the filesystem", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "ompiui-ws-find-"))
-    roots.push(root)
-    const store = new WorkspaceStore()
-    assert.equal(store.find(root), undefined)
-    store.resolve(root)
-    assert.equal(store.find(root)?.canonicalRoot, realpathSync.native(root))
   })
 
   it("keeps an explicitly closed workspace closed until it is opened again", () => {

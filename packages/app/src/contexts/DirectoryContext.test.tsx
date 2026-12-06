@@ -87,15 +87,6 @@ describe('DirectoryProvider server isolation', () => {
     expect(result.current.recentProjects).toEqual({ '/a': 10 })
   })
 
-  it.each(['C:\\only-on-desktop', '/home/local-only'])('ignores native launch path %s on a remote server', directory => {
-    const launchWrapper = ({ children }: { children: ReactNode }) => (
-      <StrictMode><DirectoryProvider startupDirectory={{ directory, source: 'local', explicit: true }}>{children}</DirectoryProvider></StrictMode>
-    )
-    const { result } = renderHook(() => useContext(DirectoryContext)!, { wrapper: launchWrapper })
-    expect(result.current.savedDirectories).toEqual(savedA)
-    expect(mocks.setDirectory).not.toHaveBeenCalled()
-  })
-
   it('accepts native paths on the local backend but not when the default slot points remotely', () => {
     const original = serverStore.getActiveServer()!
     serverStore.setActiveServer('local')

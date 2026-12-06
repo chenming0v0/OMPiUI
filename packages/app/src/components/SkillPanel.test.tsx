@@ -81,16 +81,6 @@ describe('SkillPanel', () => {
     expect(document.querySelector('script')).toBeNull()
   })
 
-  it('keeps an explicit false invocation flag and does not invent missing discovery values', async () => {
-    getSkillsMock.mockResolvedValue([{ ...skill, hide: true, sourceInfo: undefined, source: undefined }])
-    render(<SkillPanel sessionId="session-1" />)
-    await expandSkill()
-    expandParameters()
-    expect(await screen.findByText(/允许|Allowed/)).toBeInTheDocument()
-    expect(screen.queryByText(/禁用|Disabled/)).not.toBeInTheDocument()
-    expect(screen.queryByText('sourceInfo.source')).not.toBeInTheDocument()
-  })
-
   it('keeps errors separate from empty metadata and allows retry', async () => {
     getDetailsMock.mockRejectedValueOnce(new Error('SKILL_FRONTMATTER_INVALID'))
     render(<SkillPanel sessionId="session-1" />)

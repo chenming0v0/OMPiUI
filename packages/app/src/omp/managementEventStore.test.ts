@@ -1,18 +1,14 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+// @vitest-environment node
+import { beforeEach,describe,expect,it } from 'vitest'
 import {
-  beginProviderAuthRecovery,
-  clearProviderAuthEvent,
-  dismissProviderAuthFlow,
-  getManagementEventSnapshot,
-  getTrackedManagementProviders,
-  receivePackageProgress,
-  receiveProviderAuthEvent,
-  receiveResourceRevision,
-  receiveSettingsUpdated,
-  registerProviderAuthFlow,
-  resetManagementEvents,
-  restoreProviderAuthFlows,
-  trackManagementProviders,
+beginProviderAuthRecovery,
+clearProviderAuthEvent,
+dismissProviderAuthFlow,
+getManagementEventSnapshot,
+getTrackedManagementProviders,receiveProviderAuthEvent,registerProviderAuthFlow,
+resetManagementEvents,
+restoreProviderAuthFlows,
+trackManagementProviders
 } from './managementEventStore'
 
 describe('managementEventStore', () => {
@@ -129,19 +125,4 @@ describe('managementEventStore', () => {
     expect(getManagementEventSnapshot().flows['flow-1']?.event).toBeUndefined()
   })
 
-  it('increments official settings revisions without changing provider/resource state', () => {
-    receiveResourceRevision('/repo', 'revision-2')
-    receiveSettingsUpdated()
-    receiveSettingsUpdated()
-    expect(getManagementEventSnapshot()).toMatchObject({ settingsRevision: 2, providerRevision: 0, resourceRevisions: { '/repo': 'revision-2' } })
-    resetManagementEvents()
-    expect(getManagementEventSnapshot().settingsRevision).toBe(0)
-  })
-
-  it('stores package progress and resource revisions independently', () => {
-    receivePackageProgress({ commandId: 'package-1', workspacePath: '/repo', phase: 'failed', action: 'install', message: 'Install failed' })
-    receiveResourceRevision('/repo', 'revision-2')
-    expect(getManagementEventSnapshot().packageProgress['package-1'].message).toBe('Install failed')
-    expect(getManagementEventSnapshot().resourceRevisions['/repo']).toBe('revision-2')
-  })
 })

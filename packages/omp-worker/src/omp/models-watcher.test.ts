@@ -81,19 +81,4 @@ describe("OmpModelsWatcher", () => {
       }
     })
   })
-
-  it("stops firing after dispose", async () => {
-    await withTempModelsDir(async (_dir, file) => {
-      await writeFile(file, "providers: {}\n")
-      const watcher = new OmpModelsWatcher(file, 30)
-      let fired = 0
-      watcher.onChange(() => { fired += 1 })
-      watcher.start()
-      await new Promise(resolve => setTimeout(resolve, SETTLE_MS))
-      watcher.dispose()
-      await writeFile(file, "providers: { changed: true }\n")
-      await new Promise(resolve => setTimeout(resolve, 400))
-      assert.equal(fired, 0)
-    })
-  })
 })

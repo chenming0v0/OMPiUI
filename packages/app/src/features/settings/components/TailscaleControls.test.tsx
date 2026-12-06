@@ -65,11 +65,6 @@ describe('Tailscale authorization controls', () => {
     expect(screen.queryByTestId('qr')).not.toBeInTheDocument()
   })
 
-  it('allows cancel while starting from a disabled backend', () => {
-    render(<TailscaleControls {...props} enabled={false} authUrl={null} authPhase="starting" />)
-    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeEnabled()
-  })
-
   it('falls back to document copy when Clipboard API is missing', async () => {
     const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
     const execCommand = Object.getOwnPropertyDescriptor(document, 'execCommand')

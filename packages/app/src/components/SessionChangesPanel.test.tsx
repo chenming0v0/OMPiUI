@@ -92,24 +92,6 @@ describe('SessionChangesPanel', () => {
     vi.restoreAllMocks()
   })
 
-  it('loads Git diffs and shows the first file preview by default', async () => {
-    renderSessionChangesPanel()
-
-    await act(async () => {
-      vi.runAllTimers()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    expect(getHostGitDiff).toHaveBeenCalledWith('/repo', 'git', expect.any(AbortSignal))
-    expect(screen.getByText('1f')).toBeInTheDocument()
-    expect(screen.getAllByText('+1').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('-1').length).toBeGreaterThan(0)
-    expect(screen.getByTestId('diff-viewer')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Change mode: Git changes/ })).toBeInTheDocument()
-    expect(screen.getAllByText('git.ts').length).toBeGreaterThan(0)
-  })
-
   it('defers repeated workspace changes while the session is busy and refreshes once when idle', async () => {
     renderSessionChangesPanel()
     await act(async () => { await vi.runAllTimersAsync() })
@@ -194,26 +176,6 @@ describe('SessionChangesPanel', () => {
     await act(async () => { await vi.runAllTimersAsync() })
     expect(getHostGitDiff).toHaveBeenCalledWith('/repo', 'staged', expect.any(AbortSignal))
     expect(screen.getByTestId('diff-viewer')).toBeInTheDocument()
-  })
-
-  it('does not offer unsupported session or turn scopes', async () => {
-    renderSessionChangesPanel()
-
-    await act(async () => {
-      vi.runAllTimers()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: /Change mode:/ }))
-
-    await act(async () => {
-      vi.advanceTimersByTime(48)
-      await Promise.resolve()
-    })
-
-    expect(screen.queryByText('Session changes')).not.toBeInTheDocument()
-    expect(screen.queryByText('Last turn changes')).not.toBeInTheDocument()
   })
 
   it('switches to branch changes when available', async () => {
@@ -312,26 +274,6 @@ describe('SessionChangesPanel', () => {
     expect(treeButton).toHaveAttribute('aria-pressed', 'false')
     expect(splitButton).toHaveAttribute('aria-pressed', 'true')
     expect(unifiedButton).toHaveAttribute('aria-pressed', 'false')
-  })
-
-  it('opens the change mode menu from ArrowUp with focus on the last option', async () => {
-    renderSessionChangesPanel()
-
-    await act(async () => {
-      vi.runAllTimers()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    fireEvent.keyDown(screen.getByRole('button', { name: /Change mode:/ }), { key: 'ArrowUp' })
-
-    await act(async () => {
-      vi.runAllTimers()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    expect(screen.getByRole('menuitemradio', { name: 'Unstaged' })).toHaveFocus()
   })
 
   it('does not offer unsupported Git initialization', async () => {

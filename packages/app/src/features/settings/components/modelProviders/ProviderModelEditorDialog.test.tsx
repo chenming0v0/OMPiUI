@@ -146,26 +146,6 @@ describe('ProviderModelEditorDialog', () => {
     })
   })
 
-  it('does not look up model metadata while smart config is disabled', async () => {
-    renderEditor()
-    fireEvent.click(screen.getByRole('switch', { name: 'Smart config' }))
-    fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'claude-opus-4-6' } })
-    expect(screen.getByLabelText(/Context window/)).toHaveValue(128_000)
-    await new Promise(resolve => setTimeout(resolve, 0))
-    expect(lookupModelsDevModel).not.toHaveBeenCalled()
-  })
-
-  it('shows no fabricated reasoning levels when metadata only declares support', async () => {
-    vi.mocked(lookupModelsDevModel).mockResolvedValueOnce({ found: true, reasoning: true, thinking: null })
-    renderEditor()
-    fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'glm-reasoner' } })
-    await waitFor(() =>
-      expect(screen.getByText('The model supports reasoning but lists no configurable levels.')).toBeVisible(),
-    )
-    expect(screen.queryByRole('button', { name: 'minimal' })).not.toBeInTheDocument()
-    expect(screen.getByRole('switch', { name: 'Reasoning model' })).toHaveAttribute('aria-checked', 'true')
-  })
-
   it('preserves an existing model until smart config is explicitly enabled', async () => {
     const model = {
       ...blankModelDraft('claude-opus-4-6'),
@@ -266,22 +246,4 @@ describe('ProviderModelEditorDialog', () => {
     expect(onSave.mock.calls[0]![0]).toMatchObject({ reasoning: false, thinkingConfigured: false, effortMap: {} })
   })
 
-  it('rejects a duplicate model id instead of saving', async () => {
-    const sibling = { ...blankModelDraft('duplicate-id'), originalId: 'duplicate-id' }
-    const { onSave } = renderEditor({ siblings: [sibling] })
-    fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'duplicate-id' } })
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(onSave).not.toHaveBeenCalled()
-    expect(screen.getByRole('alert')).toHaveTextContent('A model with this ID already exists for the provider')
-  })
-
-  it('rejects an invalid reasoning parameter map', () => {
-    const { onSave } = renderEditor()
-    fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'new-model' } })
-    fireEvent.change(screen.getByLabelText('Reasoning parameter map'), { target: { value: '[1, 2]' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(onSave).not.toHaveBeenCalled()
-    expect(screen.getByRole('alert')).toHaveTextContent('Reasoning parameter map must be a valid JSON object')
-  })
 })

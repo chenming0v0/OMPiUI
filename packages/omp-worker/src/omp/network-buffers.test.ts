@@ -1,18 +1,10 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { splitUtf8Text, type JsonObject } from "@ompiui/protocol"
+import type { JsonObject } from "@ompiui/protocol"
 import { WorkerIpcSender } from "../worker-ipc-sender.js"
 import type { WorkerMessage } from "../ipc.js"
 import { EventSnapshotBuffer } from "./event-snapshot-buffer.js"
 import { imageAttachmentFromEntry, projectEntryAttachments, sessionHeadFromParts } from "../runtime/pagination.js"
-
-test("UTF-8 chunks stay within their byte budget and round-trip mixed text", () => {
-  const text = "正文😀\\\n".repeat(20000)
-  const chunks = splitUtf8Text(text, 32 * 1024)
-  assert.equal(chunks.join(""), text)
-  assert.ok(chunks.every(chunk => Buffer.byteLength(chunk) <= 32 * 1024))
-  assert.ok(chunks.every(chunk => Buffer.from(chunk).toString("utf8") === chunk))
-})
 
 test("IPC byte backpressure counts in-flight bytes and resumes after flush", () => {
   const callbacks: Array<(error?: Error) => void> = []

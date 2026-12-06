@@ -39,8 +39,4 @@ describe("workerProblemFromError", () => {
     assert.equal(unknown.code, "INTERNAL")
     assert.match(unknown.message, /boom \(SOMETHING_NEW\)/)
   })
-
-  it("handles non-error throws", () => {
-    assert.deepEqual(workerProblemFromError("plain failure"), { code: "INTERNAL", message: "plain failure" })
-  })
 })

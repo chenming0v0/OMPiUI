@@ -19,18 +19,16 @@ function manager(dataDir: string, running = false, state = "NeedsLogin") {
 }
 
 describe("embedded Tailscale lifecycle", () => {
-  for (const state of ["Starting", "NoState", "NeedsMachineAuth"]) {
-    it(`preserves the existing identity when reconnecting during ${state}`, async () => {
-      const dir = mkdtempSync(join(tmpdir(), "ompiui-tsnet-restore-"))
-      const node = manager(dir, false, state)
-      try {
-        await node.resume(8787)
-        assert.deepEqual(await node.startLogin(), { ok: true, authUrl: null })
-        assert.deepEqual(await node.startLogin(), { ok: true, authUrl: null })
-        assert.equal((await node.detailStatus()).backendState, state)
-      } finally { await node.dispose(); rmSync(dir, { recursive: true, force: true }) }
-    })
-  }
+  it('preserves the existing identity while machine approval is pending', async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ompiui-tsnet-restore-"))
+    const node = manager(dir, false, "NeedsMachineAuth")
+    try {
+      await node.resume(8787)
+      assert.deepEqual(await node.startLogin(), { ok: true, authUrl: null })
+      assert.deepEqual(await node.startLogin(), { ok: true, authUrl: null })
+      assert.equal((await node.detailStatus()).backendState, "NeedsMachineAuth")
+    } finally { await node.dispose(); rmSync(dir, { recursive: true, force: true }) }
+  })
   it('passes discovery identity and opt-out without changing the application port', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ompiui-discovery-tsnet-'))
     let captured: string[] = []

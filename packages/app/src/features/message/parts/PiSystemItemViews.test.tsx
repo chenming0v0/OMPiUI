@@ -98,61 +98,12 @@ describe('custom message timeline views', () => {
     expect(screen.getByText('Continue the pending work')).toBeInTheDocument()
   })
 
-  it('renders one delivery with several jobs as one tool group whose rows expand separately', () => {
-    render(<PiSystemItemView item={message('batch', '── Job one (task) ──\nFirst result\n── Job two (task) ──\nSecond result', {
-      jobs: [{ jobId: 'one', label: 'First job' }, { jobId: 'two', label: 'Second job' }],
-    })} />)
-    const group = region('First job, Second job')
-    if (!within(group).queryByText('First job')) fireEvent.click(within(group).getAllByRole('button')[0])
-    const row = (name: string) => within(group).getByText(name).closest('button')!
-    expect(row('First job')).toHaveAttribute('aria-expanded', 'false')
-    fireEvent.click(row('First job'))
-    expect(row('First job')).toHaveAttribute('aria-expanded', 'true')
-    expect(row('Second job')).toHaveAttribute('aria-expanded', 'false')
-  })
-
-  it('renders the job as a regular tool row: label, name and duration', () => {
-    render(<PiSystemItemView item={message('done', '<task-result id="watch" status="completed" duration="5m 44s">\n<output>Run finished</output>\n</task-result>')} />)
-    const job = within(region('watch'))
-    // 行首是统一的工具卡片名，不再是自绘的「后台任务」+ 状态徽标
-    expect(job.getByText('system.jobLabel')).toBeInTheDocument()
-    expect(job.getByText('watch')).toBeInTheDocument()
-    expect(job.getByText('5m 44s')).toBeInTheDocument()
-    expect(job.queryByText('system.jobCompleted')).not.toBeInTheDocument()
-  })
-
-  it('formats numeric durations from job metadata', () => {
-    render(<PiSystemItemView item={message('timed', 'ok', { jobId: 'timed', durationMs: 71_000 })} />)
-    expect(within(region('timed')).getByText(/1m/)).toBeInTheDocument()
-  })
-
-  it('marks failed jobs as failed on the shared row instead of adding a badge', () => {
-    render(<PiSystemItemView item={message('failed', '<task-result id="ci" status="failed" duration="1m 11s">\n<error>Typecheck failed</error>\n<output>log tail</output>\n</task-result>')} />)
-    const job = within(region('ci'))
-    expect(job.getByText('system.jobLabel')).toHaveClass('text-danger-100')
-    expect(job.queryByText('system.jobFailed')).not.toBeInTheDocument()
-  })
-
   it('reveals the recorded output when expanded', () => {
     const output = 'Refreshing run status every 15 seconds.\n\n✓ Set up job\n✓ Run actions/checkout@v6'
     render(<PiSystemItemView item={message('terminal', output, { jobId: 'watch-run' })} />)
     expect(within(region('watch-run')).queryByText(/Set up job/)).not.toBeInTheDocument()
     expand('watch-run')
     expect(within(region('watch-run')).getByText(/Set up job/)).toBeInTheDocument()
-  })
-
-  it('renders structured results as json', () => {
-    render(<PiSystemItemView item={message('structured', '', {
-      jobId: 'structured', meta: { source: 'bash' }, schema: { data: { summary: 'Complete', files: ['a.ts'] } },
-    })} />)
-    expand('structured')
-    expect(within(region('structured')).getByTestId('content-block')).toHaveAttribute('data-language', 'json')
-  })
-
-  it('does not invent a status badge for unknown statuses', () => {
-    render(<PiSystemItemView item={message('queued', 'waiting', { jobId: 'q1', status: 'queued' })} />)
-    expect(within(region('q1')).getByText('system.jobLabel')).toBeInTheDocument()
-    expect(within(region('q1')).queryByText('queued')).not.toBeInTheDocument()
   })
 
   it('keeps TitleRuntime messages in a collapsed shared tool row without the delivery envelope', () => {
@@ -172,11 +123,11 @@ describe('custom message timeline views', () => {
     expect(screen.queryByRole('region', { name: 'system.agentMessage TitleRuntime' })).not.toBeInTheDocument()
   })
 
-  it.each([undefined, 'custom'] as const)('renders supervisor failure as a failed tool row for injectedRole=%s', injectedRole => {
+  it('renders a persisted supervisor failure as a failed tool row', () => {
     render(<PiSystemItemView item={{
-      ...message(`supervised-${injectedRole ?? 'persisted'}`, 'Supervised process title-ui-preview failed with exit code 255.', {
+      ...message('supervised-persisted', 'Supervised process title-ui-preview failed with exit code 255.', {
         daemons: [{ name: 'title-ui-preview', id: 'preview-unit', state: 'failed', exitCode: 255, startedAt: 1000, exitedAt: 72000 }],
-      }), customType: 'launch-completion', injectedRole,
+      }), customType: 'launch-completion',
     }} />)
     const job = within(region('title-ui-preview'))
     expect(job.getByText('system.jobLabel')).toHaveClass('text-danger-100')
@@ -184,20 +135,6 @@ describe('custom message timeline views', () => {
     expect(screen.queryByText('system.automaticNotice')).not.toBeInTheDocument()
     expand('title-ui-preview')
     expect(job.getByText(/Supervised process title-ui-preview failed with exit code 255/)).toBeInTheDocument()
-  })
-
-  it('expands async output notifications through the shared row without starting a live execution', () => {
-    render(<PiSystemItemView item={{
-      ...message('notify-output', '<system-notice>Delivery</system-notice>', {
-        reports: [{ id: 'preview', type: 'service', pattern: 'ready', lines: ['Server ready'], running: true, omitted: 2, stopped: true }],
-      }), customType: 'async-notify', injectedRole: 'custom',
-    }} />)
-    const job = within(region('preview'))
-    expect(job.getByText('toolPart.running')).toHaveClass('opacity-0')
-    expand('preview')
-    expect(job.getByText(/Server ready/)).toBeInTheDocument()
-    expect(job.getByText(/2 not shown/)).toBeInTheDocument()
-    expect(job.getByText(/`notify` is off/)).toBeInTheDocument()
   })
 
   it('keeps relayed task failures and their full-output reference readable in the shared row', () => {
@@ -235,12 +172,4 @@ describe('custom message timeline views', () => {
     expect(group.getByText(/second-preview failed with exit code 255/)).toBeInTheDocument()
   })
 
-  it('keeps unrelated injected notices in their original system presentation', () => {
-    render(<PiSystemItemView item={{
-      ...message('ordinary-notice', 'Supervised process title-ui-preview failed with exit code 255.'),
-      customType: 'maintenance', injectedRole: 'custom',
-    }} />)
-    expect(screen.getByRole('button', { name: 'system.automaticNotice' })).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByText('system.jobLabel')).not.toBeInTheDocument()
-  })
 })

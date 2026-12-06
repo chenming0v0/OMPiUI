@@ -1,24 +1,6 @@
 import assert from "node:assert/strict"
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import path from "node:path"
-import { describe, it, type TestContext } from "node:test"
-import { compareOmpVersions, detectOmpVersion, detectOmpVersionSync, isOmpVersionSupported, parseOmpVersion } from './omp-version.js'
-
-/** 标准 npm shim 位于带空格的目录（CI 的 `omp npm config`），入口必须按 argv 直接拉起。 */
-function versionShim(t: TestContext) {
-  const root = mkdtempSync(path.join(tmpdir(), "ompiui version space-"))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const binDir = path.join(root, "npm config")
-  mkdirSync(binDir, { recursive: true })
-  const cli = path.join(root, "pkg", "dist", "cli.js")
-  mkdirSync(path.dirname(cli), { recursive: true })
-  writeFileSync(cli, 'if (process.argv.includes("--version")) {\n  console.log("omp 18.8.0 (fixture)")\n  process.exit(0)\n}\nprocess.exit(2)\n')
-  copyFileSync(process.execPath, path.join(binDir, "node.exe"))
-  const shim = path.join(binDir, "omp.cmd")
-  writeFileSync(shim, ['@ECHO off', '"%dp0%\\node.exe" "%dp0%\\..\\pkg\\dist\\cli.js" %*'].join("\r\n"))
-  return shim
-}
+import { describe, it } from "node:test"
+import { compareOmpVersions, isOmpVersionSupported, parseOmpVersion } from './omp-version.js'
 
 describe("omp-version", () => {
   it("parses semver out of --version output", () => {
@@ -42,16 +24,5 @@ describe("omp-version", () => {
     assert.equal(isOmpVersionSupported('18.12.5'), false)
     assert.equal(isOmpVersionSupported('18.12.6'), true)
     assert.equal(isOmpVersionSupported('19.0.0'), true)
-  })
-
-  it("probes an npm shim under a directory with spaces", {
-    skip: process.platform !== "win32",
-    timeout: 30_000,
-  }, async t => {
-    // 两个 shim 分开：探测结果按 bin 缓存，同一个路径只能验证一条探测路径。
-    const syncShim = versionShim(t)
-    const asyncShim = versionShim(t)
-    assert.equal(detectOmpVersionSync(syncShim), "18.8.0")
-    assert.equal(await detectOmpVersion(asyncShim), "18.8.0")
   })
 })

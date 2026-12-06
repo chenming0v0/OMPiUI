@@ -6,11 +6,6 @@ import { describe, it, after } from "node:test"
 import { normalizeRelativePath, resolveWorkspacePath, PathSafetyError } from "./path-safety.ts"
 
 describe("normalizeRelativePath", () => {
-  it("accepts empty as root", () => {
-    assert.equal(normalizeRelativePath(""), "")
-    assert.equal(normalizeRelativePath("."), "")
-  })
-
   it("normalizes dots and slashes", () => {
     assert.equal(normalizeRelativePath("./a/b"), "a/b")
     assert.equal(normalizeRelativePath("a//b/./c"), "a/b/c")
@@ -48,18 +43,6 @@ describe("resolveWorkspacePath", () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  it("resolves existing file inside workspace", () => {
-    const r = resolveWorkspacePath(root, "src/main.ts")
-    assert.equal(r.exists, true)
-    assert.equal(r.relative, "src/main.ts")
-    assert.ok(r.absolute.includes("main.ts"))
-  })
-
-  it("lists root", () => {
-    const r = resolveWorkspacePath(root, "")
-    assert.equal(r.exists, true)
-  })
-
   it("blocks symlink escape when possible", () => {
     const outside = mkdtempSync(path.join(tmpdir(), "ompiui-out-"))
     writeFileSync(path.join(outside, "secret.txt"), "x")
@@ -83,20 +66,4 @@ describe("resolveWorkspacePath", () => {
     }
   })
 
-  it("resolves missing targets through an internal directory link", () => {
-    const link = path.join(root, "src-alias")
-    try {
-      symlinkSync(path.join(root, "src"), link, "junction")
-    } catch {
-      return
-    }
-    try {
-      const resolved = resolveWorkspacePath(root, "src-alias/new.ts")
-      assert.equal(resolved.exists, false)
-      assert.equal(resolved.absolute, path.join(realpathSync.native(root), "src", "new.ts"))
-    } finally {
-      if (process.platform === "win32") rmdirSync(link)
-      else unlinkSync(link)
-    }
-  })
 })

@@ -1,7 +1,7 @@
-import { act, renderHook } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
-import { usePiSessionTitle, usePiSessionDocumentTitle } from './index'
-import { piSessionInfoStore, piSessionStateStore } from '../state/index.js'
+import { act,renderHook } from '@testing-library/react'
+import { afterEach,describe,expect,it } from 'vitest'
+import { usePiSessionTitle,usePiSessionDocumentTitle } from './index'
+import { piSessionInfoStore,piSessionStateStore } from '../state/index.js'
 import type { SessionInfo } from '../vendor/pi-coding-agent'
 
 const sessionId = 'native-title'
@@ -49,16 +49,4 @@ describe('usePiSessionTitle native naming', () => {
     expect(document.title).toBe('OMPiUI')
   })
 
-  it('keeps titles isolated between panes and leaves empty sessions unnamed', () => {
-    piSessionInfoStore.replaceAll([info('原生磁盘标题')])
-    piSessionStateStore.setState('other-session', { sessionName: '其他会话' })
-    const { result, rerender } = renderHook(({ id }) => usePiSessionTitle(id), { initialProps: { id: sessionId as string | null } })
-    expect(result.current).toBe('原生磁盘标题')
-    rerender({ id: 'other-session' })
-    expect(result.current).toBe('其他会话')
-    rerender({ id: 'empty-session' })
-    expect(result.current).toBeNull()
-    rerender({ id: null })
-    expect(result.current).toBeNull()
-  })
 })

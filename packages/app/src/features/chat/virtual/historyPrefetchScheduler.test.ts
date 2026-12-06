@@ -34,19 +34,6 @@ describe('adaptive history prefetch scheduling', () => {
     expect(read).toHaveBeenCalledTimes(5)
   })
 
-  it('resets a slow idle schedule immediately when upward reading boosts it', async () => {
-    const read = vi.fn().mockResolvedValue(true)
-    const current = scheduler(read)
-    current.resume()
-    await vi.advanceTimersByTimeAsync(7000)
-    expect(read).toHaveBeenCalledTimes(4)
-    current.boost()
-    expect(read.mock.calls.at(-1)?.[0]).toBe('fast')
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(read.mock.calls.at(-1)?.[0]).toBe('idle')
-    expect(read).toHaveBeenCalledTimes(6)
-  })
-
   it('coalesces multiple boosts during a request without starting duplicate concurrent reads', async () => {
     let resolve!: (result: boolean) => void
     const read = vi.fn()

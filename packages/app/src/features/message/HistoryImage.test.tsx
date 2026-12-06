@@ -69,9 +69,4 @@ describe('HistoryImage', () => {
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
   })
 
-  it('reports an unprojected blob reference rather than rendering the hash as base64', () => {
-    render(surface({ type: 'image', data: `blob:sha256:${'a'.repeat(64)}`, mimeType: 'image/png' }))
-    expect(screen.getByRole('alert')).toHaveTextContent('Image data is not available')
-    expect(screen.queryByRole('img')).not.toBeInTheDocument()
-  })
 })

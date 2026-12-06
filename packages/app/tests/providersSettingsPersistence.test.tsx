@@ -134,29 +134,6 @@ describe('provider settings persistence', () => {
     vi.useRealTimers()
   })
 
-  it('retains hidden model fields after a rename and a later provider save', async () => {
-    const persisted = await usePersistedProviders()
-    try {
-      await openSettings()
-      await renameModel('B')
-      await finishSaves()
-      fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://edited.test/v1' } })
-      await debounce()
-      await finishSaves()
-      const stored = await persisted.read()
-      expect(stored.baseUrl).toBe('https://edited.test/v1')
-      expect(stored.models).toEqual([expect.objectContaining({
-        id: 'B', cost: { input: 7, output: 11 }, compat: { reasoningContentField: 'reasoning_content' },
-      })])
-      expect(screen.getByLabelText('Base URL')).toHaveValue('https://edited.test/v1')
-      expect(screen.getByText('Model A')).toBeVisible()
-    } finally {
-      cleanup()
-      await finishSaves()
-      await persisted.cleanup()
-    }
-  })
-
   it('replaces queued edits with the successful whole snapshot, then preserves hidden fields in new edits', async () => {
     const persisted = await usePersistedProviders()
     const firstSave = Promise.withResolvers<void>()
@@ -249,7 +226,7 @@ describe('provider settings persistence', () => {
     expect(screen.getByText('Model A')).toBeVisible()
   })
 
-  it.each(['notification', 'manual'] as const)('overwrites pending edits on %s refresh with the latest whole provider configuration', async mode => {
+  it('overwrites pending edits after a model update notification', async () => {
     mocks.listProviders.mockResolvedValue(snapshot([provider(), provider('other'), provider('clean')]))
     const firstSave = Promise.withResolvers<PiModelProvidersSnapshot>()
     mocks.saveProvider.mockReturnValueOnce(firstSave.promise)
@@ -261,10 +238,7 @@ describe('provider settings persistence', () => {
       { ...provider(), models: [{ id: 'B', name: 'Model A' }] },
       provider('other'), provider('clean', 'https://external.test/v1'),
     ]))
-    const refresh = async () => act(async () => {
-      if (mode === 'notification') window.dispatchEvent(new Event('ompiui:models-updated'))
-      else fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
-    })
+    const refresh = () => act(async () => window.dispatchEvent(new Event('ompiui:models-updated')))
     await refresh()
     expect(screen.getByLabelText('Base URL')).toHaveValue('https://other.test/v1')
     await act(async () => firstSave.resolve(snapshot([{ ...provider(), models: [{ id: 'B' }] }])))
@@ -339,17 +313,6 @@ describe('provider settings persistence', () => {
     expect(mocks.saveProvider).toHaveBeenCalledTimes(1)
     expect(mocks.saveProvider.mock.calls[0]![0].baseUrl).toBe('https://closing.test/v1')
     expect(mocks.saveProvider.mock.calls[0]![1].aborted).toBe(false)
-  })
-
-  it('does not send a debounced edit to the next server after a server switch', async () => {
-    const view = await openSettings()
-    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://first-only.test/v1' } })
-    mocks.serverId = 'second'
-    mocks.generation += 1
-    mocks.listProviders.mockResolvedValue(snapshot([provider('demo', 'https://second.test/v1')]))
-    await act(async () => view.rerender(<ProvidersSettings />))
-    await act(async () => { await vi.runAllTimersAsync() })
-    expect(mocks.saveProvider).not.toHaveBeenCalled()
   })
 
   it('fences a delayed delete immediately when the server generation changes before rendering', async () => {

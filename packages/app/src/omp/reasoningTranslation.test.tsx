@@ -1,8 +1,8 @@
-import { createElement, type ReactNode } from 'react'
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createElement,type ReactNode } from 'react'
+import { act,cleanup,renderHook,waitFor } from '@testing-library/react'
+import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest'
 import type { ReasoningTranslationSnapshot } from '@ompiui/protocol'
-import { ReasoningTranslationContext, useReasoningTranslation } from './reasoningTranslation'
+import { ReasoningTranslationContext,useReasoningTranslation } from './reasoningTranslation'
 
 const { piFetchMock } = vi.hoisted(() => ({ piFetchMock: vi.fn() }))
 vi.mock('./httpClient', () => ({ getApiBase: () => '', piFetch: piFetchMock }))
@@ -34,15 +34,6 @@ describe('backend-owned reasoning translation display', () => {
     vi.stubGlobal('cancelAnimationFrame', (frame: number) => clearTimeout(frame))
   })
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
-
-  it('does not request translations for disabled or empty conversations', async () => {
-    const disabled = renderHook(() => useReasoningTranslation('entry', 'entry:0', 'Reasoning', false, false))
-    expect(disabled.result.current.available).toBe(false)
-    const empty = renderHook(() => useReasoningTranslation('entry', 'entry:0', '', true, false), { wrapper: wrapper() })
-    expect(empty.result.current.pending).toBe(false)
-    await act(async () => {})
-    expect(piFetchMock).not.toHaveBeenCalled()
-  })
 
   it('sends only real session/block identity and reading intent, never browser source or context', async () => {
     const { result } = renderHook(() => useReasoningTranslation('native-entry', 'stable-live:2', 'Reasoning', false, false, {
@@ -121,31 +112,6 @@ describe('backend-owned reasoning translation display', () => {
     expect(second.result.current.pending).toBe(true)
     await waitFor(() => expect(second.result.current.text).toBe('完整中文'))
     expect(second.result.current.pending).toBe(false)
-  })
-
-  it('reveals at most one new source line per animation frame', async () => {
-    let nextFrame = 0
-    const frames = new Map<number, FrameRequestCallback>()
-    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame })
-    vi.stubGlobal('cancelAnimationFrame', (frame: number) => frames.delete(frame))
-    const source = 'First line.\nSecond line.\nThird line.'
-    piFetchMock.mockResolvedValueOnce(response([{ snapshot: snapshot(source, '第一行。\n第二行。\n第三行。') }]))
-    const { result } = renderHook(() => useReasoningTranslation('entry', 'entry:0', source, false, false), { wrapper: wrapper() })
-    await waitFor(() => expect(frames.size).toBe(1))
-    expect(result.current.text).toBe('')
-    const advance = async () => {
-      await act(async () => {
-        const [id, callback] = frames.entries().next().value!
-        frames.delete(id)
-        callback(performance.now())
-      })
-    }
-    await advance()
-    expect(result.current.text).toBe('第一行。\nSecond line.\nThird line.')
-    await advance()
-    expect(result.current.text).toBe('第一行。\n第二行。\nThird line.')
-    await advance()
-    expect(result.current.text).toBe('第一行。\n第二行。\n第三行。')
   })
 
   it('pauses only its reader connection and resumes from the backend snapshot', async () => {

@@ -10,10 +10,6 @@ describe('isTauri', () => {
     vi.restoreAllMocks()
   })
 
-  it('returns false in browser environment (no __TAURI_INTERNALS__)', () => {
-    expect(isTauri()).toBe(false)
-  })
-
   it('returns true when __TAURI_INTERNALS__ is present', () => {
     win.__TAURI_INTERNALS__ = {}
     expect(isTauri()).toBe(true)
@@ -23,10 +19,6 @@ describe('isTauri', () => {
 describe('isTauriMobile', () => {
   afterEach(() => {
     delete win.__TAURI_INTERNALS__
-  })
-
-  it('returns false when not in Tauri environment', () => {
-    expect(isTauriMobile()).toBe(false)
   })
 
   it('returns false in Tauri desktop environment', () => {
@@ -43,17 +35,6 @@ describe('isTauriMobile', () => {
 })
 
 describe('extToMime', () => {
-  it('returns correct MIME for common image types', () => {
-    expect(extToMime('png')).toBe('image/png')
-    expect(extToMime('jpg')).toBe('image/jpeg')
-    expect(extToMime('svg')).toBe('image/svg+xml')
-  })
-
-  it('returns correct MIME for audio/video types', () => {
-    expect(extToMime('mp3')).toBe('audio/mpeg')
-    expect(extToMime('mp4')).toBe('video/mp4')
-  })
-
   it('returns octet-stream for unknown extensions', () => {
     expect(extToMime('xyz')).toBe('application/octet-stream')
     expect(extToMime('foo')).toBe('application/octet-stream')

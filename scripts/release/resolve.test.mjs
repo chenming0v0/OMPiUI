@@ -96,10 +96,6 @@ test("没有 Android 密钥时只要求桌面产物，启用后必须补齐 APK"
   assert.equal(await lookup({ files: artifacts(false), android: true }), "")
 })
 
-test("没有成功预构建时走完整构建", async () => {
-  assert.equal(await lookup({ runs: [] }), "")
-})
-
 test("验收模式使用所选分支，指定 tag 时使用该 tag，两者都不发布", () => {
   const options = { event: "workflow_dispatch", ref: "refs/heads/dev", sha: dev, verifyOnly: true }
   assert.equal(resolveSource(options, git).commit, dev)

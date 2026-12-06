@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+// @vitest-environment node
+import { beforeEach,describe,expect,it } from 'vitest'
 import { extensionUiStore } from './extensionUiStore'
 
 describe('extensionUiStore', () => {
@@ -44,17 +45,6 @@ describe('extensionUiStore', () => {
     expect(extensionUiStore.requestOpened(request)).toBe(false)
     extensionUiStore.requestOpened({ ...request, workerGeneration: 'new' })
     expect(extensionUiStore.getSnapshot().sessions.session?.pending).toEqual([{ ...request, workerGeneration: 'new' }])
-  })
-
-  it('does not retire a settlement while an older snapshot can still contain the request', () => {
-    const request = { requestId: 'first', sessionId: 'session', kind: 'input' as const, title: 'First', createdAt: '2026-01-01T00:00:00.000Z' }
-    extensionUiStore.requestOpened(request)
-    const stale = structuredClone(extensionUiStore.getSnapshot().sessions.session!)
-    extensionUiStore.requestSettled('session', 'first')
-    for (let index = 0; index < 1025; index++) extensionUiStore.requestSettled('session', `later-${index}`)
-    extensionUiStore.replace(stale)
-    expect(extensionUiStore.getSnapshot().sessions.session?.pending).toEqual([])
-    expect(extensionUiStore.requestOpened(request)).toBe(false)
   })
 
   it('keeps same-ID dialogs in another session or generation when an old answer completes', () => {

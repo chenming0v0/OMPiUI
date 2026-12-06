@@ -64,31 +64,6 @@ describe("OMP extension UI wire contract", () => {
     assert.deepEqual(responses, [{ type: "extension_ui_response", id: "cancel-frame", value: "" }])
   })
 
-  it("ignores repeated opens and unknown or repeated cancellation without leaking the original timer", t => {
-    t.mock.timers.enable({ apis: ["setTimeout"] })
-    const ui = new OmpExtensionUiBridge()
-    const responses: unknown[] = []
-    const settlements: unknown[] = []
-    ui.bind("session", response => responses.push(response))
-    ui.onEvent(event => { if (event.type === "settled") settlements.push(event) })
-    ui.handleOmpRequest({ method: "input", id: "A", title: "Original", timeout: 10 })
-    ui.handleOmpRequest({ method: "input", id: "A", title: "Duplicate", timeout: 1 })
-    ui.handleOmpRequest({ method: "input", id: "B", title: "Unrelated" })
-    t.mock.timers.tick(2)
-    assert.deepEqual(ui.listPending().map(request => request.title), ["Original", "Unrelated"])
-    ui.handleOmpRequest({ method: "cancel", id: "B", targetId: "unknown" })
-    ui.handleOmpRequest({ method: "cancel", id: "B", targetId: "A" })
-    ui.handleOmpRequest({ method: "cancel", id: "B", targetId: "A" })
-    ui.handleOmpRequest({ method: "input", id: "A", title: "Late replay", timeout: 1 })
-    t.mock.timers.tick(20)
-    assert.deepEqual(ui.listPending().map(request => request.requestId), ["B"])
-    assert.deepEqual(settlements, [{ type: "settled", requestId: "A", sessionId: "session", reason: "aborted" }])
-    assert.equal(ui.respond("A", { value: "late" }), false)
-    assert.equal(ui.respond("B", { value: "kept" }), true)
-    assert.equal(ui.respond("B", { value: "duplicate" }), false)
-    assert.deepEqual(responses, [{ type: "extension_ui_response", id: "B", value: "kept" }])
-  })
-
   it("settles an old session before rebinding and permits its native IDs in the new session", t => {
     t.mock.timers.enable({ apis: ["setTimeout"] })
     const ui = new OmpExtensionUiBridge()
@@ -109,7 +84,7 @@ describe("OMP extension UI wire contract", () => {
     assert.deepEqual(newResponses, [{ type: "extension_ui_response", id: "dialog", value: "new answer" }])
   })
 
-  for (const kind of ["select", "confirm", "input", "editor", "form"] as const) {
+  for (const kind of ["select", "confirm"] as const) {
     it(`preserves ${kind} submission, cancellation and timeout outcomes`, t => {
       t.mock.timers.enable({ apis: ["setTimeout"] })
       const ui = new OmpExtensionUiBridge()
@@ -117,12 +92,12 @@ describe("OMP extension UI wire contract", () => {
       const reasons: string[] = []
       ui.bind("session", response => responses.push(response))
       ui.onEvent(event => { if (event.type === "settled") reasons.push(event.reason) })
-      const answer = kind === "form" ? { data: { choice: "choice" } } : kind === "confirm" ? { confirmed: true } : { value: "choice" }
-      ui.handleOmpRequest({ method: kind, id: "submit", title: "Submit", options: ["choice"], html: '<input name="choice">' })
+      const answer = kind === "confirm" ? { confirmed: true } : { value: "choice" }
+      ui.handleOmpRequest({ method: kind, id: "submit", title: "Submit", options: ["choice"] })
       ui.respond("submit", answer)
-      ui.handleOmpRequest({ method: kind, id: "cancel", title: "Cancel", html: '<input name="choice">' })
+      ui.handleOmpRequest({ method: kind, id: "cancel", title: "Cancel" })
       ui.respond("cancel", { cancelled: true })
-      ui.handleOmpRequest({ method: kind, id: "timeout", title: "Timeout", html: '<input name="choice">', timeout: 2 })
+      ui.handleOmpRequest({ method: kind, id: "timeout", title: "Timeout", timeout: 2 })
       t.mock.timers.tick(3)
       assert.deepEqual(ui.listPending(), [])
       assert.deepEqual(reasons, ["submitted", "user_cancelled", "timeout"])

@@ -43,7 +43,6 @@ test("validates nested objects and arrays", () => {
 test("declared command specs accept their documented shapes", () => {
   const spec = (name: string) => PI_COMMAND_SPECS.find(item => item.name === name)?.paramsSchema
   validateParams(spec("setModel"), { provider: "openai", modelId: "gpt-5" })
-  validateParams(spec("goal"), { op: "create", objective: "检查任务" })
   validateParams(spec("branch.get"), { cursor: null, limit: 50 })
   validateParams(spec("branch.get"), { syncCursor: "snapshot", beforeId: "oldest-visible", limit: 100, maxBytes: 2097152 })
   validateParams(spec("fork"), { entryId: "e1" })

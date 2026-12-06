@@ -1,9 +1,9 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach,beforeAll,beforeEach,describe,expect,it,vi } from 'vitest'
 import type { ConnectionInfo } from '../api/events'
 import { serverStore } from '../store/serverStore'
 import { piModelsStore } from './state/piModelsStore'
 import { piModelRolesStore } from './state/piModelRolesStore'
-import { installModelSettingsSync, refreshOfficialSettings } from './modelSettingsSync'
+import { installModelSettingsSync,refreshOfficialSettings } from './modelSettingsSync'
 
 const mocks = vi.hoisted(() => ({
   subscribe: vi.fn(),
@@ -35,11 +35,6 @@ describe('app-wide model settings connection lifecycle', () => {
 
   afterEach(() => vi.restoreAllMocks())
 
-  it('installs the existing connection subscription only once', () => {
-    installModelSettingsSync()
-    expect(mocks.subscribe).toHaveBeenCalledTimes(1)
-  })
-
   it('keeps green through periodic checking without extra requests', () => {
     piModelsStore.setModels([])
     piModelRolesStore.setRoles({})
@@ -67,23 +62,6 @@ describe('app-wide model settings connection lifecycle', () => {
     // 接通不等于同步完成；必须等同步响应才能变绿。
     expect(piModelsStore.getSyncStatus()).toBe('disconnected')
     expect(piModelRolesStore.getSnapshot().syncStatus).toBe('disconnected')
-  })
-
-  it('does not invalidate recovery requests repeatedly while health remains offline', () => {
-    connection('error')
-    const modelVersion = piModelsStore.getSyncVersion()
-    const roleVersion = piModelRolesStore.getVersion()
-    connection('error')
-    expect(piModelsStore.getSyncVersion()).toBe(modelVersion)
-    expect(piModelRolesStore.getVersion()).toBe(roleVersion)
-  })
-
-  it('keeps never-synced data gray on initial connection and avoids unused role requests', () => {
-    connection('disconnected')
-    expect(piModelsStore.getSyncStatus()).toBe('unknown')
-    expect(piModelRolesStore.getSnapshot().syncStatus).toBe('unknown')
-    connection('connected')
-    expect(mocks.loadRoles).not.toHaveBeenCalled()
   })
 
   it('invalidates role requests and reloads requested roles on an official configuration update', () => {

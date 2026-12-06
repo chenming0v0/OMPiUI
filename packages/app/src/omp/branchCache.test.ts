@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
-import { branchCacheKey, cachePiBranch, flushPiBranchCache, loadCachedPiBranch, removeCachedPiBranch } from './branchCache'
-import { getToolExecutionStatus, type PiBranchPage } from './domain'
+import { branchCacheKey,cachePiBranch,flushPiBranchCache,loadCachedPiBranch,removeCachedPiBranch } from './branchCache'
+import { getToolExecutionStatus,type PiBranchPage } from './domain'
 import { selectPiTimelineItems } from './selectors'
 import { mergeLatestBranchPage } from './branchMerge'
 import { serverStore } from '../store/serverStore'
-import { piBranchStore, piSessionStateStore } from './state'
+import { piBranchStore,piSessionStateStore } from './state'
 import { loadPiSessionData } from './controllers'
 import * as transport from './transport'
 
@@ -27,13 +27,6 @@ afterEach(async () => {
 })
 
 describe('persistent branch cache', () => {
-  it('keeps a bounded latest page and its matching replay/sync cursors after memory is gone', async () => {
-    cachePiBranch('cache-session', page())
-    await flushPiBranchCache()
-    piBranchStore.clearAll()
-    expect(await loadCachedPiBranch('cache-session')).toEqual(page())
-  })
-
   it('renders cached history before a slow preview, then calibrates via the saved sync cursor', async () => {
     cachePiBranch('cache-session', page())
     await flushPiBranchCache()

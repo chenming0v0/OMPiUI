@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import type { FaultNotice } from '@ompiui/protocol'
 import { FaultMonitor } from './monitor'

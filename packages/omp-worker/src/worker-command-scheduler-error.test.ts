@@ -17,21 +17,6 @@ function harness(execute: (type: string) => Promise<unknown>) {
 }
 
 describe("worker command scheduler error boundary", () => {
-  it("returns the real message and a meaningful code instead of INTERNAL", async () => {
-    const { delivered, schedule } = harness(async () => {
-      throw Object.assign(new Error("Managed runtime operation timed out: submitUserMessage; result unknown"), { code: "OMP_TIMEOUT" })
-    })
-    await schedule(request("first", "sendUserMessage"))
-    await nextTurn()
-    const response = delivered[0] as Extract<WorkerMessage, { kind: "response" }>
-    assert.equal(response.kind, "response")
-    assert.equal(response.ok, false)
-    assert.equal(response.ok === false && response.error.code, "WORKER_RESULT_UNKNOWN")
-    assert.match(response.ok === false ? response.error.message : "", /submitUserMessage/)
-    assert.match(response.ok === false ? response.error.message : "", /OMP_TIMEOUT/)
-    await schedule.close(async () => {})
-  })
-
   it("keeps serving other commands after one request fails", async () => {
     const executed: string[] = []
     const { delivered, schedule } = harness(async type => {

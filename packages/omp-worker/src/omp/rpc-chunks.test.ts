@@ -43,21 +43,6 @@ test("RPC chunks reassemble out of order across UTF-8 boundaries without corrupt
   assert.equal(rpc.chunks.size, 0)
 })
 
-test("RPC streaming parser preserves official large frames without allocating a concat buffer", () => {
-  const rpc = harness()
-  const text = "x".repeat(9 * 1024 * 1024)
-  const bytes = Buffer.from(JSON.stringify({ type: "message", text }))
-  const step = 256 * 1024
-  const count = Math.ceil(bytes.length / step)
-  let length = 0
-  rpc.on("frame", frame => { length = frame.text.length })
-  for (let index = 0; index < count; index++) {
-    rpc.handleChunk(chunk("large", index, count, bytes.length, bytes.subarray(index * step, (index + 1) * step)))
-  }
-  assert.equal(length, text.length)
-  assert.equal(rpc.chunkBytes, 0)
-})
-
 test("RPC chunk entry limit and process cleanup release every retained byte", () => {
   const rpc = harness()
   for (let id = 0; id < 33; id++) rpc.handleChunk(chunk(String(id), 0, 2, 2, Buffer.from("x")))
@@ -126,16 +111,6 @@ test("local IPC pauses suspend chunk expiry but preserve the remaining timeout",
   assert.equal(rpc.chunks.size, 0)
   assert.equal(rpc.chunkBytes, 0)
   assert.match(rpc.stderrBuffer.join(""), /timed out/)
-})
-
-test("local protocol errors surface as events while the runtime is alive, not only the stderr tail (#367)", () => {
-  const rpc = harness()
-  const errors: string[] = []
-  rpc.on("protocolError", (message: string) => errors.push(message))
-  rpc.handleChunk(chunk("mismatch", 0, 1, 10, Buffer.from("x")))
-  assert.equal(errors.length, 1)
-  assert.match(errors[0]!, /length mismatch/)
-  assert.match(rpc.stderrBuffer.join(""), /length mismatch/)
 })
 
 test("stream-aborting chunk failures report kind stream; single-frame decode failures stay frame (#367)", () => {

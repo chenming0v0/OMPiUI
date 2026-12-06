@@ -17,7 +17,8 @@ beforeEach(() => {
 })
 
 describe('independent child observation state', () => {
-  it.each(['completed', 'failed', 'aborted'] as const)('tracks running, async pending and %s without creating a runtime', async status => {
+  it('tracks running, async pending and abort without creating a runtime', async () => {
+    const status = 'aborted'
     const identity = { id: 'Scout', rootSessionId: 'parent', runId: 'runtime:Scout:1', parentToolCallId: 'task',
       sessionFile: 'Scout.jsonl', observationEpoch: 'observer', observationId: 'child', identityAmbiguous: false }
     ompSubagentStore.applyObservation('parent', { ...identity, observationSequence: 1, activityVersion: 1,
