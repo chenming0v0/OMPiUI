@@ -89,7 +89,7 @@ const dockKind = new URLSearchParams(location.search).get('dock')
 const dockCases = {
   ask: { kind: 'ask', questions: richQuestions.slice(1, 2) },
   form: { kind: 'form', html: realHtml },
-  select: { kind: 'select', options: ['预览', '稳定'], optionDetails: [{ description: '先给体验用户试用' }, { description: '面向所有用户' }], title: '选择发布通道' },
+  select: { kind: 'select', options: ['预览', '稳定'], optionDetails: [{ description: '先给体验用户试用' }], title: '选择发布通道' },
   confirm: { kind: 'confirm', title: '确认发布安排', message: '要将预览版本加入本次发布清单吗？' },
   input: { kind: 'input', title: '填写发布名称', placeholder: '输入本次发布名称' },
   editor: { kind: 'editor', title: '编辑发布说明', prefill: '预览发布' },
@@ -236,7 +236,15 @@ if (dockKind) {
       const primary = dialog.getByRole('button', { name: kind === 'confirm' ? '确认' : '提交', exact: true })
       await checkControl(primary)
       await checkControl(dialog.getByRole('button', { name: ['ask', 'form'].includes(kind) ? '跳过' : '取消', exact: true }))
-      if (kind === 'select') await checkControl(dialog.getByRole('button', { name: /预览/ }), 128)
+      if (kind === 'select') {
+        const described = dialog.getByRole('button', { name: /预览/ })
+        const plain = dialog.getByRole('button', { name: '稳定', exact: true })
+        await checkControl(described, 128)
+        const textRow = await described.locator('.questionnaire-description').boundingBox()
+        const blankRow = await plain.locator('.questionnaire-description').boundingBox()
+        assert.ok(textRow && blankRow && textRow.height >= 14 && Math.abs(blankRow.height - textRow.height) < 1,
+          `${layout} 的空说明应保留一行说明文字的高度`)
+      }
       if (kind === 'ask' || kind === 'form') await checkControl(dialog.getByRole('button', { name: /其他/ }).first(), 128)
       if (kind === 'confirm') assert.ok((await metrics(dialog.getByText('要将预览版本加入本次发布清单吗？'))).font >= 16)
       if (kind === 'input' || kind === 'editor') await checkControl(dialog.getByRole('textbox'))

@@ -24,7 +24,7 @@ export function QuestionnaireChoice({ label, description, hint, selected, multip
     {multiple && <span aria-hidden="true" className="questionnaire-check">{selected && <CheckIcon size={13} />}</span>}
     <span className="min-w-0">
       {label}{hint && <span className="questionnaire-hint"> ({hint})</span>}
-      {description && <span className="questionnaire-description">{description}</span>}
+      <span className="questionnaire-description">{description}</span>
     </span>
   </>
   if (!onClick) return <span {...appearance}>{content}</span>

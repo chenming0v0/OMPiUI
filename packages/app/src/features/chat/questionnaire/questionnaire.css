@@ -50,7 +50,7 @@
   .questionnaire-choice {
     display: inline-flex;
     min-width: min(8rem, 100%);
-    align-items: center;
+    align-items: flex-start;
     gap: .5rem;
     overflow-wrap: anywhere;
     text-align: start;
@@ -71,13 +71,18 @@
     font-size: var(--fs-base);
     font-weight: 400;
   }
-  .questionnaire-description { display: block; margin-top: .125rem; }
+  .questionnaire-description {
+    display: block;
+    min-block-size: 1lh;
+    margin-top: .125rem;
+  }
 
   .questionnaire-check {
     display: inline-flex;
     flex: none;
     width: 1rem;
     height: 1rem;
+    margin-block-start: calc((1lh - 1rem) / 2);
     align-items: center;
     justify-content: center;
     border: 1px solid var(--color-border-300);
