@@ -1384,12 +1384,27 @@ class PiEventStream {
         notifySessionStarted(sessionId)
         this.scheduleStateRefresh(sessionId)
         break
+      case 'queue_update': {
+        // 其他客户端也要立即把已受理条目从队列移到对话，不能等完整状态回读。
+        const current = piSessionStateStore.getState(sessionId)
+        const queue: JsonObject = isJsonObject(current?.queue) ? { ...current.queue } : {}
+        for (const key of ['steering', 'followUp', 'steeringEntries', 'followUpEntries']) {
+          if (Array.isArray(patch[key])) queue[key] = patch[key]
+        }
+        if (typeof patch.editable === 'boolean') queue.editable = patch.editable
+        piSessionStateStore.beginRequest(sessionId)
+        piSessionStateStore.patchState(sessionId, {
+          queue,
+          ...(Array.isArray(patch.submittedMessages) ? { submittedMessages: patch.submittedMessages } : {}),
+        })
+        this.scheduleStateRefresh(sessionId)
+        break
+      }
       case 'turn_start':
       case 'model_changed':
       case 'thinking_level_changed':
       case 'session_info_changed':
       case 'session_info_update':
-      case 'queue_update':
       case 'session_modes_changed':
       case 'compaction_start':
       case 'compaction_end':

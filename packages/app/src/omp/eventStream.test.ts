@@ -8,6 +8,7 @@
  *   会把所有绑定源 session 的 pane 切走（分屏串扰）。
  */
 import { describe,expect,it,vi,beforeEach,afterEach } from 'vitest'
+import { act, renderHook } from '@testing-library/react'
 import { PROTOCOL_VERSION,type JsonObject } from '@ompiui/protocol'
 import { piEventStream } from './eventStream'
 import { piBranchStore,piSessionStateStore,piCommandStore } from './state/index.js'
@@ -29,6 +30,9 @@ import * as modelSettingsSync from './modelSettingsSync'
 import * as managementEvents from './managementEventStore'
 import { getTerminalSecret } from './terminalIdentity'
 import { resetWorkspaceResolutionCache,resolveWorkspacePath } from './workspaces'
+import { usePiSessionRuntimeState } from './hooks/index.js'
+import { appendSubmittedUserMessages, selectSubmittedQueueEntryIds } from './selectors/submittedMessages.js'
+import { appendPendingQueueEntries } from '../features/pi-chat/pendingSend'
 
 // Retain the real controller before sibling scenarios install module spies.
 const readNativeSessionState = controllers.refreshPiSessionState
@@ -771,29 +775,82 @@ describe('session configuration and stop synchronization', () => {
     })
   }
 
-  it.each(['queue_update', 'snapshot'])('restores the shared Send now state through %s without another submission', async path => {
+  it('moves another client’s accepted queue item into the waiting transcript before state readback', async () => {
+    const entry = { entryId: 'promoted-queue', text: 'accepted on the other device' }
+    const sibling = { entryId: 'still-waiting', text: 'keep this item queued' }
+    const submittedMessages = [{ id: `submitted:${entry.entryId}`, queueEntryId: entry.entryId, submissionStatus: 'queued',
+      message: { role: 'user', timestamp: 123456, content: [{ type: 'text', text: entry.text }] } }]
+    const initial = {
+      isStreaming: true, model: { id: 'current-model' },
+      queue: { steeringEntries: [], followUpEntries: [entry, sibling], steeringMode: 'all' }, submittedMessages: [],
+    }
+    piSessionStateStore.setState('session-stop', initial)
+    const old = Promise.withResolvers<JsonObject>()
+    vi.mocked(controllers.refreshPiSessionState).mockImplementation(readNativeSessionState)
+    const read = vi.spyOn(transport, 'getPiSessionState')
+      .mockReturnValueOnce(old.promise)
+      .mockRejectedValueOnce(new Error('state readback unavailable'))
+    const send = vi.spyOn(transport, 'sendQueuedMessage')
+    const reading = readNativeSessionState('session-stop')
+    const view = renderHook(() => usePiSessionRuntimeState('session-stop'))
+    try {
+      act(() => event({ type: 'queue_update', steeringEntries: [entry], followUpEntries: [sibling], editable: true, submittedMessages }))
+      const accepted = view.result.current
+      expect(accepted).toMatchObject({
+        model: initial.model, queue: { steeringEntries: [entry], followUpEntries: [sibling], editable: true, steeringMode: 'all' }, submittedMessages,
+      })
+      // 使用聊天窗格的真实投影，远端没有本地 pending 也必须移走队列项并显示等待行。
+      const submittedIds = selectSubmittedQueueEntryIds(accepted?.submittedMessages)
+      expect(appendPendingQueueEntries([entry], [], 'steering', submittedIds)).toEqual([])
+      expect(appendPendingQueueEntries([sibling], [], 'followUp', submittedIds)).toEqual([sibling])
+      expect(appendSubmittedUserMessages([], accepted?.submittedMessages, String)).toMatchObject([
+        { entryId: `submitted:${entry.entryId}`, submissionStatus: 'queued', blocks: [{ type: 'text', text: entry.text }] },
+      ])
+      expect(read).toHaveBeenCalledTimes(1)
+
+      await act(async () => { old.resolve(initial); await reading })
+      expect(view.result.current).toBe(accepted)
+      await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+      expect(read).toHaveBeenCalledTimes(2)
+      expect(view.result.current).toBe(accepted)
+      expect(send).not.toHaveBeenCalled()
+      expect(piSessionStateStore.getState('another-session')).toBeNull()
+
+      act(() => event({ type: 'queue_update', steeringEntries: [], followUpEntries: [sibling], submittedMessages: [] }))
+      expect(view.result.current).toMatchObject({ queue: { steeringEntries: [], followUpEntries: [sibling] }, submittedMessages: [] })
+      expect(appendSubmittedUserMessages([], view.result.current?.submittedMessages, String)).toEqual([])
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('restores accepted queue entries from a snapshot when reconnecting without the event', async () => {
     const entry = { entryId: 'promoted-queue', text: 'accepted on the other device' }
     const submittedMessages = [{ id: `submitted:${entry.entryId}`, queueEntryId: entry.entryId, submissionStatus: 'queued',
       message: { role: 'user', timestamp: 123456, content: [{ type: 'text', text: entry.text }] } }]
-    vi.mocked(controllers.refreshPiSessionState).mockImplementation(readNativeSessionState)
     vi.spyOn(transport, 'getPiSessionState').mockResolvedValue({
       isStreaming: true, queue: { steeringEntries: [entry], followUpEntries: [] }, submittedMessages,
     })
     const send = vi.spyOn(transport, 'sendQueuedMessage')
-    if (path === 'queue_update') {
-      const old = piSessionStateStore.beginRequest('session-stop')
-      event({ type: 'queue_update', steeringEntries: [entry], followUpEntries: [], submittedMessages })
-      expect(piSessionStateStore.isRequestCurrent('session-stop', old)).toBe(false)
-      await vi.advanceTimersByTimeAsync(200)
-    } else {
-      // 新端／游标失效恢复只读取权威快照，不依赖曾收到立即发送事件。
-      await readNativeSessionState('session-stop')
-    }
+    await readNativeSessionState('session-stop')
     expect(piSessionStateStore.getState('session-stop')).toMatchObject({
       queue: { steeringEntries: [entry], followUpEntries: [] }, submittedMessages,
     })
-    expect(piSessionStateStore.getState('another-session')).toBeNull()
     expect(send).not.toHaveBeenCalled()
+  })
+
+  it('still reads native state for older queue events without structured entries', async () => {
+    const entry = { entryId: 'native-entry', text: 'queued on the other device' }
+    vi.mocked(controllers.refreshPiSessionState).mockImplementation(readNativeSessionState)
+    const read = vi.spyOn(transport, 'getPiSessionState').mockResolvedValue({
+      queue: { steeringEntries: [], followUpEntries: [entry] }, submittedMessages: [],
+    })
+    event({ type: 'queue_update', steering: [], followUp: [entry.text] })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(piSessionStateStore.getState('session-stop')).toMatchObject({
+      queue: { steeringEntries: [], followUpEntries: [entry] }, submittedMessages: [],
+    })
   })
 
   it('refreshes all three mode values without relying on queue or activity changes', async () => {
