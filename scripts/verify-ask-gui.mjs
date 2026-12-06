@@ -216,6 +216,8 @@ if (dockKind) {
       await page.setViewportSize({ width: 390, height: 844 })
       await page.emulateMedia({ colorScheme })
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+      await checkControl(dialog.getByRole('button', { name: '复选', exact: true }), 128)
+      await checkControl(dialog.getByRole('button', { name: '提交', exact: true }))
       await page.screenshot({ path: path.join(output, `real-request-${style}-mobile-${colorScheme}.png`), fullPage: true })
     }
   }
