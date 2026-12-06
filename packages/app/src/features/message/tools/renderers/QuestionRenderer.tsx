@@ -9,7 +9,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ContentBlock } from '../../../../components'
 import { DefaultRenderer } from './DefaultRenderer'
-import { CheckIcon } from '../../../../components/Icons'
+import { QuestionnaireChoice } from '../../../chat/questionnaire/QuestionnaireControls'
 import type { ToolRendererProps } from '../types'
 
 // ============================================
@@ -65,7 +65,7 @@ export function QuestionRenderer({ execution, partKey, data, onFullscreenChange 
   }
 
   return (
-    <div className="space-y-2">
+    <div className="questionnaire-stack">
       {qaList.map((qa, i) => (
         <AnsweredQuestion key={i} qa={qa} />
       ))}
@@ -82,59 +82,22 @@ function AnsweredQuestion({ qa }: { qa: QAPair }) {
   const { t } = useTranslation('components')
   return (
     <div className="space-y-2">
-      {/* 问题文字 */}
       <div>
-        {qa.header && <div className="text-[length:var(--fs-xs)] text-text-400 font-medium mb-0.5">{qa.header}</div>}
-        <div className="text-[length:var(--fs-md)] text-text-100">{qa.question}</div>
-        {qa.timedOut && <p className="text-[length:var(--fs-xs)] text-warning-100">{t('dialog.timedOut')}</p>}
+        {qa.header && qa.header !== qa.question && <div className="questionnaire-caption mb-1">{qa.header}</div>}
+        <div className="questionnaire-title">{qa.question}</div>
+        {qa.timedOut && <p className="text-[length:var(--fs-base)] text-warning-100">{t('dialog.timedOut')}</p>}
       </div>
-
-      {/* 选项 — 一致的按钮组，已选中的高亮 */}
-      <div className="flex flex-wrap gap-1.5">
-        {qa.options.map((option, idx) => {
-          const isSelected = qa.answers.includes(option.label)
-          return (
-            <span
-              key={idx}
-              title={option.description}
-              className={`inline-flex min-h-7 items-start gap-1.5 px-2.5 py-1 text-[length:var(--fs-sm)] leading-5 rounded-md border ${
-                isSelected ? 'border-text-100 text-text-100 bg-bg-300/40' : 'border-border-200/60 text-text-500'
-              }`}
-            >
-              {qa.multiple && (
-                <span className="inline-flex h-5 w-3.5 shrink-0 items-center justify-center">
-                  <span
-                    className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
-                      isSelected ? 'border-text-100 bg-text-100 text-bg-000' : 'border-border-300'
-                    }`}
-                  >
-                    {isSelected && <CheckIcon size={10} className="shrink-0" />}
-                  </span>
-                </span>
-              )}
-              <span className="min-w-0 whitespace-normal break-words text-left">{option.label}</span>
-            </span>
-          )
-        })}
-
-        {/* 自定义答案（不在选项列表中的答案） */}
-        {qa.answers
-          .filter(a => !qa.options.some(o => o.label === a))
-          .map((customAnswer, idx) => (
-            <span
-              key={`custom-${idx}`}
-              className="inline-flex min-h-7 items-start gap-1.5 px-2.5 py-1 text-[length:var(--fs-sm)] leading-5 rounded-md border border-text-100 text-text-100 bg-bg-300/40"
-            >
-              {qa.multiple && (
-                <span className="inline-flex h-5 w-3.5 shrink-0 items-center justify-center">
-                  <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border border-text-100 bg-text-100 text-bg-000">
-                    <CheckIcon size={10} className="shrink-0" />
-                  </span>
-                </span>
-              )}
-              <span className="min-w-0 whitespace-normal break-words text-left">{customAnswer}</span>
-            </span>
-          ))}
+      <div className="questionnaire-options">
+        {qa.options.map((option, index) => <QuestionnaireChoice
+          key={index}
+          label={option.label}
+          description={option.description}
+          selected={qa.answers.includes(option.label)}
+          multiple={qa.multiple}
+        />)}
+        {qa.answers.filter(answer => !qa.options.some(option => option.label === answer)).map((answer, index) => (
+          <QuestionnaireChoice key={`answer-${index}`} label={answer} selected multiple={qa.multiple} />
+        ))}
       </div>
     </div>
   )

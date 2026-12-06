@@ -25,6 +25,7 @@ import '../src/index.css'
 import '../src/i18n'
 import { themeStore } from '../src/store/themeStore'
 import { NativeAskQuestion } from '../src/features/chat/NativeAskQuestion'
+import { ExtensionUiDialogCard } from '../src/features/chat/ExtensionUiDialogCard'
 import { HtmlAskFormFields } from '../src/features/chat/HtmlAskFormFields'
 import { parseHtmlAsk, initialHtmlAskDraft, htmlAskData } from '../src/features/chat/htmlAskForm'
 import { extensionUiStore } from '../src/omp/extensionUiStore'
@@ -64,9 +65,14 @@ const richQuestions = [
   ] },
 ]
 const richHtml = '<form>' + richQuestions.map(q => '<fieldset><legend>' + q.header + '</legend><p>' + q.question + '</p>' + q.options.map((option, i) => '<label><input type="radio" name="' + q.id + '" value="' + i + '">' + option.label + '<small>' + option.description + '</small></label>').join('') + '</fieldset>').join('') + '</form>'
+// Actual reported short ask payload; no descriptions or extra question text added.
+const realHtml = '<form><p>ask 工具连通性测试。选几个选项并提交即可。</p><fieldset><legend>测试类型</legend><label><input type="radio" name="test_type" value="render" checked> 仅渲染验证</label><label><input type="radio" name="test_type" value="submit"> 完整提交流程</label><label><input type="radio" name="test_type" value="cancel"> 我点了取消</label></fieldset><fieldset><legend>收到的控件类型</legend><label><input type="checkbox" name="controls" value="radio" checked> 单选</label><label><input type="checkbox" name="controls" value="checkbox"> 复选</label><label><input type="checkbox" name="controls" value="number"> 数字输入</label><label><input type="checkbox" name="controls" value="text"> 文本输入</label></fieldset><label>数字字段测试 <input type="number" name="number_test" value="42" min="0" max="100"></label><label>文本字段测试 <input type="text" name="text_test" placeholder="随便写点什么"></label></form>'
 const richMode = new URLSearchParams(location.search).get('rich')
-const richRequest = { sessionId: 'rich-ask', requestId: 'rich-request', workerGeneration: 'worker-1', title: 'Ask', createdAt: new Date().toISOString(), ...(richMode === 'legacy' ? { kind: 'ask', questions: richQuestions } : { kind: 'form', html: richHtml }) }
-const richExecution = { call: { type: 'toolCall', id: 'rich-call', name: 'ask', arguments: richMode === 'legacy' ? { questions: richQuestions } : { html: richHtml } }, isRunning: true }
+const requestedStyle = new URLSearchParams(location.search).get('style')
+if (requestedStyle === 'classic' || requestedStyle === 'compact') themeStore.setToolCardStyle(requestedStyle)
+const requestHtml = richMode === 'real' ? realHtml : richHtml
+const richRequest = { sessionId: 'rich-ask', requestId: 'rich-request', workerGeneration: 'worker-1', title: 'Ask', createdAt: new Date().toISOString(), ...(richMode === 'legacy' ? { kind: 'ask', questions: richQuestions } : { kind: 'form', html: requestHtml }) }
+const richExecution = { call: { type: 'toolCall', id: 'rich-call', name: 'ask', arguments: richMode === 'legacy' ? { questions: richQuestions } : { html: requestHtml } }, isRunning: true }
 const richTimeline = [{ kind: 'tool_result', entryId: 'rich-start', timestamp: Date.now(), execution: richExecution }]
 function RichTool() {
   const ask = useInlineAskRequests(richRequest.sessionId, richTimeline)
@@ -77,10 +83,33 @@ function RichTool() {
 }
 function RichFixture() {
   const viewport = useChatViewportController({ sidebarExpanded: false, rightPanelOpen: false, requestedRightPanelWidth: 450 })
-  return <ChatViewportProvider value={viewport.value}><main ref={viewport.surfaceRef} className="min-h-full bg-bg-100 px-6 py-12 text-text-100"><div className="mx-auto max-w-[700px]"><RichTool /></div></main></ChatViewportProvider>
+  return <ChatViewportProvider value={viewport.value}><main ref={viewport.surfaceRef} className="min-h-full bg-bg-100 px-6 py-12 text-text-100"><div className={richMode === 'real' ? 'mx-auto max-w-[500px]' : 'mx-auto max-w-[700px]'}><RichTool /></div></main></ChatViewportProvider>
 }
-if (richMode) extensionUiStore.requestOpened(richRequest)
-createRoot(document.getElementById('root')!).render(richMode ? <RichFixture /> : <Fixture />)
+const dockKind = new URLSearchParams(location.search).get('dock')
+const dockCases = {
+  ask: { kind: 'ask', questions: richQuestions.slice(1, 2) },
+  form: { kind: 'form', html: realHtml },
+  select: { kind: 'select', options: ['预览', '稳定'], optionDetails: [{ description: '先给体验用户试用' }], title: '选择发布通道' },
+  confirm: { kind: 'confirm', title: '确认发布安排', message: '要将预览版本加入本次发布清单吗？' },
+  input: { kind: 'input', title: '填写发布名称', placeholder: '输入本次发布名称' },
+  editor: { kind: 'editor', title: '编辑发布说明', prefill: '预览发布' },
+}
+function DockFixture({ request }) {
+  return <main className="flex h-dvh flex-col justify-end bg-bg-100 p-2 text-text-100">
+    <div className="mx-auto w-full max-w-3xl"><ExtensionUiDialogCard request={request} /></div>
+  </main>
+}
+const rootView = createRoot(document.getElementById('root')!)
+if (dockKind) {
+  const request = { sessionId: 'dock-ask', requestId: dockKind, createdAt: new Date().toISOString(), title: '提问', ...dockCases[dockKind] }
+  extensionUiStore.requestOpened(request)
+  rootView.render(<DockFixture request={request} />)
+} else if (richMode) {
+  extensionUiStore.requestOpened(richRequest)
+  rootView.render(<RichFixture />)
+} else {
+  rootView.render(<Fixture />)
+}
 `)
   server = await createServer({ root: app, configFile: path.join(app, 'vite.config.ts'), server: { host: '127.0.0.1', port: 0, strictPort: false } })
   await server.listen()
@@ -94,6 +123,15 @@ createRoot(document.getElementById('root')!).render(richMode ? <RichFixture /> :
   assert.equal(await html.getByText('测试通道', { exact: true }).count(), 1)
   assert.equal(await html.getByText('extras', { exact: true }).count(), 0)
   assert.equal(await html.getByRole('button', { name: '不可用', exact: true }).isDisabled(), true)
+  const metrics = locator => locator.evaluate(element => {
+    const { width, height } = element.getBoundingClientRect()
+    return { width, height, font: parseFloat(getComputedStyle(element).fontSize) }
+  })
+  async function checkControl(locator, minWidth = 0) {
+    const { width, height, font } = await metrics(locator)
+    assert.ok(width >= minWidth && height >= 44 && font >= 16,
+      `控件应达到 ${minWidth} × 44 和 16px 字号，实际为 ${width} × ${height} 和 ${font}px`)
+  }
   const selectedStyle = locator => locator.evaluate(element => {
     const style = getComputedStyle(element)
     return [style.backgroundColor, style.borderColor, style.borderRadius, style.fontSize, style.padding, style.color]
@@ -126,6 +164,8 @@ createRoot(document.getElementById('root')!).render(richMode ? <RichFixture /> :
     const bug = dialog.getByRole('button', { name: /修一个具体 bug/ })
     const description = bug.getByText('你描述现象、会话 ID 或报错，我用 npm run diagnostics 做代码定位根因后修', { exact: true })
     await description.waitFor({ state: 'visible' })
+    assert.ok((await metrics(description)).font >= 14, '选项说明应清晰可读')
+    assert.ok((await metrics(dialog.getByText('改动的边界偏好？', { exact: true }))).font >= 18, '问题正文应使用问卷标题字号')
     const buttonBox = await bug.boundingBox()
     const descriptionBox = await description.boundingBox()
     assert.ok(descriptionBox.y > buttonBox.y + 10, 'option description must be below the title')
@@ -145,8 +185,77 @@ createRoot(document.getElementById('root')!).render(richMode ? <RichFixture /> :
       await page.screenshot({ path: path.join(output, `${mode}-questionnaire-mobile-${colorScheme}.png`), fullPage: true })
     }
   }
+  const realLayouts = []
+  for (const style of ['classic', 'compact']) {
+    await page.setViewportSize({ width: 1000, height: 900 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.goto(`${fixtureUrl}?rich=real&style=${style}`)
+    const dialog = page.getByRole('dialog')
+    const first = dialog.getByRole('button', { name: '仅渲染验证', exact: true })
+    await first.waitFor()
+    await checkControl(first, 128)
+    await checkControl(dialog.getByRole('button', { name: '复选', exact: true }), 128)
+    await checkControl(dialog.getByLabel('数字字段测试'))
+    await checkControl(dialog.getByLabel('文本字段测试'))
+    const box = await first.boundingBox()
+    const heading = await dialog.getByText('测试类型', { exact: true }).evaluate(element => {
+      const style = getComputedStyle(element)
+      return { fontSize: parseFloat(style.fontSize), color: style.color }
+    })
+    assert.ok(heading.fontSize >= 18, '独立的分组标题本身就是题目')
+    realLayouts.push({ width: box.width, height: box.height, heading, style: await selectedStyle(first) })
+    assert.equal(await dialog.getByLabel('数字字段测试').inputValue(), '42')
+    await page.screenshot({ path: path.join(output, `real-request-${style}-desktop-dark.png`), fullPage: true })
+    await dialog.getByRole('button', { name: '完整提交流程', exact: true }).click()
+    assert.equal(await first.getAttribute('aria-pressed'), 'false')
+    assert.equal(await dialog.getByRole('button', { name: '完整提交流程', exact: true }).getAttribute('aria-pressed'), 'true')
+    await dialog.getByRole('button', { name: '复选', exact: true }).click()
+    assert.equal(await dialog.getByRole('button', { name: '单选', exact: true }).getAttribute('aria-pressed'), 'true')
+    assert.equal(await dialog.getByRole('button', { name: '复选', exact: true }).getAttribute('aria-pressed'), 'true')
+    for (const colorScheme of ['dark', 'light']) {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.emulateMedia({ colorScheme })
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+      await checkControl(dialog.getByRole('button', { name: '复选', exact: true }), 128)
+      await checkControl(dialog.getByRole('button', { name: '提交', exact: true }))
+      await page.screenshot({ path: path.join(output, `real-request-${style}-mobile-${colorScheme}.png`), fullPage: true })
+    }
+  }
+  assert.deepEqual(realLayouts[0], realLayouts[1], 'classic and compact must render the same pending ask')
+  // 六种请求均通过实际停靠组件渲染，同时核对窄屏滚动和操作区的可用空间。
+  for (const [layout, width, height] of [['desktop', 1000, 900], ['mobile', 390, 844]]) {
+    await page.setViewportSize({ width, height })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    for (const kind of ['ask', 'form', 'select', 'confirm', 'input', 'editor']) {
+      await page.goto(`${fixtureUrl}?dock=${kind}`)
+      const dialog = page.getByRole('dialog')
+      await dialog.waitFor()
+      const shell = page.locator('.questionnaire-dock')
+      const heading = shell.getByRole('heading')
+      assert.ok((await metrics(heading)).font >= 18, `${kind} 标题字号`)
+      const primary = dialog.getByRole('button', { name: kind === 'confirm' ? '确认' : '提交', exact: true })
+      await checkControl(primary)
+      await checkControl(dialog.getByRole('button', { name: ['ask', 'form'].includes(kind) ? '跳过' : '取消', exact: true }))
+      if (kind === 'select') {
+        const described = dialog.getByRole('button', { name: /预览/ })
+        const plain = dialog.getByRole('button', { name: '稳定', exact: true })
+        await checkControl(described, 128)
+        const textRow = await described.locator('.questionnaire-description').boundingBox()
+        const blankRow = await plain.locator('.questionnaire-description').boundingBox()
+        assert.ok(textRow && blankRow && textRow.height >= 14 && Math.abs(blankRow.height - textRow.height) < 1,
+          `${layout} 的空说明应保留一行说明文字的高度`)
+      }
+      if (kind === 'ask' || kind === 'form') await checkControl(dialog.getByRole('button', { name: /其他/ }).first(), 128)
+      if (kind === 'confirm') assert.ok((await metrics(dialog.getByText('要将预览版本加入本次发布清单吗？'))).font >= 16)
+      if (kind === 'input' || kind === 'editor') await checkControl(dialog.getByRole('textbox'))
+      const bounds = await shell.boundingBox()
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width, `${kind} 在 ${layout} 上应能完整显示`)
+      await primary.scrollIntoViewIfNeeded()
+      await shell.screenshot({ path: path.join(output, `${kind}-dock-${layout}.png`) })
+    }
+  }
   assert.deepEqual(errors, [])
-  console.log('PASS: full inline legacy/HTML questionnaires, option descriptions, selection, submit availability, mobile wrapping, dark/light screenshots; short form values, disabled option and custom answer')
+  console.log('PASS: 六种请求的大字方框、桌面与手机布局、实际短问卷、长说明、默认值、多选和自定义回答')
 } finally {
   await browser?.close()
   await server?.close()

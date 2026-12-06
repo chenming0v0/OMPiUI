@@ -888,9 +888,9 @@ body {
  */
 
 @media (max-width: 768px) {
-  /* 移动端触摸目标最小尺寸 - 只对独立按钮生效，不影响紧凑组件内部 */
+  /* 独立按钮默认至少 32px，问卷等控件可以指定更大的触摸区域。 */
   button:not(.touch-target-sm):not([role='tab']):not([role='switch']):not([data-compact]) {
-    min-height: 32px;
+    min-height: var(--button-min-height, 32px);
   }
 
   /*

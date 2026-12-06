@@ -6,6 +6,7 @@ import { extensionUiStore } from '../../omp/extensionUiStore'
 import { respondPiExtensionUi } from '../../omp/controllers/index.js'
 import { keybindingStore, matchesKeybinding } from '../../store/keybindingStore'
 import { NativeAskQuestion } from './NativeAskQuestion'
+import { QuestionnaireActions } from './questionnaire/QuestionnaireControls'
 import type { NativeAskRequest } from './nativeAskMatching'
 import { HtmlAskFormFields } from './HtmlAskFormFields'
 import { htmlAskData, htmlAskError, initialHtmlAskDraft, parseHtmlAsk } from './htmlAskForm'
@@ -77,7 +78,7 @@ export function NativeAskDialogCard({ request, target, onLayoutChange }: {
     event.stopPropagation()
     if (canSubmit && !submitting) void submit()
   }
-  const form = <div role="dialog" aria-label={t('components:dialog.ask')} onKeyDown={onKeyDown} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} className="space-y-3">
+  const form = <div role="dialog" aria-label={t('components:dialog.ask')} onKeyDown={onKeyDown} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} className="questionnaire-stack">
     {htmlForm ? <HtmlAskFormFields form={htmlForm} drafts={drafts} disabled={submitting} showErrors={showErrors} onChange={(index, draft) => setDrafts(previous => previous.map((value, position) => position === index ? draft : value))} /> : request.kind === 'ask' && request.questions.map((question, index) => <NativeAskQuestion
       key={question.id}
       question={question}
@@ -87,11 +88,15 @@ export function NativeAskDialogCard({ request, target, onLayoutChange }: {
       onChange={answer => setAnswers(previous => previous.map((value, position) => position === index ? answer : value))}
       onCustomChange={enabled => setCustom(previous => previous.map((value, position) => position === index ? enabled : value))}
     />)}
-    {error && <p role="alert" className="text-[length:var(--fs-sm)] text-danger-100">{error}</p>}
-    <div className="flex items-center gap-2">
-      <button type="button" disabled={submitting || !canSubmit} onClick={() => void submit()} className="rounded bg-text-100 px-2.5 py-0.5 text-[length:var(--fs-sm)] font-medium text-bg-000 transition-colors hover:bg-text-200 disabled:opacity-50">{submitting ? '…' : t('common:submit')}</button>
-      <button type="button" disabled={submitting} onClick={() => void send({ cancelled: true })} className="rounded px-2.5 py-0.5 text-[length:var(--fs-sm)] text-text-400 transition-colors hover:text-text-200 disabled:opacity-50">{t('common:skip')}</button>
-    </div>
+    {error && <p role="alert" className="questionnaire-error">{error}</p>}
+    <QuestionnaireActions
+      submitLabel={t('common:submit')}
+      cancelLabel={t('common:skip')}
+      canSubmit={canSubmit}
+      submitting={submitting}
+      onSubmit={submit}
+      onCancel={() => void send({ cancelled: true })}
+    />
   </div>
   if (target === null) return null
   return target ? createPortal(form, target) : form
