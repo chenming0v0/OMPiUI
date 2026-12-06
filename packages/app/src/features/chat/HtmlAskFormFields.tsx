@@ -4,7 +4,6 @@ import { MarkdownImage } from '../../components/MarkdownImage'
 import { htmlAskError, type HtmlAskDraft, type HtmlAskForm, type HtmlAskNode } from './htmlAskForm'
 import { NativeAskQuestion } from './NativeAskQuestion'
 
-const inputClass = 'min-h-7 w-full rounded-md border border-border-200/60 bg-transparent px-2.5 py-1 text-[length:var(--fs-sm)] text-text-100 placeholder:text-text-500 focus:border-text-400 focus:outline-none disabled:opacity-50'
 const textTypes: Record<string, true> = { text: true, number: true, date: true, 'datetime-local': true, time: true, month: true, week: true, email: true, url: true, tel: true, password: true, search: true, color: true }
 
 /** Render only our parsed semantic model; no source DOM, HTML, CSS or handlers are forwarded. */
@@ -28,7 +27,7 @@ export function HtmlAskFormFields({ form, drafts, disabled, showErrors, onChange
     const locked = disabled || field.disabled
     const error = showErrors ? htmlAskError(field, draft) : undefined
     const update = (patch: Partial<HtmlAskDraft>) => onChange(index, { ...draft, ...patch })
-    const common = { id, disabled: locked, 'aria-invalid': error ? true : undefined, 'aria-describedby': error ? `${id}-error` : undefined, 'aria-required': field.required, className: inputClass }
+    const common = { id, disabled: locked, 'aria-invalid': error ? true : undefined, 'aria-describedby': error ? `${id}-error` : undefined, 'aria-required': field.required, className: 'questionnaire-input' }
     let control: ReactNode
     if (field.options) {
       const label = field.label || field.options.map(option => option.label).join(' / ')
@@ -48,11 +47,11 @@ export function HtmlAskFormFields({ form, drafts, disabled, showErrors, onChange
     } else {
       control = <input {...common} type={field.type === 'range' ? 'number' : Object.hasOwn(textTypes, field.type) ? field.type : 'text'} value={draft.text} placeholder={field.placeholder} min={field.min} max={field.max} step="any" onChange={event => update({ text: event.target.value })} />
     }
-    return <span key={key} className="my-2 block space-y-1.5">
-      {!field.options && <label htmlFor={id} className="block text-[length:var(--fs-sm)] text-text-100">{field.label}{field.required && ' *'}</label>}
+    return <span key={key} className="my-2 block min-w-0 space-y-2">
+      {!field.options && <label htmlFor={id} className="questionnaire-title block">{field.label}{field.required && ' *'}</label>}
       {control}
-      {error && <span id={`${id}-error`} role="alert" className="block text-[length:var(--fs-sm)] text-danger-100">{t(`dialog.formValidation.${error}`, { min: field.min, max: field.max, minLength: field.minLength, maxLength: field.maxLength })}</span>}
+      {error && <span id={`${id}-error`} role="alert" className="questionnaire-error block">{t(`dialog.formValidation.${error}`, { min: field.min, max: field.max, minLength: field.minLength, maxLength: field.maxLength })}</span>}
     </span>
   }
-  return <div className="space-y-3 break-words text-[length:var(--fs-sm)] text-text-200 [&_pre]:overflow-auto [&_pre]:whitespace-pre-wrap [&_pre]:rounded-md [&_pre]:bg-bg-200/40 [&_pre]:p-2 [&_table]:w-full [&_td]:border [&_td]:border-border-200/60 [&_td]:p-2 [&_th]:border [&_th]:border-border-200/60 [&_th]:p-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_fieldset>legend]:mb-0.5 [&_fieldset>legend]:text-[length:var(--fs-xs)] [&_fieldset>legend]:font-medium [&_fieldset>legend]:text-text-400 [&_fieldset>p]:text-[length:var(--fs-md)] [&_fieldset>p]:text-text-100 [&_svg]:max-h-80 [&_svg]:max-w-full">{form.nodes.map(renderNode)}</div>
+  return <div className="questionnaire-html space-y-4 [&_pre]:overflow-auto [&_pre]:whitespace-pre-wrap [&_pre]:rounded-md [&_pre]:bg-bg-200/40 [&_pre]:p-2 [&_table]:w-full [&_td]:border [&_td]:border-border-200/60 [&_td]:p-2 [&_th]:border [&_th]:border-border-200/60 [&_th]:p-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_fieldset>legend]:mb-1 [&_svg]:max-h-80 [&_svg]:max-w-full">{form.nodes.map(renderNode)}</div>
 }

@@ -68,17 +68,17 @@ describe('ExtensionUiDialogHost', () => {
     ))
   })
 
-  it('submits input values and keeps the title compact', async () => {
+  it('labels the input with the request title and submits the entered value', async () => {
     extensionUiStore.requestOpened(selectRequest({
       requestId: 'request-input',
       kind: 'input',
-      title: 'A very long extension title that should stay on one line',
+      title: 'Name the preview environment',
       options: undefined,
       placeholder: 'Environment name',
     } as never))
     render(<ExtensionUiDialogHost sessionId="session-1" />)
 
-    const input = screen.getByPlaceholderText('Environment name')
+    const input = screen.getByRole('textbox', { name: 'Name the preview environment' })
     fireEvent.change(input, { target: { value: 'preview-windows' } })
     fireEvent.click(screen.getByRole('button', { name: /submit|提交/i }))
 
@@ -245,7 +245,7 @@ describe('ExtensionUiDialogHost', () => {
     expect(extensionUiStore.getSnapshot().sessions['session-1']?.pending.map(request => request.workerGeneration)).toEqual(['new'])
   })
 
-  it('renders complete long select labels as ask-style chips and submits the native label', async () => {
+  it('renders complete long select labels and submits the native label', async () => {
     const longOption = 'b'.repeat(500)
     extensionUiStore.requestOpened(selectRequest({ options: ['a'.repeat(500), longOption] }))
     render(<ExtensionUiDialogHost sessionId="session-1" />)

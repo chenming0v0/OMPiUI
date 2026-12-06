@@ -1,0 +1,144 @@
+@layer components {
+  .questionnaire-stack {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .questionnaire-title,
+  .questionnaire-html legend,
+  .questionnaire-html fieldset > p {
+    color: var(--color-text-100);
+    font-size: var(--fs-heading-2);
+    font-weight: 600;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .questionnaire-caption,
+  .questionnaire-html fieldset:has(> p) > legend {
+    color: var(--color-text-400);
+    font-size: var(--fs-base);
+    font-weight: 500;
+    line-height: 1.5;
+  }
+
+  .questionnaire-options,
+  .questionnaire-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+  }
+
+  .questionnaire-choice,
+  .questionnaire-input {
+    max-width: 100%;
+    min-height: 44px;
+    padding: .5rem .75rem;
+    border: 1px solid var(--color-border-200);
+    border-radius: .5rem;
+    background: transparent;
+    color: var(--color-text-200);
+    font-size: var(--fs-lg);
+    line-height: 1.45;
+  }
+
+  /* 短选项也有完整点击面；带说明的长选项可占满当前行。 */
+  .questionnaire-choice {
+    display: inline-flex;
+    min-width: min(8rem, 100%);
+    align-items: center;
+    gap: .5rem;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+
+  .questionnaire-choice[data-custom] { border-style: dashed; }
+  .questionnaire-choice[data-selected] {
+    border-color: var(--color-text-200);
+    background: color-mix(in srgb, var(--color-bg-300) 40%, transparent);
+    color: var(--color-text-100);
+  }
+  button.questionnaire-choice:enabled:hover,
+  .questionnaire-input:enabled:hover { border-color: var(--color-text-400); }
+
+  .questionnaire-description,
+  .questionnaire-hint {
+    color: var(--color-text-300);
+    font-size: var(--fs-base);
+    font-weight: 400;
+  }
+  .questionnaire-description { display: block; margin-top: .125rem; }
+
+  .questionnaire-check {
+    display: inline-flex;
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--color-border-300);
+    border-radius: .25rem;
+  }
+  .questionnaire-choice[data-selected] .questionnaire-check {
+    border-color: var(--color-text-100);
+    background: var(--color-text-100);
+    color: var(--color-bg-000);
+  }
+
+  .questionnaire-body,
+  .questionnaire-html {
+    min-width: 0;
+    color: var(--color-text-200);
+    font-size: var(--fs-lg);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .questionnaire-html fieldset { min-width: 0; }
+  .questionnaire-html legend { max-width: 100%; }
+  .questionnaire-input { display: block; width: 100%; min-width: 0; color: var(--color-text-100); }
+  .questionnaire-input::placeholder { color: var(--color-text-400); }
+  .questionnaire-input[aria-invalid='true'] { border-color: var(--color-danger-100); }
+  .questionnaire-error { color: var(--color-danger-100); font-size: var(--fs-base); }
+
+  .questionnaire-actions { align-items: center; }
+  .questionnaire-actions button {
+    min-height: 44px;
+    min-width: 4.75rem;
+    padding: .375rem .875rem;
+    border-radius: .375rem;
+    font-size: var(--fs-lg);
+    line-height: 1.4;
+  }
+  .questionnaire-primary { background: var(--color-text-100); color: var(--color-bg-000); font-weight: 500; }
+  .questionnaire-primary:enabled:hover { background: var(--color-text-200); }
+  .questionnaire-secondary { color: var(--color-text-300); }
+  .questionnaire-secondary:enabled:hover { background: var(--color-bg-200); color: var(--color-text-100); }
+
+  .questionnaire-dock {
+    display: flex;
+    max-height: min(42rem, 70dvh);
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--color-border-200);
+    border-radius: .75rem;
+    background: var(--color-bg-100);
+    box-shadow: var(--shadow-float);
+  }
+  .questionnaire-dock-header { display: flex; flex: none; align-items: center; gap: .5rem; padding: .5rem 1rem; }
+  .questionnaire-dock-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 1rem .75rem; }
+  .questionnaire-dock .questionnaire-actions { position: sticky; bottom: 0; padding-block: .5rem .75rem; background: var(--color-bg-100); }
+  .questionnaire-pager { display: flex; align-items: center; color: var(--color-text-300); font-size: var(--fs-base); font-variant-numeric: tabular-nums; }
+  .questionnaire-pager button,
+  .questionnaire-minimize { display: inline-grid; flex: none; width: 2rem; height: 2rem; place-items: center; border-radius: .375rem; color: var(--color-text-300); }
+  .questionnaire-pager button:enabled:hover,
+  .questionnaire-minimize:hover { background: var(--color-bg-200); }
+
+  :is(.questionnaire-choice, .questionnaire-input, .questionnaire-actions button, .questionnaire-dock-header button):focus-visible {
+    outline: 2px solid var(--color-accent-main-100);
+    outline-offset: 2px;
+  }
+  :is(.questionnaire-choice, .questionnaire-input, .questionnaire-actions button, .questionnaire-dock-header button):disabled { opacity: .5; }
+}

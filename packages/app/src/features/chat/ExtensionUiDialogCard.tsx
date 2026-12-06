@@ -1,47 +1,29 @@
-import { useEffect, useRef, useState, useMemo, type KeyboardEvent } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { ExtensionUiDialogRequest, ExtensionUiDialogResponse, NativeAskAnswer, NativeAskQuestion as NativeAskQuestionType } from '@ompiui/protocol'
-import { QuestionIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from '../../components/Icons'
-import { CodePreview } from '../../components/CodePreview'
+import type { ExtensionUiDialogRequest, ExtensionUiDialogResponse, NativeAskQuestion as NativeQuestion } from '@ompiui/protocol'
 import { extensionUiStore } from '../../omp/extensionUiStore'
 import { respondPiExtensionUi } from '../../omp/controllers/index.js'
-import { NativeAskDialogDock } from './NativeAskDialogDock'
 import { NativeAskQuestion } from './NativeAskQuestion'
+import { NativeAskSlot } from './InlineAskRequests'
+import { InlineAskRequestsContext } from './nativeAskContext'
+import { NativeAskDialogCard } from './NativeAskDialogCard'
+import { QuestionnaireActions } from './questionnaire/QuestionnaireControls'
+import { QuestionnaireDock, type QuestionnaireDockControls } from './questionnaire/QuestionnaireDock'
 
-export function ExtensionUiDialogCard(props: Omit<Parameters<typeof BasicExtensionUiDialogCard>[0], 'request'> & { request: ExtensionUiDialogRequest }) {
-  if (props.request.kind === 'ask' || props.request.kind === 'form') return <NativeAskDialogDock {...props} request={props.request} />
-  return <BasicExtensionUiDialogCard {...props} request={props.request} />
+type BasicRequest = Exclude<ExtensionUiDialogRequest, { kind: 'ask' | 'form' }>
+
+export function ExtensionUiDialogCard({ request, ...dock }: { request: ExtensionUiDialogRequest } & QuestionnaireDockControls) {
+  const { t } = useTranslation('components')
+  const context = useContext(InlineAskRequestsContext)
+  if (request.kind === 'ask' || request.kind === 'form') {
+    return <QuestionnaireDock title={t('dialog.ask')} {...dock}>
+      {context ? <NativeAskSlot request={request} /> : <NativeAskDialogCard request={request} />}
+    </QuestionnaireDock>
+  }
+  return <BasicExtensionUiDialogCard request={request} {...dock} />
 }
 
-/**
- * 输入框上方的扩展交互卡片（select/confirm/input/editor）。
- *
- * 设计原则（对齐 TUI / OpenCodeUI 对复杂内容的消费方式——默认只给决策
- * 所需的最小信息，长内容按需展开）：
- * - 头部永远一行摘要：标题最多 1 行，超出省略号（hover 看完整文本）
- * - 超长标题（如权限确认把工具输出塞进 title）的完整内容直接内嵌为
- *   CodePreview（固定高度内部滚动），底色与行号/卡片一致，无折叠交互
- * - 选项为紧凑单选行；操作区为一行轻量按钮
- * - 支持 Enter 提交（textarea 内除外）/ Esc 取消
- */
-function BasicExtensionUiDialogCard({
-  request,
-  queueLength = 1,
-  queueIndex = 0,
-  compact = false,
-  onCollapse,
-  onQueueNav,
-}: {
-  request: Exclude<ExtensionUiDialogRequest, { kind: 'ask' | 'form' }>
-  queueLength?: number
-  /** 当前显示的请求在队列中的位置（0-based）；仅 host 分页传入 */
-  queueIndex?: number
-  compact?: boolean
-  /** 悬浮宿主传入时显示收起按钮（收起为输入框上方的胶囊）；inline 列表不传 */
-  onCollapse?: () => void
-  /** 队列分页切换（delta -1/1）；不传则不显示分页器 */
-  onQueueNav?: (delta: -1 | 1) => void
-}) {
+function BasicExtensionUiDialogCard({ request, ...dock }: { request: BasicRequest } & QuestionnaireDockControls) {
   const { t } = useTranslation(['common', 'components'])
   const [value, setValue] = useState(() =>
     request.kind === 'select'
@@ -56,8 +38,8 @@ function BasicExtensionUiDialogCard({
   const submittingRef = useRef(false)
   const composingRef = useRef(false)
 
-  // select → NativeAskQuestion 适配：把 string[] options 转为单问题 NativeAskQuestion 格式
-  const selectQuestion = useMemo<NativeAskQuestionType | null>(() => {
+  // 选择弹窗显示选项说明，提交值仍为扩展提供的原始标签。
+  const selectQuestion = useMemo<NativeQuestion | null>(() => {
     if (request.kind !== 'select') return null
     return {
       id: request.requestId,
@@ -68,39 +50,14 @@ function BasicExtensionUiDialogCard({
       })),
     }
   }, [request])
-  const [selectAnswer, setSelectAnswer] = useState<NativeAskAnswer>(() => ({
-    id: request.kind === 'select' ? request.requestId : '',
-    selectedOptions: request.kind === 'select' && request.options[0] ? [request.options[0]] : [],
-  }))
-  // 同步 selectAnswer → value：直接在 onChange 包装里同步更新，避免 effect 延迟
-  const handleSelectChange = (answer: NativeAskAnswer) => {
-    setSelectAnswer(answer)
-    const selected = answer.selectedOptions[0]
-    if (selected !== undefined) setValue(selected)
-  }
-
-  // 多行输入框（input kind）：随内容自动增高，封顶后内部滚动
+  // 短文本框随内容增高，达到上限后在框内滚动。
   const multilineRef = useRef<HTMLTextAreaElement | null>(null)
   useEffect(() => {
     const el = multilineRef.current
     if (!el) return
     el.style.height = '0px'
-    el.style.height = `${Math.min(Math.max(el.scrollHeight, 64), compact ? 140 : 180)}px`
-  }, [value, compact])
-
-  // 标题是否被 line-clamp 截断：超长标题在头部只显示摘要行，完整内容
-  // 直接内嵌 CodePreview（固定高度内部滚动，对齐 TUI 的消费方式）
-  const titleRef = useRef<HTMLHeadingElement | null>(null)
-  const [titleOverflow, setTitleOverflow] = useState(false)
-  useEffect(() => {
-    const el = titleRef.current
-    if (!el) return
-    const check = () => setTitleOverflow(el.scrollHeight > el.clientHeight + 1)
-    check()
-    const ro = new ResizeObserver(check)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 64), 180)}px`
+  }, [value])
 
   useEffect(() => {
     if (!request.expiresAt) return
@@ -127,7 +84,7 @@ function BasicExtensionUiDialogCard({
       await respondPiExtensionUi(request.sessionId, request.requestId, {
         ...response,
         responseId,
-      } as never)
+      })
       extensionUiStore.requestSettled(request.sessionId, request.requestId, request.workerGeneration)
     } catch (cause) {
       submittingRef.current = false
@@ -143,17 +100,14 @@ function BasicExtensionUiDialogCard({
   const cancel = () =>
     request.kind === 'confirm' ? send({ confirmed: false }) : send({ cancelled: true })
 
-  // Prompt-style editor: Enter submits, Shift+Enter adds a newline. Other
-  // editors use Ctrl/Cmd+Enter. IME composition never submits.
-  // 中文输入法组合中（选词）的 Enter 不触发提交。
+  // 提示词编辑器用 Enter 提交，普通编辑器用 Ctrl/Cmd + Enter。输入法选词时忽略快捷键。
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const nativeEvent = event.nativeEvent
     if (composingRef.current || nativeEvent.isComposing || event.keyCode === 229) return
     const target = event.target as HTMLElement
     const isTextarea = target.tagName === 'TEXTAREA'
     if (event.key === 'Enter') {
-      // Native button activation must keep its own action (cancel, select,
-      // collapse, pagination), rather than becoming a dialog submission.
+      // 焦点位于按钮时，让 Enter 执行按钮自己的动作。
       if (target.closest('button')) return
       if (isTextarea) {
         if (event.shiftKey || event.altKey) return
@@ -167,153 +121,64 @@ function BasicExtensionUiDialogCard({
     }
   }
 
-  const pad = compact ? 'px-3 py-2' : 'px-4 py-3'
-  const gap = compact ? 'gap-2' : 'gap-2.5'
-  const canSubmit = request.kind !== 'select' || request.options.length > 0
-
-  return (
-    <div
-      role="dialog"
-      aria-label={request.title}
-      onKeyDown={handleKeyDown}
-      onCompositionStart={() => { composingRef.current = true }}
-      onCompositionEnd={() => { composingRef.current = false }}
-      className={`overflow-hidden rounded-xl border border-border-200/60 bg-bg-100 shadow-float flex flex-col ${
-        compact ? 'max-h-[min(440px,55vh)]' : 'max-h-[min(540px,62vh)]'
-      }`}
-    >
-      {/* Header —— 一行摘要，永远紧凑 */}
-      <div className="flex items-center justify-between gap-2 px-4 py-2.5 shrink-0">
-        <div className="flex min-w-0 items-center gap-2">
-          <QuestionIcon size={16} className="shrink-0 text-text-400" />
-          <h3
-            ref={titleRef}
-            title={request.title}
-            className="min-w-0 line-clamp-1 whitespace-pre-wrap break-words text-[length:var(--fs-sm)] font-medium text-text-100"
-          >
-            {request.title}
-          </h3>
-          {!onQueueNav && queueLength > 1 && (
-            <span className="shrink-0 rounded-md bg-bg-200 px-1.5 py-0.5 text-[length:var(--fs-xs)] text-text-400">
-              +{queueLength - 1}
-            </span>
-          )}
-        </div>
-        {onCollapse && (
-          <button
-            type="button"
-            onClick={onCollapse}
-            title={t('components:dialog.minimize')}
-            className="shrink-0 rounded-md p-1 text-text-400 hover:bg-bg-200 hover:text-text-200 transition-colors"
-          >
-            <ChevronDownIcon size={14} />
-          </button>
-        )}
-      </div>
-
-      {/* Body —— 内容区：卡片总高受限时收缩并内部滚动；无内部分隔线 */}
-      <div className={`${pad} flex flex-col ${gap} min-h-0 overflow-y-auto custom-scrollbar`}>
-        {/* 超长标题：完整内容直接内嵌 CodePreview（固定高度内部滚动，
-            底色与行号/卡片一致，无折叠交互） */}
-        {titleOverflow && (
-          <div className="overflow-hidden rounded-md border border-border-200/40 bg-bg-100">
-            <CodePreview
-              code={request.title}
-              language="text"
-              maxHeight={compact ? 100 : 140}
-            />
-          </div>
-        )}
-
-        {request.kind === 'confirm' && request.message && (
-          <p className="whitespace-pre-wrap break-words text-[length:var(--fs-sm)] leading-relaxed text-text-200">
-            {request.message}
-          </p>
-        )}
-
-        {request.kind === 'select' && selectQuestion && (
-          <NativeAskQuestion
-            question={selectQuestion}
-            answer={selectAnswer}
-            custom={false}
-            allowCustom={false}
-            disabled={submitting}
-            onChange={handleSelectChange}
-          />
-        )}
-
-        {request.kind === 'input' && (
-          <textarea
-            ref={multilineRef}
-            value={value}
-            onChange={event => setValue(event.target.value)}
-            placeholder={request.placeholder}
-            disabled={submitting}
-            autoFocus
-            rows={2}
-            className="min-h-[64px] w-full resize-none overflow-y-auto rounded-md border border-border-200 bg-bg-100 p-2.5 text-[length:var(--fs-sm)] text-text-100 outline-none transition-colors hover:border-border-300 focus-visible:border-accent-main-100 focus-visible:ring-1 focus-visible:ring-accent-main-100/30"
-          />
-        )}
-
-        {request.kind === 'editor' && (
-          <textarea
-            value={value}
-            onChange={event => setValue(event.target.value)}
-            data-prompt-style={request.promptStyle ? 'true' : undefined}
-            disabled={submitting}
-            rows={compact ? 6 : 8}
-            autoFocus
-            className={`w-full resize-y rounded-md border border-border-200 bg-bg-100 p-3 ${request.promptStyle ? '' : 'font-mono '}text-[length:var(--fs-sm)] text-text-100 outline-none transition-colors hover:border-border-300 focus-visible:border-accent-main-100 focus-visible:ring-1 focus-visible:ring-accent-main-100/30`}
-          />
-        )}
-
-        {error && <p role="alert" className="text-[length:var(--fs-sm)] text-danger-100">{error}</p>}
-      </div>
-
-      {/* Actions —— 取消/提交在右；队列分页器在左；无内部分隔线 */}
-      <div className="flex items-center justify-end gap-2 px-4 py-2.5 shrink-0">
-        {onQueueNav && queueLength > 1 && (
-          <div className="mr-auto flex shrink-0 items-center gap-0.5 rounded-md bg-bg-200/70 px-0.5 py-0.5">
-            <button
-              type="button"
-              onClick={() => onQueueNav(-1)}
-              disabled={queueIndex === 0}
-              title={t('components:dialog.previous')}
-              className="flex h-5 w-5 items-center justify-center rounded text-text-400 hover:text-text-200 hover:bg-bg-000/60 transition-colors disabled:opacity-40 disabled:pointer-events-none"
-            >
-              <ChevronLeftIcon size={12} />
-            </button>
-            <span className="px-0.5 text-[length:var(--fs-xxs)] tabular-nums text-text-400">
-              {queueIndex + 1}/{queueLength}
-            </span>
-            <button
-              type="button"
-              onClick={() => onQueueNav(1)}
-              disabled={queueIndex >= queueLength - 1}
-              title={t('components:dialog.next')}
-              className="flex h-5 w-5 items-center justify-center rounded text-text-400 hover:text-text-200 hover:bg-bg-000/60 transition-colors disabled:opacity-40 disabled:pointer-events-none"
-            >
-              <ChevronRightIcon size={12} />
-            </button>
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={() => void cancel()}
+  return <QuestionnaireDock
+    title={request.title}
+    role="dialog"
+    aria-label={request.title}
+    onKeyDown={handleKeyDown}
+    onCompositionStart={() => { composingRef.current = true }}
+    onCompositionEnd={() => { composingRef.current = false }}
+    {...dock}
+  >
+    <div className="questionnaire-stack">
+      {request.kind === 'confirm' && request.message && (
+        <p className="questionnaire-body whitespace-pre-wrap">{request.message}</p>
+      )}
+      {request.kind === 'select' && selectQuestion && (
+        <NativeAskQuestion
+          question={selectQuestion}
+          ariaLabel={request.title}
+          answer={{ id: request.requestId, selectedOptions: request.options.length ? [value] : [] }}
+          custom={false}
+          allowCustom={false}
           disabled={submitting}
-          className="px-2.5 py-1 rounded-md text-[length:var(--fs-sm)] text-text-400 hover:text-danger-100 transition-colors disabled:opacity-50"
-        >
-          {t('common:cancel')}
-        </button>
-        <button
-          type="button"
-          onClick={() => void submit()}
-          disabled={submitting || !canSubmit}
-          className="px-3 py-1 rounded-md text-[length:var(--fs-sm)] font-medium bg-text-100 text-bg-000 hover:bg-text-200 transition-colors disabled:opacity-50"
-        >
-          {submitting ? '…' : request.kind === 'confirm' ? t('common:confirm') : t('common:submit')}
-        </button>
-      </div>
+          onChange={answer => setValue(answer.selectedOptions[0] ?? '')}
+        />
+      )}
+      {request.kind === 'input' && (
+        <textarea
+          ref={multilineRef}
+          aria-label={request.title}
+          value={value}
+          onChange={event => setValue(event.target.value)}
+          placeholder={request.placeholder}
+          disabled={submitting}
+          autoFocus
+          rows={2}
+          className="questionnaire-input resize-none overflow-y-auto"
+        />
+      )}
+      {request.kind === 'editor' && (
+        <textarea
+          aria-label={request.title}
+          value={value}
+          onChange={event => setValue(event.target.value)}
+          data-prompt-style={request.promptStyle ? 'true' : undefined}
+          disabled={submitting}
+          autoFocus
+          rows={8}
+          className={`questionnaire-input resize-y ${request.promptStyle ? '' : 'font-mono'}`}
+        />
+      )}
+      {error && <p role="alert" className="questionnaire-error">{error}</p>}
+      <QuestionnaireActions
+        submitLabel={request.kind === 'confirm' ? t('common:confirm') : t('common:submit')}
+        cancelLabel={t('common:cancel')}
+        canSubmit={request.kind !== 'select' || request.options.length > 0}
+        submitting={submitting}
+        onSubmit={submit}
+        onCancel={cancel}
+      />
     </div>
-  )
+  </QuestionnaireDock>
 }
