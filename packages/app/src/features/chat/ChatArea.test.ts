@@ -85,9 +85,6 @@ function createTextBlock(text: string): Extract<PiAssistantMessageItem['blocks']
   return { type: 'text', text }
 }
 
-describe('history prepend boundaries', () => {
-})
-
 describe('buildVisibleTimelineEntries', () => {
   beforeEach(() => clearVisibleTimelineMergeCache())
 
