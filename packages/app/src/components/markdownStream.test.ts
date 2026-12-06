@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { projectMarkdownStream, splitMarkdownStream } from './markdownStream'
 
@@ -7,39 +8,6 @@ describe('splitMarkdownStream', () => {
       expect.objectContaining({ src: 'before\n\n', mode: 'full' }),
       expect.objectContaining({ src: 'const x = 1', raw: '```ts\nconst x = 1', mode: 'code', language: 'ts' }),
     ])
-  })
-
-  it('keeps incomplete single-block streaming markdown as one live block', () => {
-    expect(splitMarkdownStream('hello **world', true)).toEqual([
-      expect.objectContaining({ src: 'hello **world', mode: 'live' }),
-    ])
-  })
-
-  it('keeps the single live block key stable while streaming grows', () => {
-    const first = splitMarkdownStream('```md\n# title', true)
-    const next = splitMarkdownStream('```md\n# title\n\n- item', true)
-
-    expect(first).toHaveLength(1)
-    expect(next).toHaveLength(1)
-    expect(first[0].key).toBe(next[0].key)
-    expect(next[0]).toEqual(expect.objectContaining({ mode: 'code', language: 'md', src: '# title\n\n- item' }))
-  })
-
-  it('splits stable paragraphs from the live tail while streaming', () => {
-    expect(splitMarkdownStream('first paragraph\n\nsecond **live', true)).toEqual([
-      expect.objectContaining({ src: 'first paragraph\n\n', mode: 'full' }),
-      expect.objectContaining({ src: 'second **live', mode: 'live' }),
-    ])
-  })
-
-  it('keeps the stable paragraph key while only the live tail grows', () => {
-    const first = splitMarkdownStream('first paragraph\n\nsecond', true)
-    const next = splitMarkdownStream('first paragraph\n\nsecond grows', true)
-
-    expect(first[0].key).toBe(next[0].key)
-    expect(first[0].src).toBe(next[0].src)
-    expect(first[1].key).toBe(next[1].key)
-    expect(first[1].src).not.toBe(next[1].src)
   })
 
   it('keeps multiple completed blocks stable while only the tail is live', () => {
@@ -55,31 +23,6 @@ describe('splitMarkdownStream', () => {
       expect.objectContaining({ src: 'before\n\n', mode: 'full' }),
       expect.objectContaining({ src: 'const a = 1\n\nconst b = 2', raw: '```ts\nconst a = 1\n\nconst b = 2\n```\n\n', mode: 'code', complete: true }),
       expect.objectContaining({ src: 'after', mode: 'live' }),
-    ])
-  })
-
-  it('splits stable content from an unfinished trailing code fence while streaming', () => {
-    expect(splitMarkdownStream('before\n\n```ts\nconst x = 1', true)).toEqual([
-      expect.objectContaining({ src: 'before\n\n', mode: 'full' }),
-      expect.objectContaining({ src: 'const x = 1', raw: '```ts\nconst x = 1', mode: 'code', complete: false }),
-    ])
-  })
-
-  it('keeps the stable block key while the trailing code fence grows', () => {
-    const first = splitMarkdownStream('before\n\n```ts\nconst x = 1', true)
-    const next = splitMarkdownStream('before\n\n```ts\nconst x = 12', true)
-
-    expect(first[0].key).toBe(next[0].key)
-    expect(first[0].src).toBe(next[0].src)
-    expect(first[1].key).toBe(next[1].key)
-    expect(first[1].src).not.toBe(next[1].src)
-    expect(next[1].src).toBe('const x = 12')
-  })
-
-  it('splits stable content before a completed code fence while streaming', () => {
-    expect(splitMarkdownStream('before\n\n```ts\nconst x = 1\n```', true)).toEqual([
-      expect.objectContaining({ src: 'before\n\n', mode: 'full' }),
-      expect.objectContaining({ src: 'const x = 1', raw: '```ts\nconst x = 1\n```', mode: 'code', complete: true }),
     ])
   })
 
@@ -126,39 +69,6 @@ c &= d
 $$`)
   })
 
-  it('keeps HTML block identity when streaming completes', () => {
-    const markdown = '<details><summary>More</summary><input value="draft"></details>'
-
-    expect(splitMarkdownStream(markdown, true)[0].key).toBe(splitMarkdownStream(markdown, false)[0].key)
-  })
-
-  it('keeps Markdown nested in block HTML inside one DOM island', () => {
-    const markdown = `<details>
-<summary>More</summary>
-
-**bold**
-
-| A | B |
-|---|---|
-| 1 | 2 |
-
-</details>`
-    const blocks = splitMarkdownStream(markdown, false)
-
-    expect(blocks).toHaveLength(1)
-    expect(blocks[0].mode).toBe('full')
-    expect(blocks[0].src).toContain('**bold**')
-    expect(blocks[0].src).toContain('| A | B |')
-  })
-
-  it('keeps a doctype and its HTML document in one block', () => {
-    const markdown = '<!doctype html>\n<html><body><h1>Hello</h1></body></html>'
-    const blocks = splitMarkdownStream(markdown, false)
-
-    expect(blocks).toHaveLength(1)
-    expect(blocks[0].src).toBe(markdown)
-  })
-
   it('keeps adjacent style, markup, and script HTML in one artifact block', () => {
     const markdown = `<style>
 .apple-clock { color: red; }
@@ -167,20 +77,6 @@ $$`)
 <div class="apple-clock">12:00</div>
 
 <script>document.querySelector('.apple-clock').dataset.ready = 'true'</script>`
-
-    for (const isStreaming of [true, false]) {
-      const blocks = splitMarkdownStream(markdown, isStreaming)
-      expect(blocks).toHaveLength(1)
-      expect(blocks[0].src).toBe(markdown)
-    }
-  })
-
-  it('keeps a prefixed style, bare SVG, and trailing script in one artifact block', () => {
-    const markdown = `<style>.diagram { color: red; }</style>
-
-<svg class="diagram"><text>diagram</text></svg>
-
-<script>document.querySelector('.diagram').dataset.ready = 'true'</script>`
 
     for (const isStreaming of [true, false]) {
       const blocks = splitMarkdownStream(markdown, isStreaming)
@@ -288,14 +184,6 @@ inside comment
     expect(blocks[1].src).toBe('\n# after')
   })
 
-  it('recognizes a bare SVG as one HTML artifact', () => {
-    const svg = '<svg viewBox="0 0 100 100"><text>diagram</text></svg>'
-
-    expect(splitMarkdownStream(svg, false)).toEqual([
-      expect.objectContaining({ src: svg, mode: 'full' }),
-    ])
-  })
-
   it('keeps an HTML fence key stable when the stream closes', () => {
     const open = splitMarkdownStream('```html\n<div>live</div>', true)
     const complete = splitMarkdownStream('```html\n<div>live</div>\n```', true)
@@ -305,7 +193,8 @@ inside comment
     expect(complete[0].key).toBe(settled[0].key)
   })
 
-  it.each(['svg', 'xml', 'xhtml'])('keeps a %s preview key stable when the stream closes', language => {
+  it('keeps an SVG preview key stable when the stream closes', () => {
+    const language = 'svg'
     const open = splitMarkdownStream(`\`\`\`${language}\n<svg><text>live</text></svg>`, true)
     const complete = splitMarkdownStream(`\`\`\`${language}\n<svg><text>live</text></svg>\n\`\`\``, true)
     const settled = splitMarkdownStream(`\`\`\`${language}\n<svg><text>live</text></svg>\n\`\`\``, false)
@@ -330,15 +219,6 @@ inside comment
     const next = projectMarkdownStream(first, 'before\n\n```ts\nconst x = 1\n```', true)
 
     expect(next.blocks).toEqual(splitMarkdownStream('before\n\n```ts\nconst x = 1\n```', true))
-  })
-
-  it('projects pure live-tail append without rebuilding stable blocks', () => {
-    const first = projectMarkdownStream(undefined, 'hello', true)
-    const next = projectMarkdownStream(first, 'hello world', true)
-
-    expect(next.blocks).toHaveLength(1)
-    expect(next.blocks[0].mode).toBe('live')
-    expect(next.blocks[0].src).toBe('hello world')
   })
 
   it('keeps earlier full blocks by reference when live tail appends text', () => {

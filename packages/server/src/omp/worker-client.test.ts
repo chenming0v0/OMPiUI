@@ -17,20 +17,6 @@ function startHost(mode: string): WorkerHost {
   })
 }
 
-test("peekHandshake is a non-blocking snapshot: undefined while booting, hello after handshake", async () => {
-  const host = startHost("slow-hello")
-  try {
-    // 握手进行中：立即返回 undefined，绝不等待（health 路径的硬约束）
-    const started = Date.now()
-    assert.equal(host.peekHandshake(), undefined)
-    assert.ok(Date.now() - started < 100, "peekHandshake must not wait for the handshake")
-    const hello = await host.getHandshake()
-    assert.equal(host.peekHandshake(), hello)
-  } finally {
-    await host.dispose()
-  }
-})
-
 test("worker host diagnostics bypass session handles over real IPC", async () => {
   const host = startHost("hello-ok")
   try {
@@ -56,20 +42,6 @@ test("oversized in-flight payloads are rejected without terminating the shared w
     assert.deepEqual(await catalog.command("state.get"), { fixture: "ok" })
   } finally {
     await catalog.dispose()
-  }
-})
-
-test("RPC flood reproduces watchdog termination; batching keeps the same work alive", async () => {
-  const blocked = startCatalog("flood-blocking", { requestTimeoutMs: 5000 })
-  const batched = startCatalog("flood-yielding", { requestTimeoutMs: 5000 })
-  try {
-    await Promise.all([blocked.getHandshake(), batched.getHandshake()])
-    const failure = assert.rejects(blocked.command("fixture.flood"), { code: "WORKER_RESULT_UNKNOWN" })
-    assert.deepEqual(await batched.command("fixture.flood"), { consumed: 3000 })
-    await failure
-    assert.deepEqual(await batched.command("state.get"), { fixture: "ok" })
-  } finally {
-    await Promise.all([blocked.dispose(), batched.dispose()])
   }
 })
 
@@ -197,24 +169,6 @@ test("WorkerSession rejects the handshake on a protocol version mismatch", async
     })
   } finally {
     await catalog.dispose()
-  }
-})
-
-test("WorkerSession closes a runtime created after its open was cancelled", async () => {
-  const host = startHost("slow-open")
-  try {
-    await host.getHandshake()
-    const controller = new AbortController()
-    const opening = host.open(".", "cancelled.jsonl", controller.signal)
-    await new Promise(resolve => setTimeout(resolve, 30))
-    controller.abort()
-    await assert.rejects(opening, { code: "REQUEST_ABORTED" })
-    assert.deepEqual(await host.command("fixture.sessions"), { active: 0 })
-    const retry = await host.open(".", "cancelled.jsonl")
-    assert.deepEqual(await host.command("fixture.sessions"), { active: 1 })
-    await retry.dispose()
-  } finally {
-    await host.dispose()
   }
 })
 

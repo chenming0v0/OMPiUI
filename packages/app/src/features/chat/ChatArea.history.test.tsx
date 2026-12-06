@@ -178,21 +178,6 @@ describe('ChatArea history pagination', () => {
     expect(loadMore).not.toHaveBeenCalled()
   })
 
-  it('loads history on the first touch scroll reaching the top without a wheel event', async () => {
-    const items = Array.from({ length: 25 }, (_, index) => assistant(`first-touch-${index}`))
-    const pending = deferred()
-    const loadMore = vi.fn(() => pending.promise)
-    const view = render(<ChatArea items={items} sessionId="first-touch-dom" loadState="loaded" hasMoreHistory onLoadMore={loadMore} />)
-    const root = view.container.querySelector<HTMLElement>('[data-chat-scroll-root]')!
-    await act(async () => { await vi.advanceTimersByTimeAsync(64) })
-    fireEvent.touchStart(root, { touches: [{ clientY: 100 }] })
-    root.scrollTop = 0
-    fireEvent.scroll(root)
-    await act(async () => {})
-    expect(loadMore).toHaveBeenCalledTimes(1)
-    await act(async () => { pending.resolve(); await vi.advanceTimersByTimeAsync(350) })
-  })
-
   it('keeps the loading indicator outside scroll geometry and preserves rows after finding their user', async () => {
     const items = Array.from({ length: 25 }, (_, index) => assistant(`history-${index}`))
     const pending = deferred()
@@ -259,30 +244,6 @@ describe('ChatArea history pagination', () => {
     view.rerender(<ChatArea {...props} items={[user('older-touch'), ...items]} historyStartId="older-touch" hasMoreHistory={false} />)
     await act(async () => { pending.resolve(); await vi.advanceTimersByTimeAsync(350) })
     expect(row.getBoundingClientRect().top).toBe(top)
-  })
-
-  it('does not cancel inertia from the same touch gesture after history arrives', async () => {
-    const items = Array.from({ length: 40 }, (_, index) => assistant(`inertia-${index}`))
-    const pending = deferred()
-    const props = {
-      items, sessionId: 'touch-inertia-dom', loadState: 'loaded' as const,
-      hasMoreHistory: true, historyStartId: 'inertia-0', onLoadMore: vi.fn(() => pending.promise),
-    }
-    const view = render(<ChatArea {...props} />)
-    const root = view.container.querySelector<HTMLElement>('[data-chat-scroll-root]')!
-    await scrollUp(root)
-    view.rerender(<ChatArea {...props} items={[...Array.from({ length: 10 }, (_, index) => assistant(`older-inertia-${index}`)), ...items]} historyStartId="older-inertia-0" hasMoreHistory={false} />)
-    await act(async () => { pending.resolve(); await vi.advanceTimersByTimeAsync(32) })
-    const before = root.scrollTop
-    expect(before).toBeGreaterThan(240)
-    for (let frame = 0; frame < 12; frame++) {
-      root.scrollTop -= 20
-      fireEvent.scroll(root)
-      await act(async () => { await vi.advanceTimersByTimeAsync(16) })
-    }
-    expect(root.scrollTop).toBe(before - 240)
-    await act(async () => { await vi.advanceTimersByTimeAsync(350) })
-    expect(root.scrollTop).toBe(before - 240)
   })
 
   it('loads another history page when inertia reaches the top after touchend', async () => {

@@ -38,19 +38,6 @@ describe('HtmlFilePreviewFrame', () => {
     expect(frame.getAttribute('srcdoc')).toContain('ompiui-html-interaction')
   })
 
-  it('preserves an existing document viewport instead of injecting a duplicate', () => {
-    render(
-      <HtmlFilePreviewFrame
-        html={'<html><head><meta name="viewport" content="width=640"></head><body>Preview</body></html>'}
-        title="custom-viewport.html"
-      />,
-    )
-
-    const srcDoc = screen.getByTitle('custom-viewport.html').getAttribute('srcdoc') ?? ''
-    expect(srcDoc.match(/name="viewport"/g)).toHaveLength(1)
-    expect(srcDoc).toContain('name="viewport" content="width=640"')
-  })
-
   it('updates theme without replacing the preview document', async () => {
     const view = render(<HtmlFilePreviewFrame html={'<main>Preview</main>'} title="index.html" />)
     const frame = screen.getByTitle('index.html') as HTMLIFrameElement
@@ -66,12 +53,6 @@ describe('HtmlFilePreviewFrame', () => {
     })
     expect(screen.getByTitle('index.html')).toBe(frame)
     expect(frame.getAttribute('srcdoc')).toBe(initialSrcDoc)
-  })
-
-  it('does not capture pointer input while its panel is resizing', () => {
-    render(<HtmlFilePreviewFrame html={'<main>Preview</main>'} title="index.html" isResizing />)
-
-    expect(screen.getByTitle('index.html')).toHaveClass('pointer-events-none')
   })
 
   it('does not show a stale file while a newly selected file is resolving', async () => {

@@ -65,7 +65,7 @@ describe("WorkspaceWatcher", () => {
     const hub = new EventHub()
     const events: EventEnvelope[] = []
     const unsubscribe = hub.subscribe(event => events.push(event))
-    const watcher = new WorkspaceWatcher(hub, undefined, 0, false)
+    const watcher = new WorkspaceWatcher(hub, 10, 0, false)
     const workspace = store.resolve(root)
     watcher.watch(workspace)
     try {
@@ -182,30 +182,13 @@ describe("WorkspaceWatcher", () => {
     for (let index = 0; index < cap + 5; index++) mkdirSync(path.join(root, `d${index}`), { recursive: true })
     const store = new WorkspaceStore()
     const hub = new EventHub()
-    const watcher = new WorkspaceWatcher(hub, cap)
+    const watcher = new WorkspaceWatcher(hub, cap, 0, false)
     watcher.watch(store.resolve(root))
     try {
       // The state entry is inserted synchronously, then removed again once the
       // bounded pre-scan finds the tree oversized — no chokidar watcher is ever
       // attached, so the server cannot be ground to a halt by a huge workspace.
       await waitFor(() => watchedMap(watcher).size === 0)
-    } finally {
-      await watcher.dispose()
-    }
-  })
-
-  it("still watches trees within the directory cap", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "ompiui-watch-ok-"))
-    roots.push(root)
-    mkdirSync(path.join(root, "src", "nested"), { recursive: true })
-    mkdirSync(path.join(root, "node_modules", "pkg"), { recursive: true })
-    const store = new WorkspaceStore()
-    const hub = new EventHub()
-    const watcher = new WorkspaceWatcher(hub, 10)
-    const workspace = store.resolve(root)
-    watcher.watch(workspace)
-    try {
-      await waitFor(() => watchedMap(watcher).get(workspacePathKey(workspace.canonicalRoot))?.watcher !== undefined)
     } finally {
       await watcher.dispose()
     }

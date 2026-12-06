@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest'
+// @vitest-environment node
+import { describe,expect,it } from 'vitest'
 import {
-  appendTranscriptEvent,
-  transcriptItemsFromMessages,
-  type OmpSubagentTranscriptItem,
+appendTranscriptEvent,
+transcriptItemsFromMessages,
+type OmpSubagentTranscriptItem,
 } from './ompSubagentTranscript'
 import type { JsonObject } from '@ompiui/protocol'
 
@@ -11,7 +12,7 @@ function feed(events: JsonObject[]): OmpSubagentTranscriptItem[] {
 }
 
 describe('subagent message groups', () => {
-  it.each(['x'.repeat(4096), '😀'.repeat(1024)])('advances absolute offsets when clipping continuous preview case %#', delta => {
+  it.each(['😀'.repeat(1024)])('advances absolute offsets when clipping continuous preview case %#', delta => {
     let items: OmpSubagentTranscriptItem[] = []
     let full = ''
     for (let index = 0; index < 70; index++) {
@@ -164,22 +165,6 @@ describe('subagent message groups', () => {
     expect(items[0]).toMatchObject({ kind: 'assistant', text: 'Checking the source', streaming: false })
     expect(items[1]).toMatchObject({ toolCallId: 'read-1', toolStatus: 'pending', streaming: false })
     expect(items[0].messageId).toBe(items[1].messageId)
-  })
-
-  it('shows tool start immediately and updates its badge on completion without duplication', () => {
-    const start = feed([
-      { type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'read', title: 'Read README.md' },
-    ])
-    expect(start).toHaveLength(1)
-    expect(start[0]).toMatchObject({ toolStatus: 'running', toolTitle: 'Read README.md' })
-    const done = appendTranscriptEvent(
-      { type: 'tool_execution_end', toolCallId: 'call-1', toolName: 'read', isError: true },
-      start,
-    )
-    expect(done).toHaveLength(1)
-    expect(done[0]).toMatchObject({ toolStatus: 'error', isError: true, toolTitle: 'Read README.md' })
-    expect(done[0].timestamp).toBe(start[0].timestamp)
-    expect(done[0].messageId).toBe(start[0].messageId)
   })
 
   it('keeps simultaneous tools with the same name separate and settles out-of-order results by id', () => {

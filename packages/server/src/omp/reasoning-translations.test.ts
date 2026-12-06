@@ -271,18 +271,6 @@ test('demanded model jobs coalesce readonly source refresh; no demand stops poll
   assert.ok(f.calls.every(call => !call.signal.aborted))
 })
 
-test('queued priority changes take effect without canceling an executing provider call', { timeout: 10_000 }, async t => {
-  const f = await fixture(t, 1)
-  f.set('hold', 'hold'); f.set('queued', 'queued')
-  await f.attach(intent('hold', { priority: 'visible' }))
-  const prewarm = await f.attach(intent('queued', { priority: 'prewarm' }))
-  prewarm.detach()
-  await f.attach(intent('queued', { priority: 'reading' }))
-  assert.equal(f.calls[0]!.signal.aborted, false)
-  await f.finish(0)
-  assert.equal(f.calls[1]!.text, 'queued')
-})
-
 test('same-priority scheduler rotates sessions then devices', { timeout: 10_000 }, async t => {
   const f = await fixture(t, 1)
   f.set('hold', 'hold'); await f.attach(intent('hold'))

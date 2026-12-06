@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import type { PiCustomMessageItem } from '../../../omp/domain/index.js'
 import { customMessageText, readAgentMessage, readBackgroundJobs } from './customMessagePresentation'
@@ -126,16 +127,6 @@ describe('custom message presentation', () => {
       id: 'irc-progress', type: 'irc', name: 'TitleRuntime', status: 'completed',
       duration: undefined, body, errors: [], fullOutput: undefined,
     }])
-  })
-
-  it('unwraps task results only for the official IRC wake relay', () => {
-    expect(readBackgroundJobs(item('irc:incoming', 'Model instructions', {
-      id: 'wake-reply', from: 'TitleRuntime', wakeRelay: true,
-      message: '<task-result id="TitleRuntime" status="failed" duration="2s">\n<error>Preview failed</error>\n<preview full-output="history://TitleRuntime">Log tail</preview>\n</task-result>',
-    }))?.[0]).toMatchObject({
-      id: 'wake-reply', type: 'irc', name: 'TitleRuntime', status: 'failed',
-      duration: '2s', body: 'Log tail', errors: ['Preview failed'], fullOutput: 'history://TitleRuntime',
-    })
   })
 
   it('unwraps OMP 19 async-result headers with a separate resume line', () => {

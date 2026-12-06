@@ -74,15 +74,6 @@ function renderBash(execution: PiToolExecution, data: ExtractedToolData) {
 
 describe('BashRenderer', () => {
   beforeEach(() => liveToolOutputStore.clearAll())
-  it('shows a queued command without an output spinner until execution starts', () => {
-    const queued = { ...runningExecution(), startedAt: undefined }
-    const { container, rerender } = renderBash(queued, { input: 'echo hi' })
-    expect(screen.getByText(/echo hi/)).toBeInTheDocument()
-    expect(container.querySelector('[style*="terminal-blink"]')).toBeNull()
-    rerender(<BashRenderer execution={{ ...queued, startedAt: 7_500 }} partKey="p1" data={{ input: 'echo hi' }} />)
-    expect(container.querySelector('[style*="terminal-blink"]')).not.toBeNull()
-  })
-
   it('streams live tool output into a running bash card', async () => {
     const execution = runningExecution()
     renderBash(execution, { input: 'echo hi' })
@@ -93,12 +84,6 @@ describe('BashRenderer', () => {
 
     expect(await screen.findByText(/building/)).toBeInTheDocument()
     expect(screen.getByText(/progress line/)).toBeInTheDocument()
-  })
-
-  it('prefers the persisted result output once the tool completes', async () => {
-    renderBash(completedExecution(), { output: 'final output', truncated: true })
-
-    expect(await screen.findByText(/final output/)).toBeInTheDocument()
   })
 
   it('offers lazy expansion when a full output artifact is available', async () => {

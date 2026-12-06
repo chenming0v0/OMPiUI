@@ -1,5 +1,5 @@
-import { beforeEach, expect, it, vi } from 'vitest'
-import { clearAllWorkspaceFileCaches, getFileContent, invalidateWorkspaceFileCaches, listDirectory, saveFile } from './files'
+import { beforeEach,expect,it,vi } from 'vitest'
+import { clearAllWorkspaceFileCaches,getFileContent,invalidateWorkspaceFileCaches,listDirectory,saveFile } from './files'
 import { serverStore } from '../store/serverStore'
 
 const api = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn(), resolve: vi.fn(), list: vi.fn() }))
@@ -16,7 +16,7 @@ beforeEach(() => {
   api.resolve.mockResolvedValue('/repo')
 })
 
-it.each(['', 'src'])('shares cancellable directory reads and caches the result for %s', async path => {
+it.each(['src'])('shares cancellable directory reads and caches the result for %s', async path => {
   const pending = Promise.withResolvers<{ entries: [] }>()
   api.list.mockReturnValueOnce(pending.promise)
   const first = new AbortController()

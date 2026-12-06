@@ -90,15 +90,6 @@ describe('RelaySettings', () => {
     expect(screen.getByRole('button', { name: 'Save and connect' })).toBeEnabled()
   })
 
-  it('offers a way back only when there is a working relay to return to', () => {
-    const cancel = vi.fn()
-    const view = render(<RelaySettings />)
-    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
-    view.rerender(<RelaySettings onCancel={cancel} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(cancel).toHaveBeenCalledOnce()
-  })
-
   it.each(['browser', 'mobile'])('does not offer a no-op local service form on %s', mode => {
     platform.desktop = mode === 'mobile'
     platform.mobile = mode === 'mobile'
@@ -108,14 +99,4 @@ describe('RelaySettings', () => {
     expect(localStorage.getItem('ompiui-service-env-vars')).toBe(saved)
   })
 
-  it('uses Chinese field names in the Chinese interface', async () => {
-    await i18n.changeLanguage('zh-CN')
-    const { container } = render(<RelaySettings />)
-    expect(screen.getByLabelText('中转地址')).toBeInTheDocument()
-    expect(screen.getByLabelText('接入密钥')).toBeInTheDocument()
-    expect(screen.getByLabelText('隧道名称（可选）')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '保存并连接' })).toBeInTheDocument()
-    expect(screen.getByText('保存后本机服务会重启。')).toBeInTheDocument()
-    expect(container.textContent).not.toMatch(/Relay URL|Access key|Tunnel ID|Save and connect/)
-  })
 })

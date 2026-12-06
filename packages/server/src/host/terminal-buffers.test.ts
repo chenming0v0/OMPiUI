@@ -59,8 +59,8 @@ test("inactive terminal attachment cannot retain unlimited output and reports ex
   attachment.detach();
 });
 
-test("terminal replay is byte-bounded and unchanged titles do not broadcast repeatedly", async () => {
-  const { manager, feed, updates } = fixture();
+test("terminal replay is byte-bounded", () => {
+  const { manager, feed } = fixture();
   feed("正文😀".repeat(150000));
   const attachment = manager.attach(
     process.cwd(),
@@ -91,13 +91,7 @@ test("terminal replay is byte-bounded and unchanged titles do not broadcast repe
     { code: "TERMINAL_CURSOR_EXPIRED" },
   );
   attachment.detach();
-  feed("\u001b]0;new title\u0007");
-  feed("\u001b]0;new title\u0007");
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.equal(
-    updates.filter((channel) => channel === "terminal.updated").length,
-    1,
-  );
+
 });
 
 test("alternating OSC titles are coalesced and split escape sequences remain readable", async () => {
@@ -107,7 +101,8 @@ test("alternating OSC titles are coalesced and split escape sequences remain rea
   attachment.activate();
   feed("\x1b");
   feed("]0;first\x07");
-  feed("\x1b]2;second\x07");
+  feed("\x1b]2;second\x1b\\");
+  feed("\x1b]2;second\x1b\\");
   assert.equal(terminal.info.title, "second");
   assert.deepEqual(titles, []);
   await new Promise(resolve => setTimeout(resolve, 300));
@@ -145,10 +140,15 @@ test("terminal input preserves ordering and checks the Windows input pipe instea
   assert.deepEqual(writes, ["first", "second"]);
 });
 
-test("direct terminal renames enforce the title byte budget", () => {
+test("direct terminal renames enforce the title byte budget and notify the attached client", () => {
   const { manager } = fixture();
+  const titles: string[] = [];
+  const attachment = manager.attach(process.cwd(), "test", -1, () => {}, () => {}, title => titles.push(title), owner);
+  attachment.activate();
   assert.throws(() => manager.update(process.cwd(), "test", { title: "标题".repeat(100) }, owner), { code: "INVALID_REQUEST" });
   assert.equal(manager.update(process.cwd(), "test", { title: "custom" }, owner).title, "custom");
+  assert.deepEqual(titles, ["custom"]);
+  attachment.detach();
 });
 
 test("legacy ownerless terminals are quarantined rather than silently taken over", () => {

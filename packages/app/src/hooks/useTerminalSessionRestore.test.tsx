@@ -3,6 +3,7 @@ import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTerminalSessionRestore } from './useTerminalSessionRestore'
 import { layoutStore } from '../store/layoutStore'
+import { piEventStream } from '../omp/eventStream'
 
 const { activeServerSnapshot, listHostTerminalsMock, onServerChangeMock, resolveWorkspacePathMock, serverChangeCallback, serverHealthSnapshot, serverSnapshot, uiErrorHandlerMock } = vi.hoisted(() => ({
   activeServerSnapshot: { id: 'test', url: '', token: '' },
@@ -45,6 +46,8 @@ vi.mock('../utils', async importOriginal => {
 describe('useTerminalSessionRestore', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.spyOn(piEventStream, 'connectWorkspace').mockImplementation(() => {})
+    vi.spyOn(piEventStream, 'disconnectWorkspace').mockImplementation(() => {})
     resolveWorkspacePathMock.mockImplementation(async (directory?: string) => directory ?? 'C:/startup')
     serverChangeCallback.current = undefined
     onServerChangeMock.mockImplementation((callback: () => void) => {

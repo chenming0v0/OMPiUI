@@ -94,7 +94,7 @@ afterEach(() => {
 })
 
 describe.each(['body', 'table'] as const)('MarkdownRenderer %s images', layout => {
-  it.each(['images/设计 草稿.jpg', 'C:/repo/images/设计 草稿.jpg'])(
+  it.each([layout === 'body' ? 'images/设计 草稿.jpg' : 'C:/repo/images/设计 草稿.jpg'])(
     'loads and links a local image through the pane workspace: %s',
     async path => {
       renderImage(encodeURI(path), layout)
@@ -134,7 +134,7 @@ describe.each(['body', 'table'] as const)('MarkdownRenderer %s images', layout =
     expectRead(1, path, true)
   })
 
-  it.each(['FILE_NOT_FOUND', 'PERMISSION_DENIED'])('shows a visible error instead of a broken image for %s', async code => {
+  it.each([layout === 'body' ? 'FILE_NOT_FOUND' : 'PERMISSION_DENIED'])('shows a visible error instead of a broken image for %s', async code => {
     mocks.postHostCommand.mockRejectedValueOnce(Object.assign(new Error('Image cannot be read'), { code }))
     renderImage('images/unavailable.jpg', layout)
 
@@ -144,45 +144,6 @@ describe.each(['body', 'table'] as const)('MarkdownRenderer %s images', layout =
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
     expect(mocks.postHostCommand).toHaveBeenCalledTimes(1)
     expect(mocks.createObjectURL).not.toHaveBeenCalled()
-  })
-
-  it('identifies an outdated backend without blaming the image or retrying through another file API', async () => {
-    mocks.postHostCommand.mockRejectedValueOnce(Object.assign(new Error('unknown host command: files.readImage'), {
-      code: 'UNKNOWN_COMMAND',
-    }))
-    renderImage('images/preview.jpg', layout)
-
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('Update and restart that backend')
-    expect(alert).not.toHaveTextContent('file may be missing')
-    expect(screen.queryByRole('img')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Allow loading/ })).not.toBeInTheDocument()
-    expect(mocks.postHostCommand).toHaveBeenCalledTimes(1)
-  })
-
-  it('discards an old backend result while loading from the new generation', async () => {
-    const oldRequest = Promise.withResolvers<FileReadResponse>()
-    const newRequest = Promise.withResolvers<FileReadResponse>()
-    mocks.postHostCommand.mockReturnValueOnce(oldRequest.promise).mockReturnValueOnce(newRequest.promise)
-    renderImage('images/preview.jpg', layout)
-    expect(await screen.findByRole('status')).toBeVisible()
-    expect(screen.queryByRole('img')).not.toBeInTheDocument()
-    await waitFor(() => expect(mocks.postHostCommand).toHaveBeenCalledTimes(1))
-
-    act(() => {
-      mocks.generation += 1
-      for (const listener of mocks.listeners) listener()
-    })
-    await waitFor(() => expect(mocks.postHostCommand).toHaveBeenCalledTimes(2))
-    expectRead(1, 'images/preview.jpg')
-
-    await act(async () => { oldRequest.resolve(imageResponse) })
-    expect(screen.queryByRole('img')).not.toBeInTheDocument()
-    expect(mocks.createObjectURL).not.toHaveBeenCalled()
-
-    await act(async () => { newRequest.resolve(imageResponse) })
-    await expectLoadedImage('blob:markdown-image-1')
-    expect(mocks.createObjectURL).toHaveBeenCalledTimes(1)
   })
 
   it('preserves loaded images as streaming text grows and updates changed image sources and alt text', async () => {
@@ -215,8 +176,61 @@ describe.each(['body', 'table'] as const)('MarkdownRenderer %s images', layout =
     expect(mocks.postHostCommand).toHaveBeenCalledTimes(2)
   })
 
+  it.each(['javascript:alert(1)', 'data:image/jpeg;base64,/9j/2Q=='])(
+    'never fetches or renders an unsafe image source: %s',
+    async src => {
+      renderImage(src, layout)
+      await act(async () => { await Promise.resolve() })
+
+      expect(mocks.postHostCommand).not.toHaveBeenCalled()
+      expect(mocks.createObjectURL).not.toHaveBeenCalled()
+      expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    },
+  )
+})
+
+describe('MarkdownImage lifecycle', () => {
+  it('identifies an outdated backend without blaming the image or retrying through another file API', async () => {
+    mocks.postHostCommand.mockRejectedValueOnce(Object.assign(new Error('unknown host command: files.readImage'), {
+      code: 'UNKNOWN_COMMAND',
+    }))
+    renderImage('images/preview.jpg', 'body')
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Update and restart that backend')
+    expect(alert).not.toHaveTextContent('file may be missing')
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Allow loading/ })).not.toBeInTheDocument()
+    expect(mocks.postHostCommand).toHaveBeenCalledTimes(1)
+  })
+
+  it('discards an old backend result while loading from the new generation', async () => {
+    const oldRequest = Promise.withResolvers<FileReadResponse>()
+    const newRequest = Promise.withResolvers<FileReadResponse>()
+    mocks.postHostCommand.mockReturnValueOnce(oldRequest.promise).mockReturnValueOnce(newRequest.promise)
+    renderImage('images/preview.jpg', 'body')
+    expect(await screen.findByRole('status')).toBeVisible()
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    await waitFor(() => expect(mocks.postHostCommand).toHaveBeenCalledTimes(1))
+
+    act(() => {
+      mocks.generation += 1
+      for (const listener of mocks.listeners) listener()
+    })
+    await waitFor(() => expect(mocks.postHostCommand).toHaveBeenCalledTimes(2))
+    expectRead(1, 'images/preview.jpg')
+
+    await act(async () => { oldRequest.resolve(imageResponse) })
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    expect(mocks.createObjectURL).not.toHaveBeenCalled()
+
+    await act(async () => { newRequest.resolve(imageResponse) })
+    await expectLoadedImage('blob:markdown-image-1')
+    expect(mocks.createObjectURL).toHaveBeenCalledTimes(1)
+  })
+
   it('revokes the loaded blob when the renderer unmounts', async () => {
-    const view = renderImage('images/preview.jpg', layout)
+    const view = renderImage('images/preview.jpg', 'body')
     await expectLoadedImage('blob:markdown-image-1')
     expect(mocks.revokeObjectURL).not.toHaveBeenCalled()
 
@@ -229,7 +243,7 @@ describe.each(['body', 'table'] as const)('MarkdownRenderer %s images', layout =
   it('does not create a blob for a request that finishes after unmount', async () => {
     const pending = Promise.withResolvers<FileReadResponse>()
     mocks.postHostCommand.mockReturnValueOnce(pending.promise)
-    const view = renderImage('images/preview.jpg', layout)
+    const view = renderImage('images/preview.jpg', 'body')
     await waitFor(() => expect(mocks.postHostCommand).toHaveBeenCalledTimes(1))
 
     view.unmount()
@@ -240,22 +254,10 @@ describe.each(['body', 'table'] as const)('MarkdownRenderer %s images', layout =
 
   it('leaves HTTPS images and their links unchanged without a host read', async () => {
     const src = 'https://example.com/images/preview.jpg?width=320'
-    renderImage(src, layout)
+    renderImage(src, 'table')
 
     await expectLoadedImage(src)
     expect(mocks.postHostCommand).not.toHaveBeenCalled()
     expect(mocks.createObjectURL).not.toHaveBeenCalled()
   })
-
-  it.each(['javascript:alert(1)', 'data:image/jpeg;base64,/9j/2Q=='])(
-    'never fetches or renders an unsafe image source: %s',
-    async src => {
-      renderImage(src, layout)
-      await act(async () => { await Promise.resolve() })
-
-      expect(mocks.postHostCommand).not.toHaveBeenCalled()
-      expect(mocks.createObjectURL).not.toHaveBeenCalled()
-      expect(screen.queryByRole('img')).not.toBeInTheDocument()
-    },
-  )
 })

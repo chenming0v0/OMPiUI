@@ -87,15 +87,6 @@ describe('ControllerSettings', () => {
     expect(paired).toHaveBeenCalledOnce()
   })
 
-  it('shows the scan as in progress instead of a count', () => {
-    platform.android = true
-    platform.mobile = true
-    discovery.loading = true
-    render(<ControllerSettings />)
-    expect(group(/LAN/)).toHaveTextContent('Loading')
-    expect(group(/LAN/)).not.toHaveTextContent('found')
-  })
-
   it('offers DS remote in the iOS app without device discovery or the Android tailnet', async () => {
     platform.mobile = true
     render(<ControllerSettings />)

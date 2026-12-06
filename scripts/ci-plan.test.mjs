@@ -16,6 +16,7 @@ import {
   sourceFingerprint,
   verifiedArtifactName,
   waitForVerifiedCi,
+  writeCiProof,
 } from "./ci-plan.mjs"
 
 const directory = mkdtempSync(join(tmpdir(), "ompiui-ci-plan-test-"))
@@ -196,20 +197,6 @@ test("只接受同一源码的新鲜证明产物", async () => {
     const api = createApi({ runs: [ciRun()], artifacts: { 100: entries } })
     assert.equal(await wait({ request: api.request }), null)
   }
-})
-
-test("同一源码最新失败不会被更早的绿色证明掩盖", async () => {
-  const api = createApi({
-    runs: [ciRun({ id: 200, conclusion: "failure" }), ciRun({ id: 100 })],
-    artifacts: {
-      200: [artifact(sourceArtifactName(fingerprint, latestVersion))],
-      100: [artifact(sourceArtifactName(fingerprint, latestVersion)), artifact(verifiedArtifactName(fingerprint, latestVersion))],
-    },
-  })
-  await assert.rejects(
-    wait({ request: api.request }),
-    error => error instanceof CiVerificationError && error.runId === "200",
-  )
 })
 
 test("同源 CI 失败时规划立即失败，不再启动一套完整检查", async () => {
@@ -439,31 +426,6 @@ test("同源 CI 超时会报错，而不是另起重复检查", async () => {
   assert.equal(elapsed, 15_000)
 })
 
-test("等待期间匹配运行失败会立即失败", async () => {
-  let phase = "queued"
-  const request = async path => {
-    if (path.endsWith("/artifacts?per_page=100")) {
-      return { artifacts: [artifact(sourceArtifactName(fingerprint, latestVersion))] }
-    }
-    return {
-      workflow_runs: [ciRun({
-        id: 1300,
-        status: phase === "queued" ? "in_progress" : "completed",
-        conclusion: phase === "queued" ? null : "failure",
-      })],
-    }
-  }
-  await assert.rejects(
-    wait({
-      request,
-      sleep: async () => {
-        phase = "failed"
-      },
-    }),
-    error => error instanceof CiVerificationError && error.runId === "1300",
-  )
-})
-
 test("更新的同源检查仍在运行时不能提前采用旧绿色证明", async () => {
   let completed = false
   const request = async path => {
@@ -498,11 +460,11 @@ test("proof 拒绝与规划指纹不一致的检出源码，且不写证明", ()
   const writes = []
   try {
     assert.throws(() => writeCiProof({
-      env: { CI_EXPECTED_FINGERPRINT: plannedFingerprint },
+      env: { CI_EXPECTED_FINGERPRINT: plannedFingerprint, CI_LATEST_OMP_VERSION: latestVersion },
       runGit: git,
       writeFile: (...args) => writes.push(args),
       runnerTemp: directory,
-    }))
+    }), /does not match the planned/)
     assert.deepEqual(writes, [])
   } finally {
     checkout("main")

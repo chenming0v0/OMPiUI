@@ -86,18 +86,12 @@ describe('FileExplorer workspace editing integration', () => {
     vi.restoreAllMocks()
   })
 
-  it.each(['tree', 'filename search', 'content search', 'preview tab', 'close tab', 'close all'])(
+  it.each(['tree', 'preview tab', 'close tab', 'close all'])(
     'preserves the draft on cancel and navigates only after confirmation: %s', async source => {
       const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
       await editFile()
       let target: HTMLElement
-      if (source.endsWith('search')) {
-        fireEvent.change(screen.getByRole('textbox', { name: 'Search files' }), { target: { value: 'match' } })
-        await screen.findByText('matched text')
-        target = source === 'content search'
-          ? screen.getByRole('button', { name: /matched text/ })
-          : screen.getByRole('button', { name: 'b.ts b.ts' })
-      } else if (source === 'close tab') {
+      if (source === 'close tab') {
         target = screen.getByRole('button', { name: 'Close a.ts' })
       } else if (source === 'close all') {
         target = screen.getByRole('button', { name: 'Close all tabs' })

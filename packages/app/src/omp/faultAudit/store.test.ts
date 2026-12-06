@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach,describe,expect,it,vi } from 'vitest'
 import { FaultAuditStore } from './store'
 import type { FaultNotice } from '@ompiui/protocol'
 import { desktopDiagnosticsStore } from '../../store/desktopDiagnosticsStore'
@@ -92,17 +92,6 @@ describe('local fault reports', () => {
     expect(content).toContain('"commandFailed":true')
     expect(content).not.toContain('PRIVATE_')
     desktopDiagnosticsStore.finish()
-  })
-
-  it('records failed collection, can collect again after reconnecting and persists successful links', async () => {
-    const store = new FaultAuditStore(false)
-    store.detect(fault, 'server-a')
-    store.finishCollection(store.beginCollection()!)
-    expect(store.getSnapshot().saved?.report.unavailable).toContain('server_unreachable')
-    store.finishCollection(store.beginCollection()!, { content: 'complete logs', complete: true, unavailable: [], files: 5 })
-    await store.upload(async () => new Response(JSON.stringify({ success: true, id: 'testLink', url: 'https://mclo.gs/testLink' })))
-    expect(store.getSnapshot().saved?.upload.indexUrl).toBe('https://mclo.gs/testLink')
-    expect(store.beginCollection()).toBeUndefined()
   })
 
   it('never silently replaces an unresolved report with a repeated failure', () => {

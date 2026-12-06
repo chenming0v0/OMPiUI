@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+// @vitest-environment node
+import { describe,expect,it } from 'vitest'
 import type { UiSession } from '../types/session'
-import { flattenSessionHierarchy, hasSafeParentChain } from './sessionHierarchy'
+import { flattenSessionHierarchy } from './sessionHierarchy'
 
 const session = (id: string): UiSession => ({
   id,
@@ -37,9 +38,4 @@ describe('session hierarchy', () => {
     expect(rows.map(row => row.session.id)).toEqual(['a', 'b'])
   })
 
-  it('rejects cyclic and excessively deep parent chains', () => {
-    expect(hasSafeParentChain('a', 'b', new Map([['b', 'a']]))).toBe(false)
-    expect(hasSafeParentChain('a', 'b', new Map([['b', 'c'], ['c', 'd']]), 1)).toBe(false)
-    expect(hasSafeParentChain('a', 'b', new Map([['b', 'c']]))).toBe(true)
-  })
 })

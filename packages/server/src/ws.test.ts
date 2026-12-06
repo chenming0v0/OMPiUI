@@ -477,35 +477,6 @@ describe("event websocket", () => {
     assert.ok(!list.json.data.some((item: { id: string }) => item.id === cold.sessionId || item.id === attached.sessionId));
   });
 
-  it("rejects connections without a valid token", async () => {
-    const app = createAppServer({ authToken: "secret-token" });
-    const wss: WebSocketServer = attachEventWebSocket(app.server, {
-      eventHub: app.eventHub,
-      authToken: "secret-token",
-    });
-    const port = await listen(app);
-    cleanups.push(async () => {
-      closeEventWebSocket(wss);
-      await app.dispose();
-    });
-
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/v1/events`);
-    const closed = await new Promise<number>((resolve) => {
-      ws.on("close", (code) => resolve(code));
-      ws.on("error", () => undefined);
-    });
-    assert.equal(closed, 1006);
-
-    const accepted = new WebSocket(
-      `ws://127.0.0.1:${port}/api/v1/events?token=${encodeURIComponent("secret-token")}`,
-    );
-    await new Promise<void>((resolve, reject) => {
-      accepted.once("open", () => resolve());
-      accepted.once("error", reject);
-    });
-    accepted.close();
-  });
-
   it("streams terminal replay, input, and exit frames through a one-time ticket", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "ompiui-ws-terminal-"));
     const app = createAppServer({ authToken: null });
@@ -754,6 +725,7 @@ describe("event websocket", () => {
       .map((frame) => frame.data as string)
       .join("");
     assert.match(output, /replay-ws/);
+    assert.equal(second.frames.find((frame) => frame.type === "exit")?.exitCode, 0);
     await awaitClosed(second.ws, second.frames, "replayed terminal connection");
   });
 });

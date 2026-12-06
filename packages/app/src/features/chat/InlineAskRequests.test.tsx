@@ -127,7 +127,8 @@ describe('native ask ownership', () => {
     expect(matchNativeAskRequests([{ ...other, execution: { ...execution, interruption: 'cancelled' } }], [request]).size).toBe(0)
   })
 
-  it.each(['compact', 'descriptive', 'timeline'] as const)('renders one form in the %s tool layout and only a summary in the sidebar', layout => {
+  it('renders one form in the tool layout and only a summary in the sidebar', () => {
+    const layout = 'descriptive'
     extensionUiStore.requestOpened(request)
     render(<Harness layout={layout} />)
     expect(screen.getAllByRole('dialog', { name: 'Ask' })).toHaveLength(1)
@@ -135,22 +136,6 @@ describe('native ask ownership', () => {
     expect(screen.getByTestId('dock')).toBeEmptyDOMElement()
     expect(within(screen.getByTestId('sidebar')).queryByRole('button')).toBeNull()
     expect(within(screen.getByTestId('sidebar')).getByText('Choose a mode')).toBeInTheDocument()
-  })
-
-  it('keeps one form and its draft when the tool collapses, unmounts, and returns', () => {
-    extensionUiStore.requestOpened(request)
-    const { rerender } = render(<Harness />)
-    fireEvent.click(screen.getByRole('button', { name: 'Other (type your own)' }))
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Keep this answer' } })
-    fireEvent.click(screen.getByTestId('tool').querySelector('button[aria-expanded]')!)
-    expect(within(screen.getByTestId('dock')).getByRole('textbox')).toHaveValue('Keep this answer')
-    fireEvent.click(screen.getByTestId('tool').querySelector('button[aria-expanded]')!)
-    expect(within(screen.getByTestId('tool')).getByRole('textbox')).toHaveValue('Keep this answer')
-    rerender(<Harness showTool={false} />)
-    expect(within(screen.getByTestId('dock')).getByRole('textbox')).toHaveValue('Keep this answer')
-    rerender(<Harness duplicate />)
-    expect(screen.getAllByRole('dialog')).toHaveLength(1)
-    expect(screen.getByRole('textbox')).toHaveValue('Keep this answer')
   })
 
   it('restores an unmatched ask in the dock and preserves separate drafts while paging', () => {

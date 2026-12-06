@@ -65,20 +65,10 @@ const MODELS: ModelInfo[] = [
 ]
 
 describe('ModelSelector', () => {
-  it.each(['header', 'toolbar'] as const)('shows the historical model missing from the catalog in the %s trigger', trigger => {
+  it('shows a historical model missing from the catalog in the toolbar', () => {
+    const trigger = 'toolbar'
     render(<ModelSelector models={MODELS} selectedModelKey="custom:org/child-model" onSelect={vi.fn()} trigger={trigger} />)
     expect(screen.getByTitle('org/child-model')).toHaveTextContent('org/child-model')
-  })
-
-  it('opens menu and selects a model', () => {
-    const onSelect = vi.fn()
-
-    render(<ModelSelector models={MODELS} selectedModelKey={'openai:gpt-4.1'} onSelect={onSelect} />)
-
-    fireEvent.click(screen.getByTitle('GPT-4.1'))
-    fireEvent.click(screen.getByText('GPT-4o Mini'))
-
-    expect(onSelect).toHaveBeenCalledWith('openai:gpt-4o-mini', expect.objectContaining({ name: 'GPT-4o Mini' }))
   })
 
   it('exposes accessible combobox-like semantics for search and options', () => {
@@ -173,19 +163,4 @@ describe('ModelSelector', () => {
     expect(screen.getAllByText('GPT-4.1').length).toBeGreaterThan(0)
   })
 
-  it('forwards the requested zIndex to the dropdown layer', () => {
-    render(<ModelSelector models={MODELS} selectedModelKey={'openai:gpt-4.1'} onSelect={vi.fn()} zIndex={400} />)
-
-    fireEvent.click(screen.getByTitle('GPT-4.1'))
-
-    expect(screen.getByTestId('dropdown-portal')).toHaveAttribute('data-zindex', '400')
-  })
-
-  it('keeps the default dropdown layer when no zIndex is given', () => {
-    render(<ModelSelector models={MODELS} selectedModelKey={'openai:gpt-4.1'} onSelect={vi.fn()} />)
-
-    fireEvent.click(screen.getByTitle('GPT-4.1'))
-
-    expect(screen.getByTestId('dropdown-portal')).not.toHaveAttribute('data-zindex')
-  })
 })

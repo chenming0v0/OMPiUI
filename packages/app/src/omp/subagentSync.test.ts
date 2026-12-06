@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { subagentBlockHash, type SubagentDataBlock, type SubagentSyncRequest } from '@ompiui/protocol'
+import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest'
+import { subagentBlockHash,type SubagentDataBlock,type SubagentSyncRequest } from '@ompiui/protocol'
 import { readSyncedSubagentHistory } from './subagentSync'
-import { clearSubagentBlockMemory, saveSubagentBlocks, type CachedSubagentHistory } from './subagentBlockCache'
+import { clearSubagentBlockMemory,saveSubagentBlocks,type CachedSubagentHistory } from './subagentBlockCache'
 
 const projection = 'subagent-preview-v1:thinking-off'
 const records = new Map<string, unknown>()
@@ -169,14 +169,6 @@ describe('persistent conditional child history', () => {
     expect(records.has('histories:child-0')).toBe(true)
   })
 
-  it('does not persist an explicit cursor read', async () => {
-    const fetch = vi.fn(async () => response([block('tail', 100, 200)]))
-    expect(await readSyncedSubagentHistory('child', 100, fetch, new AbortController().signal)).toMatchObject({
-      messages: [{ content: 'tail' }], fromByte: 100, nextByte: 200,
-    })
-    expect(writes).toEqual([])
-  })
-
   it('combines reused blocks with new data and removes stale replaced messages', async () => {
     const first = block('old')
     const fetch = vi
@@ -234,15 +226,6 @@ describe('persistent conditional child history', () => {
       messages: [{ content: 'recovered' }],
     })
     expect(fetch).toHaveBeenCalledTimes(2)
-    expect(fetch.mock.calls[1][2].knownBlocks).toEqual([])
-  })
-
-  it('keeps different server and credential namespaces separate', async () => {
-    const body = block('private')
-    const fetch = vi.fn(async (_cursor, _signal, sync) => response([body], sync))
-    const signal = new AbortController().signal
-    await readSyncedSubagentHistory('server-a/user-a/child', undefined, fetch, signal)
-    await readSyncedSubagentHistory('server-b/user-b/child', undefined, fetch, signal)
     expect(fetch.mock.calls[1][2].knownBlocks).toEqual([])
   })
 

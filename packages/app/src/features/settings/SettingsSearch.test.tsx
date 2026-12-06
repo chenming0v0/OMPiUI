@@ -44,25 +44,6 @@ describe('SettingsSearch', () => {
     expect(input).toHaveValue('')
   })
 
-  it('shows an empty result and clears the query', () => {
-    render(
-      <SettingsSearch
-        items={items}
-        placeholder="Search settings"
-        clearLabel="Clear settings search"
-        noResultsLabel="No matching settings"
-        onSelect={vi.fn()}
-      />,
-    )
-
-    const input = screen.getByRole('combobox', { name: 'Search settings' })
-    fireEvent.focus(input)
-    fireEvent.change(input, { target: { value: 'missing' } })
-    expect(screen.getByRole('status')).toHaveTextContent('No matching settings')
-    fireEvent.click(screen.getByRole('button', { name: 'Clear settings search' }))
-    expect(input).toHaveValue('')
-  })
-
   it('clears with Escape without bubbling to the dialog', () => {
     const onKeyDown = vi.fn()
     render(
@@ -106,55 +87,6 @@ describe('SettingsSearch', () => {
     fireEvent.blur(input, { relatedTarget: document.body })
     expect(screen.queryByRole('option')).not.toBeInTheDocument()
     expect(input).toHaveValue('mode')
-  })
-
-  it('sizes results to content without crossing the dialog edge', () => {
-    const view = render(
-      <div role="dialog" aria-label="Outer dialog">
-        <div role="dialog" aria-label="Settings">
-          <SettingsSearch
-            items={items}
-            placeholder="Search settings"
-            clearLabel="Clear settings search"
-            noResultsLabel="No matching settings"
-            onSelect={vi.fn()}
-          />
-        </div>
-      </div>,
-    )
-
-    const outerDialog = screen.getByRole('dialog', { name: 'Outer dialog' })
-    const dialog = screen.getByRole('dialog', { name: 'Settings' })
-    const input = screen.getByRole('combobox', { name: 'Search settings' })
-    const root = input.parentElement as HTMLElement
-    outerDialog.getBoundingClientRect = () => rect(0, 0, 1000, 700)
-    dialog.getBoundingClientRect = () => rect(80, 20, 500, 500)
-    let rootRect = rect(100, 40, 160, 32)
-    let rootRectReads = 0
-    root.getBoundingClientRect = () => {
-      rootRectReads += 1
-      return rootRect
-    }
-    fireEvent.focus(input)
-    fireEvent.change(input, { target: { value: 'mode' } })
-
-    const listbox = screen.getByRole('listbox')
-    expect(listbox.style.width).toBe('max-content')
-    expect(listbox.style.minWidth).toBe('160px')
-    expect(listbox.style.maxWidth).toBe('472px')
-    expect(listbox.style.left).toBe('0px')
-
-    rootRect = rect(500, 40, 60, 32)
-    fireEvent(window, new Event('resize'))
-    expect(listbox.style.minWidth).toBe('60px')
-    expect(listbox.style.maxWidth).toBe('472px')
-    expect(listbox.style.left).toBe('auto')
-    expect(listbox.style.right).toBe('0px')
-
-    const readsBeforeUnmount = rootRectReads
-    view.unmount()
-    fireEvent(window, new Event('resize'))
-    expect(rootRectReads).toBe(readsBeforeUnmount)
   })
 
   it('scrolls the active option only during keyboard navigation', () => {

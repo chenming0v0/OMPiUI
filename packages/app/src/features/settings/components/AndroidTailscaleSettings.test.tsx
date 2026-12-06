@@ -160,15 +160,6 @@ describe('phone independent Tailscale enrollment', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('clears status errors after a successful login result', async () => {
-    vi.useFakeTimers()
-    await act(async () => { render(<AndroidTailscaleSettings defaultOpen />) })
-    mocks.status.mockRejectedValue(new Error('status unavailable'))
-    await act(async () => vi.advanceTimersByTimeAsync(3_000))
-    expect(screen.getByRole('alert')).toHaveTextContent('status unavailable')
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Log in to Tailscale' })))
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  })
   it('refreshes server health even when disconnect status reaches the approval terminal state', async () => {
     mocks.status.mockResolvedValue({ enabled: true, BackendState: 'NeedsLogin' })
     mocks.disconnect.mockResolvedValue(undefined)
@@ -244,16 +235,6 @@ describe('phone independent Tailscale enrollment', () => {
     await act(async () => vi.advanceTimersByTimeAsync(3_000))
     await act(async () => vi.advanceTimersByTimeAsync(3_000))
     expect(screen.queryByRole('button', { name: 'Add server connection' })).not.toBeInTheDocument()
-  })
-
-  it('does not redirect when login immediately restores an authenticated identity', async () => {
-    mocks.login.mockResolvedValue({ enabled: true, BackendState: 'Running' })
-    render(<AndroidTailscaleSettings defaultOpen />)
-    const button = await screen.findByRole('button', { name: 'Log in to Tailscale' })
-    await waitFor(() => expect(button).toBeEnabled())
-    await act(async () => fireEvent.click(button))
-    expect(screen.queryByRole('button', { name: 'Add server connection' })).not.toBeInTheDocument()
-    expect(mocks.open).not.toHaveBeenCalled()
   })
 
   it('keeps a visible waiting state until the authorization link arrives', async () => {

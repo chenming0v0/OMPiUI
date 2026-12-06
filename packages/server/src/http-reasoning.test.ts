@@ -31,7 +31,8 @@ async function fixture(t: TestContext) {
   assert.ok(address && typeof address !== 'string')
   const origin = `http://127.0.0.1:${address.port}`
   const request = (route: string, body?: unknown, headers: Record<string, string> = { authorization: 'Bearer test-token' }, signal?: AbortSignal) => fetch(`${origin}/api/v1/pi/reasoning/${route}`, {
-    method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', ...headers },
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'content-type': 'application/json', ...headers, ...(signal ? { connection: 'close' } : {}) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }), ...(signal ? { signal } : {}),
   })
   t.after(async () => { await app.dispose(); await rm(directory, { recursive: true, force: true }) })

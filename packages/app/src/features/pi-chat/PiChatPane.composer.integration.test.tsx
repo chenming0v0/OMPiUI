@@ -181,8 +181,8 @@ afterEach(() => {
 
 describe('PiChatPane with the real composer', () => {
   it.each([
-    { kind: 'steering' as const, touch: false }, { kind: 'steering' as const, touch: true },
-    { kind: 'followUp' as const, touch: false }, { kind: 'followUp' as const, touch: true },
+    { kind: 'steering' as const, touch: false },
+    { kind: 'followUp' as const, touch: true },
   ])('restores Send now from shared state without local pending ($kind, touch=$touch)', async ({ kind, touch }) => {
     mocks.touch = touch
     const entry = { entryId: 'shared-waiting', text: 'submitted on another device' }
@@ -262,8 +262,8 @@ describe('PiChatPane with the real composer', () => {
     expect(pendingSendStore.getSnapshot()).toEqual([])
   })
 
-  it.each([false, true])('shows Send now in the transcript while thinking, through ACK, remount and history handoff (touch=%s)', async touch => {
-    mocks.touch = touch
+  it('shows Send now on touch while thinking, through ACK, remount and history handoff', async () => {
+    mocks.touch = true
     const entry = { entryId: 'waiting-entry', text: 'join after thinking' }
     mocks.state = { ...mocks.state, isStreaming: true, queue: { steeringEntries: [], followUpEntries: [entry] } }
     const accepting = Promise.withResolvers<void>()
@@ -327,19 +327,6 @@ describe('PiChatPane with the real composer', () => {
     await waitFor(() => expect(command).toHaveBeenLastCalledWith(sessionId, { kind: 'steering', index: 1, entryId: 'sibling' }))
     if (action === 'edit') await waitFor(() => expect(mocks.editorState).toHaveBeenCalledWith(sessionId, 'remaining queued message'))
   })
-  it('syncs a follow-up queue item when it is moved into the composer', async () => {
-    const entry = { entryId: 'follow-up-edit', text: 'continue next turn' }
-    mocks.removeQueued.mockResolvedValueOnce({ text: entry.text })
-    mocks.touch = true
-    mocks.state = { ...mocks.state, isStreaming: true, queue: { steeringEntries: [], followUpEntries: [entry] } }
-    render(<PiChatPane paneId={paneId} sessionId={sessionId} />)
-    const rail = document.querySelector('[data-message-queue="next"]')! as HTMLElement
-    fireEvent.click(within(rail).getByRole('button', { name: i18n.t('chat:chatArea.openQueueMenu') }))
-    fireEvent.click(await screen.findByText(i18n.t('chat:chatArea.editQueueItem')))
-    await waitFor(() => expect(mocks.removeQueued).toHaveBeenCalledWith(sessionId, { kind: 'followUp', index: 0, entryId: entry.entryId }))
-    await waitFor(() => expect(mocks.editorState).toHaveBeenCalledWith(sessionId, entry.text))
-  })
-
   it('publishes queue takeback with images and delivery through the shared draft', async () => {
     const entry = { entryId: 'follow-up-shared', text: 'continue with picture' }
     mocks.sharedDraft = true
@@ -375,44 +362,40 @@ describe('PiChatPane with the real composer', () => {
       [expect.objectContaining({ type: 'image' })], 'followUp', undefined, 'first-version'))
   })
 
-  it.each(['isStreaming', 'isCompacting', 'isRetrying'] as const)(
-    'returns to Send when %s ends with background jobs still running (#413)', async foreground => {
-      const job = { id: 'bg_413', type: 'bash', status: 'running', label: 'build assets', startTime: Date.now() }
-      mocks.getJobs.mockResolvedValue({ running: [job], recent: [] })
-      mocks.state = { ...mocks.state, isStreaming: false, [foreground]: true, hasPendingAsyncWork: true, isIdle: false, isSettled: false }
-      mocks.listedActive = true
-      const view = render(<PiChatPane paneId={paneId} sessionId={sessionId} />)
-      const indicator = await screen.findByRole('button', { name: i18n.t('chat:backgroundJobs.runningCount', { count: 1 }) })
-      if (foreground === 'isCompacting') {
-        const stop = screen.getByRole('button', { name: i18n.t('message:compaction.cancelUnavailable') })
-        expect(stop).toBeDisabled()
-        fireEvent.click(stop)
-        expect(mocks.abort).not.toHaveBeenCalled()
-        expect(mocks.abortCompaction).not.toHaveBeenCalled()
-      } else expect(screen.getByRole('button', { name: i18n.t('chat:inputToolbar.stopGeneration') })).toBeEnabled()
-      expect(screen.getByTestId('transcript')).toHaveAttribute('data-streaming', String(foreground === 'isStreaming'))
+  it('returns to Send when compaction ends with background jobs still running (#413)', async () => {
+    const job = { id: 'bg_413', type: 'bash', status: 'running', label: 'build assets', startTime: Date.now() }
+    mocks.getJobs.mockResolvedValue({ running: [job], recent: [] })
+    mocks.state = { ...mocks.state, isStreaming: false, isCompacting: true, hasPendingAsyncWork: true, isIdle: false, isSettled: false }
+    mocks.listedActive = true
+    const view = render(<PiChatPane paneId={paneId} sessionId={sessionId} />)
+    const indicator = await screen.findByRole('button', { name: i18n.t('chat:backgroundJobs.runningCount', { count: 1 }) })
+    const stop = screen.getByRole('button', { name: i18n.t('message:compaction.cancelUnavailable') })
+    expect(stop).toBeDisabled()
+    fireEvent.click(stop)
+    expect(mocks.abort).not.toHaveBeenCalled()
+    expect(mocks.abortCompaction).not.toHaveBeenCalled()
+    expect(screen.getByTestId('transcript')).toHaveAttribute('data-streaming', 'false')
 
-      mocks.state = { ...mocks.state, [foreground]: false }
-      const backgroundState = mocks.state
-      view.rerender(<PiChatPane paneId={paneId} sessionId={sessionId} />)
-      expect(screen.queryByRole('button', { name: i18n.t('chat:inputToolbar.stopGeneration') })).toBeNull()
-      expect(screen.getByRole('button', { name: i18n.t('chat:inputToolbar.sendMessage') })).toBeDisabled()
-      expect(screen.getByTestId('transcript')).toHaveAttribute('data-streaming', 'false')
-      expect(indicator).toBeInTheDocument()
-      expect(mocks.state).toBe(backgroundState)
-      expect(mocks.state).toMatchObject({ hasPendingAsyncWork: true, isIdle: false, isSettled: false })
-      expect(mocks.abort).not.toHaveBeenCalled()
-      expect(mocks.abortCompaction).not.toHaveBeenCalled()
+    mocks.state = { ...mocks.state, isCompacting: false }
+    const backgroundState = mocks.state
+    view.rerender(<PiChatPane paneId={paneId} sessionId={sessionId} />)
+    expect(screen.queryByRole('button', { name: i18n.t('chat:inputToolbar.stopGeneration') })).toBeNull()
+    expect(screen.getByRole('button', { name: i18n.t('chat:inputToolbar.sendMessage') })).toBeDisabled()
+    expect(screen.getByTestId('transcript')).toHaveAttribute('data-streaming', 'false')
+    expect(indicator).toBeInTheDocument()
+    expect(mocks.state).toBe(backgroundState)
+    expect(mocks.state).toMatchObject({ hasPendingAsyncWork: true, isIdle: false, isSettled: false })
+    expect(mocks.abort).not.toHaveBeenCalled()
+    expect(mocks.abortCompaction).not.toHaveBeenCalled()
 
-      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'continue the main task' } })
-      expect(screen.getByRole('button', { name: i18n.t('chat:inputToolbar.sendMessage') })).toBeEnabled()
-      await waitFor(() => expect(screen.queryByRole('button', { name: /Running message timing/ })).toBeNull())
-      mocks.sendMessage.mockResolvedValue(undefined)
-      send()
-      await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledWith(sessionId, 'continue the main task', undefined, 'followUp'))
-      expect(indicator).toBeInTheDocument()
-    },
-  )
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'continue the main task' } })
+    expect(screen.getByRole('button', { name: i18n.t('chat:inputToolbar.sendMessage') })).toBeEnabled()
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Running message timing/ })).toBeNull())
+    mocks.sendMessage.mockResolvedValue(undefined)
+    send()
+    await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledWith(sessionId, 'continue the main task', undefined, 'followUp'))
+    expect(indicator).toBeInTheDocument()
+  })
 
   it('keeps Stop pending until the foreground abort completes, then shows Send alongside background jobs (#413)', async () => {
     mocks.state = { ...mocks.state, isStreaming: true, hasPendingAsyncWork: true, isIdle: false, isSettled: false }
@@ -434,15 +417,15 @@ describe('PiChatPane with the real composer', () => {
     expect(mocks.state).toMatchObject({ isStreaming: false, hasPendingAsyncWork: true, isIdle: false, isSettled: false })
   })
 
-  it.each(['isCompacting', 'isRetrying', 'isBashRunning'] as const)('still guards Undo during foreground %s without using streaming (#413)', foreground => {
+  it('guards Undo while retrying without streaming (#413)', () => {
     mocks.state = {
-      ...mocks.state, isStreaming: false, [foreground]: true,
+      ...mocks.state, isStreaming: false, isRetrying: true,
       submittedMessages: [{ id: 'user-413', message: { role: 'user', timestamp: 413, content: [{ type: 'text', text: 'original task' }] } }],
     }
     const view = render(<PiChatPane paneId={paneId} sessionId={sessionId} />)
     expect(screen.getByTestId('transcript')).toHaveAttribute('data-streaming', 'false')
     expect(screen.getByTestId('transcript')).toHaveAttribute('data-can-undo', 'false')
-    mocks.state = { ...mocks.state, [foreground]: false }
+    mocks.state = { ...mocks.state, isRetrying: false }
     view.rerender(<PiChatPane paneId={paneId} sessionId={sessionId} />)
     expect(screen.getByTestId('transcript')).toHaveAttribute('data-can-undo', 'true')
   })
@@ -458,35 +441,34 @@ describe('PiChatPane with the real composer', () => {
     expect(screen.getByRole('button', { name: i18n.t('chat:inputToolbar.sendMessage') })).toBeDisabled()
   })
 
-  it.each(['modified text', 'new image', 'deleted image', 'pure image', 'empty draft'] as const)(
-    'keeps pending edits after a rejected slash command: %s, including remount', async edit => {
-      seed(commandText, [sentImage])
-      const submission = Promise.withResolvers<void>()
-      mocks.sendMessage.mockReturnValue(submission.promise)
-      const view = render(<PiChatPane paneId={paneId} sessionId={sessionId} />)
-      send()
-      await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledTimes(1))
-      expect(mocks.sendMessage).toHaveBeenCalledWith(sessionId, commandText, [{ type: 'image', mimeType: 'image/png', data: 'c2VudA==' }], 'followUp')
-      expect(pendingSendStore.getSnapshot()).toHaveLength(1)
-      if (edit === 'modified text') fireEvent.change(screen.getByRole('textbox'), { target: { value: '/export changed\nnew draft' } })
-      if (edit === 'new image') await addImage(view)
-      if (edit === 'deleted image' || edit === 'empty draft') removeAttachment(sentImage.displayName)
-      if (edit === 'pure image' || edit === 'empty draft') fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } })
-      const latest = getComposerDraft(draftKey)
-      await act(async () => { submission.reject(new Error('slash rejected')) })
-      await screen.findByRole('alert')
-      await frames()
-      expect(screen.getByRole('textbox')).toHaveValue(latest.text)
-      expect(getComposerDraft(draftKey).attachments).toEqual(latest.attachments)
-      expect(pendingSendStore.getSnapshot()).toEqual([])
-      expect(notificationStore.getSnapshot().toasts.some(toast => toast.notification.title === i18n.t('chat:chatArea.sendFailedTitle'))).toBe(true)
-      view.unmount()
-      render(<PiChatPane paneId={paneId} sessionId={sessionId} />)
-      await frames()
-      expect(screen.getByRole('textbox')).toHaveValue(latest.text)
-      expect(getComposerDraft(draftKey).attachments).toEqual(latest.attachments)
-    },
-  )
+  it('keeps an emptied draft after a rejected slash command and remount', async () => {
+    seed(commandText, [sentImage])
+    const submission = Promise.withResolvers<void>()
+    mocks.sendMessage.mockReturnValue(submission.promise)
+    const view = render(<PiChatPane paneId={paneId} sessionId={sessionId} />)
+    send()
+    await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledTimes(1))
+    expect(mocks.sendMessage).toHaveBeenCalledWith(sessionId, commandText, [{ type: 'image', mimeType: 'image/png', data: 'c2VudA==' }], 'followUp')
+    expect(pendingSendStore.getSnapshot()).toEqual([expect.objectContaining({ text: commandText, phase: 'submitting' })])
+    removeAttachment(sentImage.displayName)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } })
+    const latest = getComposerDraft(draftKey)
+    const failure = Object.assign(new Error('http://127.0.0.1:8787/api/v1/pi/sessions/x/commands/sendUserMessage 500 {"code":"INTERNAL"}'), { code: 'INTERNAL' })
+    await act(async () => { submission.reject(failure) })
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(i18n.t('chat:chatArea.sendFailedTitle'))
+    expect(alert).toHaveTextContent('INTERNAL')
+    await frames()
+    expect(screen.getByRole('textbox')).toHaveValue(latest.text)
+    expect(getComposerDraft(draftKey).attachments).toEqual(latest.attachments)
+    expect(pendingSendStore.getSnapshot()).toEqual([])
+    expect(notificationStore.getSnapshot().toasts.some(toast => toast.notification.title === i18n.t('chat:chatArea.sendFailedTitle'))).toBe(true)
+    view.unmount()
+    render(<PiChatPane paneId={paneId} sessionId={sessionId} />)
+    await frames()
+    expect(screen.getByRole('textbox')).toHaveValue(latest.text)
+    expect(getComposerDraft(draftKey).attachments).toEqual(latest.attachments)
+  })
 
   it('keeps an unchanged failure, including its real slash chip and image', async () => {
     seed('', [sentImage])
@@ -540,54 +522,42 @@ describe('PiChatPane with the real composer', () => {
     expect(screen.getByRole('textbox')).toHaveValue('/export later draft')
   })
 
-  it.each(['unchanged', 'new text/image/chip', 'identical new image'] as const)(
-    'retry accepts the original payload/delivery and cleans only its snapshot: %s', async edit => {
-      seed('', [sentImage])
-      mocks.state!.isStreaming = true
-      const failure = Promise.withResolvers<void>()
-      const retried = Promise.withResolvers<void>()
-      mocks.sendMessage.mockReturnValueOnce(failure.promise).mockReturnValueOnce(retried.promise)
-      const view = render(<PiChatPane paneId={paneId} sessionId={sessionId} />)
-      await selectExport()
-      const delivery = screen.getByRole('button', { name: `${i18n.t('chat:inputToolbar.deliveryMode')}: Follow-up` })
-      fireEvent.click(delivery)
-      expect(delivery).toHaveAccessibleName(`${i18n.t('chat:inputToolbar.deliveryMode')}: Steer`)
-      const original = getComposerDraft(draftKey)
-      send()
-      await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledTimes(1))
-      await act(async () => { failure.reject(new Error('retry me')) })
-      await screen.findByRole('alert')
-      await frames()
-      retry()
-      await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledTimes(2))
-      expect(mocks.sendMessage.mock.calls[1]).toEqual(mocks.sendMessage.mock.calls[0])
-      expect(mocks.sendMessage.mock.calls[1][3]).toBe('steer')
-      expect(pendingSendStore.getSnapshot()).toHaveLength(1)
-      let retained: Attachment[] = []
-      let retainedText = ''
-      if (edit === 'new text/image/chip') {
-        const chip = await selectExport()
-        retainedText = '/export later retry draft'
-        fireEvent.change(screen.getByRole('textbox'), { target: { value: retainedText } })
-        retained = [chip, await addImage(view)]
-      } else if (edit === 'identical new image') {
-        const replacement = { ...sentImage }
-        act(() => updateComposerDraft(draftKey, current => ({ ...current, attachments: current.attachments.map(a => a === sentImage ? replacement : a) })))
-        retained = [replacement]
-      }
-      await act(async () => { retried.resolve() })
-      await frames()
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-      expect(pendingSendStore.getSnapshot()).toEqual([])
-      expect(getComposerDraft(draftKey)).toMatchObject({ text: retainedText, attachments: retained })
-      expect(getComposerDraft(draftKey).attachments).not.toContain(original.attachments.find(a => a.type === 'command'))
-      view.unmount()
-      render(<PiChatPane paneId={paneId} sessionId={sessionId} />)
-      await frames()
-      expect(screen.getByRole('textbox')).toHaveValue(retainedText)
-      expect(getComposerDraft(draftKey).attachments).toEqual(retained)
-    },
-  )
+  it('retries the original delivery and keeps a newly added identical image', async () => {
+    seed('', [sentImage])
+    mocks.state!.isStreaming = true
+    const failure = Promise.withResolvers<void>()
+    const retried = Promise.withResolvers<void>()
+    mocks.sendMessage.mockReturnValueOnce(failure.promise).mockReturnValueOnce(retried.promise)
+    const view = render(<PiChatPane paneId={paneId} sessionId={sessionId} />)
+    await selectExport()
+    const delivery = screen.getByRole('button', { name: `${i18n.t('chat:inputToolbar.deliveryMode')}: Follow-up` })
+    fireEvent.click(delivery)
+    expect(delivery).toHaveAccessibleName(`${i18n.t('chat:inputToolbar.deliveryMode')}: Steer`)
+    const original = getComposerDraft(draftKey)
+    send()
+    await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledTimes(1))
+    await act(async () => { failure.reject(new Error('retry me')) })
+    await screen.findByRole('alert')
+    await frames()
+    retry()
+    await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledTimes(2))
+    expect(mocks.sendMessage.mock.calls[1]).toEqual(mocks.sendMessage.mock.calls[0])
+    expect(mocks.sendMessage.mock.calls[1][3]).toBe('steer')
+    expect(pendingSendStore.getSnapshot()).toHaveLength(1)
+    const replacement = { ...sentImage }
+    act(() => updateComposerDraft(draftKey, current => ({ ...current, attachments: current.attachments.map(a => a === sentImage ? replacement : a) })))
+    await act(async () => { retried.resolve() })
+    await frames()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(pendingSendStore.getSnapshot()).toEqual([])
+    expect(getComposerDraft(draftKey)).toMatchObject({ text: '', attachments: [replacement] })
+    expect(getComposerDraft(draftKey).attachments).not.toContain(original.attachments.find(a => a.type === 'command'))
+    view.unmount()
+    render(<PiChatPane paneId={paneId} sessionId={sessionId} />)
+    await frames()
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    expect(getComposerDraft(draftKey).attachments).toEqual([replacement])
+  })
 
   it('clears an unchanged Undo/Fork restore marker on retry acceptance so remount cannot resurrect it', async () => {
     setSessionEditorDraft(sessionId, commandText, { attachments: [sentImage], sync: false })

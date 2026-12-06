@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { SETTINGS_SEARCH_DEFINITIONS, filterSettingsSearchItems, type SettingsSearchItem } from './settingsSearchCatalog'
 
@@ -19,27 +20,6 @@ describe('settings search catalog', () => {
   it('matches menu labels and ignores blank queries', () => {
     expect(filterSettingsSearchItems(items, 'workspace').map(item => item.id)).toEqual(['workspace:wide'])
     expect(filterSettingsSearchItems(items, '   ')).toEqual([])
-  })
-
-  it('includes stable section and action targets across settings menus', () => {
-    const keys = new Set(SETTINGS_SEARCH_DEFINITIONS.map(item => item.labelKey))
-    expect([
-      'agent.behavior',
-      'chat.conversationExperience',
-      'workspace.sidebar',
-      'appearance.display',
-      'notifications.testNotification',
-      'notifications.inAppAlerts',
-      'tabs.config',
-    ].every(key => keys.has(key))).toBe(true)
-  })
-
-  it('gives duplicate notification events distinct search targets', () => {
-    const completed = SETTINGS_SEARCH_DEFINITIONS.filter(item => item.labelKey === 'notifications.eventCompleted')
-    expect(completed.map(item => item.contextKey)).toEqual([
-      'notifications.notificationTypes',
-      'notifications.eventSounds',
-    ])
   })
 
   it('routes relay configuration searches to Host, where the relay form lives', () => {

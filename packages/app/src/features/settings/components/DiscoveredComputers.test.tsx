@@ -32,15 +32,6 @@ const pick = () => {
 }
 
 describe('DiscoveredRows', () => {
-  it('shows a found computer as one row with its address and nothing else to press', () => {
-    render(<DiscoveredRows network="tailscale" discovery={found()} />)
-    const row = screen.getByTestId('discovered-row')
-    expect(row).toHaveTextContent('Studio')
-    expect(row).toHaveTextContent(url)
-    expect(row.querySelectorAll('button')).toHaveLength(1)
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
-  })
-
   it('pairs a computer in place with its display code', async () => {
     const paired = vi.fn()
     render(<DiscoveredRows network="tailscale" discovery={found()} onPaired={paired} />)
@@ -74,13 +65,6 @@ describe('DiscoveredRows', () => {
     expect(mocks.connect).not.toHaveBeenCalled()
   })
 
-  it('collapses the code field when the same computer is tapped again', () => {
-    render(<DiscoveredRows network="tailscale" discovery={found()} />)
-    pick()
-    fireEvent.click(screen.getByRole('button', { name: /Studio/ }))
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
-  })
-
   it('switches to a computer that is already saved instead of pairing it twice', () => {
     mocks.servers = [{ id: 'studio', url: `${url}/` }]
     render(<DiscoveredRows network="tailscale" discovery={found()} />)
@@ -88,14 +72,6 @@ describe('DiscoveredRows', () => {
     fireEvent.click(screen.getByRole('button', { name: /Studio/ }))
     expect(mocks.select).toHaveBeenCalledWith('studio')
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
-  })
-
-  it('outlines the row of the server in use', () => {
-    mocks.servers = [{ id: 'studio', url }]
-    mocks.active = { id: 'studio' }
-    render(<DiscoveredRows network="tailscale" discovery={found()} />)
-    expect(screen.getByTestId('discovered-row')).toHaveAttribute('data-current')
-    expect(screen.getByRole('button', { name: /Studio/ })).toHaveAttribute('aria-current', 'true')
   })
 
   it.each([

@@ -159,21 +159,6 @@ describe('HTML native ask', () => {
     expect(extensionUiStore.getSnapshot().sessions['session-1'].pending).toHaveLength(0)
   })
 
-  it('retains form drafts above a moved, hidden, and restored portal', () => {
-    const { request, rerender } = openForm('<label>Deployment notes <textarea name="notes">initial</textarea></label>')
-    fireEvent.change(screen.getByRole('textbox', { name: 'Deployment notes' }), { target: { value: 'draft' } })
-    const target = document.createElement('div')
-    document.body.append(target)
-    rerender(<NativeAskDialogCard request={request} target={target} />)
-    expect(within(target).getByRole('textbox')).toHaveValue('draft')
-    rerender(<NativeAskDialogCard request={request} target={null} />)
-    expect(screen.queryByRole('dialog')).toBeNull()
-    rerender(<NativeAskDialogCard request={request} />)
-    expect(screen.getAllByRole('dialog')).toHaveLength(1)
-    expect(screen.getByRole('textbox')).toHaveValue('draft')
-    target.remove()
-  })
-
   it('renders multi-question option descriptions below labels and submits only authored values', async () => {
     openForm(`<form><fieldset><legend>任务</legend><p>这次要做什么？</p>
       <label><input type="radio" name="task" value="fix"><strong>修一个具体

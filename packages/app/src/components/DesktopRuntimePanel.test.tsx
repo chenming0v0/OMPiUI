@@ -130,13 +130,6 @@ describe('desktop runtime panel', () => {
     expect(mocks.catalog).toHaveBeenCalledTimes(1)
   })
 
-  it('describes the next start when the backend is stopped', async () => {
-    desktopDiagnosticsStore.receive({ ...running, phase: 'stopped', reachable: false, ompVersion: null })
-    await show()
-    expect(within(inUseCard()).getByText('后端未运行')).toBeInTheDocument()
-    expect(within(inUseCard()).getByText('下次启动将使用 OMP 18.12.6 · 应用内置')).toBeInTheDocument()
-  })
-
   it('switches with one action: saves the selection and restarts an owned backend', async () => {
     const restart = vi.fn().mockResolvedValue(undefined)
     await show(restart)

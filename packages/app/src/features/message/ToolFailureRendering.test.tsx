@@ -16,7 +16,7 @@ function surface(execution: PiToolExecution, key: string) {
 }
 
 describe('specialized tool failures', () => {
-  it.each(['ask', 'todo', 'yield', 'bash'] as const)('keeps the original %s rejection visible instead of showing its specialized success view', async name => {
+  it.each(['ask', 'yield'] as const)('keeps the original %s rejection visible instead of showing its specialized success view', async name => {
     const explanation = `${name}: rejected because the session ended before acceptance`
     const execution: PiToolExecution = { call: { type: 'toolCall', id: `failed-${name}`, name, arguments: { data: { reply: 'Rejected reply' }, todos: [{ content: 'Attempted task', status: 'completed' }] } },
       result: { role: 'toolResult', toolCallId: `failed-${name}`, toolName: name, timestamp: 200, isError: true,

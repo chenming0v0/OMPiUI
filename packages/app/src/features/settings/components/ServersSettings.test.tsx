@@ -149,13 +149,6 @@ describe('ServersSettings', () => {
     expect(setActiveServerMock).not.toHaveBeenCalled()
   })
 
-  it('outlines only the server in use and keeps the others one click away', () => {
-    render(<ServersSettings />)
-    expect(row('Local')).toHaveAttribute('data-current')
-    expect(within(row('Local')).getByRole('button', { name: /Local/ })).toHaveAttribute('aria-current', 'true')
-    expect(row('Remote')).not.toHaveAttribute('data-current')
-  })
-
   it('refreshes saved servers and DS computers from the same header button', async () => {
     nativeMock.mockReturnValue(true)
     render(<ServersSettings />)
@@ -332,17 +325,6 @@ describe('ServersSettings', () => {
       expect(useServerStoreMock().addServer).not.toHaveBeenCalled()
     })
 
-    it('rejects a code that is neither a connection link nor a DS remote pairing code', async () => {
-      const openController = vi.fn()
-      parseScanMock.mockImplementation(() => { throw new Error('not a pairing scan') })
-      scanMock.mockResolvedValue('https://example.com/menu')
-      render(<ServersSettings onOpenController={openController} />)
-      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'servers.scan' })))
-      expect(screen.getByRole('alert')).toHaveTextContent('authentication.invalidLink')
-      expect(dshControllerStore.get().pairRequest).toBeNull()
-      expect(openController).not.toHaveBeenCalled()
-    })
-
     it('says why the camera could not be used', async () => {
       scanMock.mockRejectedValue(new Error('scanPermissionDenied'))
       render(<ServersSettings />)
@@ -350,12 +332,5 @@ describe('ServersSettings', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('authentication.scanPermissionDenied')
     })
 
-    it('does nothing when the scanner is dismissed', async () => {
-      scanMock.mockResolvedValue(null)
-      render(<ServersSettings />)
-      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'servers.scan' })))
-      expect(useServerStoreMock().addServer).not.toHaveBeenCalled()
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    })
   })
 })

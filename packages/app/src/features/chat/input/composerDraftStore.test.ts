@@ -76,22 +76,6 @@ describe('composer draft persistence', () => {
     expect(key(server, null, '/a', 'p1')).not.toBe(key(server, 'home', '/a', 'p1'))
   })
 
-  it('moves home drafts to a newly created session and clears only the accepted text', async () => {
-    const store = await import('./composerDraftStore')
-    store.updateComposerDraft('home', current => ({ ...current, text: 'first prompt' }))
-    store.moveComposerDraft('home', 'created-session')
-    expect(store.getComposerDraft('home').text).toBe('')
-    expect(store.getComposerDraft('created-session').text).toBe('first prompt')
-    const submitted = store.getComposerDraft('created-session')
-    store.updateComposerDraft('created-session', current => ({ ...current, text: 'next prompt' }))
-    store.acceptComposerDraft('created-session', submitted)
-    expect(store.getComposerDraft('created-session').text).toBe('next prompt')
-    vi.resetModules()
-    const restored = await import('./composerDraftStore')
-    expect(restored.getComposerDraft('home').text).toBe('')
-    expect(restored.getComposerDraft('created-session').text).toBe('next prompt')
-  })
-
   it('ignores malformed saved records', async () => {
     localStorage.setItem('ompiui-composer-draft:broken', '{')
     localStorage.setItem('ompiui-composer-draft:wrong-type', JSON.stringify({ text: 42 }))

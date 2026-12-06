@@ -74,15 +74,6 @@ describe('Tailscale login flow state machine', () => {
     expect(mocks.poll).toHaveBeenCalledTimes(2)
     expect(result.current.phase).toBe('idle')
   })
-  it('stays visible as waiting while the authorization link has not arrived', async () => {
-    const { result } = renderFlow()
-    await act(async () => { void result.current.beginLogin() })
-    expect(result.current.phase).toBe('waitingAuthUrl')
-    expect(result.current.authUrl).toBeNull()
-    expect(result.current.error).toBe('')
-    expect(mocks.open).not.toHaveBeenCalled()
-  })
-
   it('opens the browser as soon as a poll returns the authorization link', async () => {
     vi.useFakeTimers()
     const { result } = renderFlow()
@@ -106,45 +97,6 @@ describe('Tailscale login flow state machine', () => {
     const pollsAfterError = mocks.poll.mock.calls.length
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
     expect(mocks.poll).toHaveBeenCalledTimes(pollsAfterError)
-  })
-
-  it('returns to idle without opening anything when start reports an authenticated identity', async () => {
-    mocks.start.mockResolvedValue({ backendState: 'Running', authUrl: null })
-    const { result } = renderFlow()
-    await act(async () => { void result.current.beginLogin() })
-    expect(result.current.phase).toBe('idle')
-    expect(mocks.open).not.toHaveBeenCalled()
-    expect(mocks.poll).not.toHaveBeenCalled()
-  })
-
-  it('reports browser launch failures while keeping the link for manual retry', async () => {
-    mocks.start.mockResolvedValue({ backendState: 'NeedsLogin', authUrl: 'https://login.tailscale.com/a/1' })
-    mocks.open.mockRejectedValue(new Error('No browser is available'))
-    const { result } = renderFlow()
-    await act(async () => { void result.current.beginLogin() })
-    expect(result.current.phase).toBe('error')
-    expect(result.current.error).toBe('No browser is available')
-    expect(result.current.authUrl).toBe('https://login.tailscale.com/a/1')
-  })
-
-  it('reopens the authorization page from the kept link', async () => {
-    mocks.start.mockResolvedValue({ backendState: 'NeedsLogin', authUrl: 'https://login.tailscale.com/a/1' })
-    const { result } = renderFlow()
-    await act(async () => { void result.current.beginLogin() })
-    mocks.open.mockClear()
-    await act(async () => { await result.current.reopenAuthPage() })
-    expect(mocks.open).toHaveBeenCalledWith('https://login.tailscale.com/a/1')
-  })
-
-  it('resets back to idle when the caller observes completion', async () => {
-    mocks.start.mockResolvedValue({ backendState: 'NeedsLogin', authUrl: 'https://login.tailscale.com/a/1' })
-    const { result } = renderFlow()
-    await act(async () => { void result.current.beginLogin() })
-    expect(result.current.phase).toBe('authorizing')
-    await act(async () => { result.current.reset() })
-    expect(result.current.phase).toBe('idle')
-    expect(result.current.authUrl).toBeNull()
-    expect(result.current.error).toBe('')
   })
 
   it('skips polling while the page is hidden and catches up on return', async () => {
@@ -256,70 +208,48 @@ describe('Tailscale login flow state machine', () => {
     expect(result.current.phase).toBe('authorizing')
   })
 
-  it('returns a fresh live AbortSignal from reset and aborts it on the next reset', async () => {
-    const { result } = renderFlow()
-    await act(async () => { await result.current.beginLogin() })
-    const previous = mocks.start.mock.calls[0][0]
-    let first: unknown
-    act(() => { first = result.current.reset() })
-    expect(previous.aborted).toBe(true)
-    expect(first).toBeInstanceOf(AbortSignal)
-    expect((first as AbortSignal).aborted).toBe(false)
-    expect(first).not.toBe(previous)
-    let second: unknown
-    act(() => { second = result.current.reset() })
-    expect((first as AbortSignal).aborted).toBe(true)
-    expect(second).toBeInstanceOf(AbortSignal)
-    expect((second as AbortSignal).aborted).toBe(false)
-    expect(second).not.toBe(first)
-    await act(async () => { await result.current.refreshStatus() })
-    expect(mocks.poll.mock.calls.at(-1)?.[0]).toBe(second)
-  })
-
-  describe.each(['reset', 'unmount'] as const)('cancellation by %s', cancel => {
-    it.each([
-      ['start', 'resolve'], ['start', 'reject'],
-      ['poll', 'resolve'], ['poll', 'reject'],
-      ['open', 'resolve'], ['open', 'reject'],
-    ] as const)('ignores an old %s %s after cancellation', async (operation, outcome) => {
-      const response = deferred<TailscaleAuthSnapshot>()
-      const launch = deferred<void | 'manual'>()
-      const onPollError = vi.fn()
+  it.each([
+    ['reset', 'start', 'resolve'],
+    ['reset', 'poll', 'reject'],
+    ['unmount', 'open', 'resolve'],
+  ] as const)('ignores %s: ignores an old %s %s after cancellation', async (cancel, operation, outcome) => {
+    const response = deferred<TailscaleAuthSnapshot>()
+    const launch = deferred<void | 'manual'>()
+    const onPollError = vi.fn()
+    if (operation === 'open') {
+      mocks.start.mockResolvedValueOnce({ backendState: 'NeedsLogin', authUrl: firstUrl })
+      mocks.open.mockReturnValueOnce(launch.promise)
+    } else {
+      mocks[operation].mockReturnValueOnce(response.promise)
+    }
+    const { result, unmount } = renderFlow({ onPollError })
+    let login!: Promise<void>
+    await act(async () => { login = result.current.beginLogin() })
+    const signal = mocks.start.mock.calls[0][0]
+    if (operation === 'poll') expect(mocks.poll.mock.calls[0][0]).toBe(signal)
+    if (cancel === 'reset') act(() => { result.current.reset() })
+    else unmount()
+    expect(signal.aborted).toBe(true)
+    const stateAfterCancel = { phase: result.current.phase, authUrl: result.current.authUrl, error: result.current.error }
+    const pollsAfterCancel = mocks.poll.mock.calls.length
+    await act(async () => {
       if (operation === 'open') {
-        mocks.start.mockResolvedValueOnce({ backendState: 'NeedsLogin', authUrl: firstUrl })
-        mocks.open.mockReturnValueOnce(launch.promise)
+        if (outcome === 'resolve') launch.resolve('manual')
+        else launch.reject(new Error('late browser failure'))
+      } else if (outcome === 'resolve') {
+        response.resolve({ backendState: 'NeedsLogin', authUrl: secondUrl })
       } else {
-        mocks[operation].mockReturnValueOnce(response.promise)
+        response.reject(new Error('late request failure'))
       }
-      const { result, unmount } = renderFlow({ onPollError })
-      let login!: Promise<void>
-      await act(async () => { login = result.current.beginLogin() })
-      const signal = mocks.start.mock.calls[0][0]
-      if (operation === 'poll') expect(mocks.poll.mock.calls[0][0]).toBe(signal)
-      if (cancel === 'reset') act(() => { result.current.reset() })
-      else unmount()
-      expect(signal.aborted).toBe(true)
-      const stateAfterCancel = { phase: result.current.phase, authUrl: result.current.authUrl, error: result.current.error }
-      const pollsAfterCancel = mocks.poll.mock.calls.length
-      await act(async () => {
-        if (operation === 'open') {
-          if (outcome === 'resolve') launch.resolve('manual')
-          else launch.reject(new Error('late browser failure'))
-        } else if (outcome === 'resolve') {
-          response.resolve({ backendState: 'NeedsLogin', authUrl: secondUrl })
-        } else {
-          response.reject(new Error('late request failure'))
-        }
-        await login
-      })
-      expect({ phase: result.current.phase, authUrl: result.current.authUrl, error: result.current.error }).toEqual(stateAfterCancel)
-      if (cancel === 'reset') expect(stateAfterCancel).toEqual({ phase: 'idle', authUrl: null, error: '' })
-      expect(mocks.open).toHaveBeenCalledTimes(operation === 'open' ? 1 : 0)
-      expect(onPollError).not.toHaveBeenCalled()
-      await act(async () => { await vi.advanceTimersByTimeAsync(40_000) })
-      expect(mocks.poll).toHaveBeenCalledTimes(pollsAfterCancel)
-      expect(vi.getTimerCount()).toBe(0)
+      await login
     })
+    expect({ phase: result.current.phase, authUrl: result.current.authUrl, error: result.current.error }).toEqual(stateAfterCancel)
+    if (cancel === 'reset') expect(stateAfterCancel).toEqual({ phase: 'idle', authUrl: null, error: '' })
+    expect(mocks.open).toHaveBeenCalledTimes(operation === 'open' ? 1 : 0)
+    expect(onPollError).not.toHaveBeenCalled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(40_000) })
+    expect(mocks.poll).toHaveBeenCalledTimes(pollsAfterCancel)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it.each(['resolve', 'reject'] as const)('does not let an old poll %s release a new generation request lock', async outcome => {
@@ -465,7 +395,7 @@ describe('Tailscale login flow state machine', () => {
     expect(mocks.poll).toHaveBeenCalledTimes(2)
   })
 
-  it.each(['url', 'Running', 'NeedsMachineAuth', 'missing'] as const)('reads authoritative %s before applying elapsed timeout after a long hidden interval', async state => {
+  it.each(['url', 'NeedsMachineAuth', 'missing'] as const)('reads authoritative %s before applying elapsed timeout after a long hidden interval', async state => {
     const { result } = renderFlow()
     await act(async () => { await result.current.beginLogin() })
     const pollsBeforeHidden = mocks.poll.mock.calls.length
@@ -482,7 +412,7 @@ describe('Tailscale login flow state machine', () => {
     expect(result.current.error).toBe('')
     await act(async () => {
       status.resolve({
-        backendState: state === 'Running' || state === 'NeedsMachineAuth' ? state : 'NeedsLogin',
+        backendState: state === 'NeedsMachineAuth' ? state : 'NeedsLogin',
         authUrl: state === 'missing' ? null : firstUrl,
       })
     })

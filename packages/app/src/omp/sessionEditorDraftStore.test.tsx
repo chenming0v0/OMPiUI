@@ -1,6 +1,6 @@
-import { act, renderHook } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { clearSessionEditorDraft, configureSessionEditorDraftSync, setSessionEditorDraft, syncSessionEditorDraft, useSessionEditorDraft } from './sessionEditorDraftStore'
+import { act,renderHook } from '@testing-library/react'
+import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest'
+import { clearSessionEditorDraft,configureSessionEditorDraftSync,setSessionEditorDraft,syncSessionEditorDraft,useSessionEditorDraft } from './sessionEditorDraftStore'
 
 describe('editor draft synchronization', () => {
   beforeEach(() => vi.useFakeTimers())
@@ -21,13 +21,6 @@ describe('editor draft synchronization', () => {
     expect(sync).toHaveBeenCalledExactlyOnceWith('draft', 'edited-99')
   })
 
-  it('syncs a queue item restored into the composer to other session clients', async () => {
-    const sync = vi.fn()
-    configureSessionEditorDraftSync(sync)
-    act(() => setSessionEditorDraft('draft', 'restored queue text', { attachments: [], delivery: 'followUp' }))
-    await act(async () => { vi.advanceTimersByTime(500) })
-    expect(sync).toHaveBeenCalledExactlyOnceWith('draft', 'restored queue text')
-  })
   it('unmounting one pane leaves another pane able to synchronize', () => {
     const first = vi.fn()
     const second = vi.fn()

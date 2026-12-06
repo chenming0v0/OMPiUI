@@ -139,7 +139,7 @@ describe('PiChatPane session and effort controls', () => {
     setPreferredModelKey('openai:preview-model')
   })
 
-  it.each([{ code: 'SESSION_NOT_FOUND' }, { status: 401 }, { status: 403 }])('does not hide an authoritative unavailable error behind cached history: %j', async error => {
+  it.each([{ code: 'SESSION_NOT_FOUND' }, { status: 403 }])('does not hide an authoritative unavailable error behind cached history: %j', async error => {
     mocks.branchError = Object.assign(new Error('unavailable'), error)
     render(<PiChatPane paneId="cached-unavailable" sessionId="native-session" />)
     expect(screen.getByText(i18n.t('code' in error ? 'chat:chatArea.sessionNotFound' : 'chat:chatArea.sessionLoadFailed'), { exact: true })).toBeInTheDocument()

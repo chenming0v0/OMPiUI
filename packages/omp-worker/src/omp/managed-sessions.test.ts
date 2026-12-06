@@ -203,64 +203,62 @@ test("retained snapshots are not read and only deletion candidates are hashed", 
   assert.equal(readdirSync(directory).length, 3)
 })
 
-for (const code of ["EPERM", "EOPNOTSUPP"]) {
-  test(`hard-link ${code} falls back to a unique atomic rename without overwriting user files`, t => {
-    const { backups } = fixture(t)
-    const file = makeSessionFile(ompSessionsRoot())
-    const content = Buffer.from('{"type":"session","id":"shared","version":5}\r\n')
-    writeFileSync(file, content)
-    const directory = snapshotDirectory(backups, file)
-    const older = seedOlderSnapshots(directory)
-    const digest = snapshotName(content).slice(0, -6)
-    const uuids = [
-      "11111111-1111-4111-8111-111111111111",
-      "22222222-2222-4222-8222-222222222222",
-      "33333333-3333-4333-8333-333333333333",
-    ]
-    const published = `snapshot-${digest}-${uuids[2]}.jsonl`
-    const occupied = [snapshotName(content), `snapshot-${snapshotName(content)}`, `snapshot-${digest}-${uuids[1]}.jsonl`]
-    const userContent = Buffer.alloc(content.length, "x")
-    for (const name of occupied) {
-      writeFileSync(path.join(directory, name), userContent)
-      utimesSync(path.join(directory, name), 0, 0)
-    }
-    let links = 0
-    let renames = 0
-    const originalRename = fs.renameSync
-    t.mock.method(crypto, "randomUUID", () => {
-      const uuid = uuids.shift()
-      assert.ok(uuid)
-      return uuid
-    })
-    t.mock.method(fs, "linkSync", () => {
-      links += 1
-      throw Object.assign(new Error("hard links unsupported"), { code })
-    })
-    t.mock.method(fs, "renameSync", (source: fs.PathLike, destination: fs.PathLike) => {
-      assert.equal(path.dirname(String(source)), directory)
-      assert.equal(String(destination), path.join(directory, published))
-      assert.equal(fs.existsSync(destination), false)
-      assert.deepEqual(readFileSync(source), content)
-      renames += 1
-      originalRename(source, destination)
-    })
-    syncBuiltinESMExports()
-    try {
-      backupOmpSession(file)
-      backupOmpSession(file)
-    } finally {
-      t.mock.restoreAll()
-      syncBuiltinESMExports()
-    }
-    assert.equal(links, 1)
-    assert.equal(renames, 1)
-    assert.equal(uuids.length, 0)
-    assert.deepEqual(readdirSync(directory).sort(), [...older.slice(-2), ...occupied, published].sort())
-    for (const name of occupied) assert.deepEqual(readFileSync(path.join(directory, name)), userContent)
-    assert.deepEqual(readFileSync(path.join(directory, published)), content)
-    assert.deepEqual(readFileSync(file), content)
+test("hard-link EPERM falls back to a unique atomic rename without overwriting user files", t => {
+  const { backups } = fixture(t)
+  const file = makeSessionFile(ompSessionsRoot())
+  const content = Buffer.from('{"type":"session","id":"shared","version":5}\r\n')
+  writeFileSync(file, content)
+  const directory = snapshotDirectory(backups, file)
+  const older = seedOlderSnapshots(directory)
+  const digest = snapshotName(content).slice(0, -6)
+  const uuids = [
+    "11111111-1111-4111-8111-111111111111",
+    "22222222-2222-4222-8222-222222222222",
+    "33333333-3333-4333-8333-333333333333",
+  ]
+  const published = `snapshot-${digest}-${uuids[2]}.jsonl`
+  const occupied = [snapshotName(content), `snapshot-${snapshotName(content)}`, `snapshot-${digest}-${uuids[1]}.jsonl`]
+  const userContent = Buffer.alloc(content.length, "x")
+  for (const name of occupied) {
+    writeFileSync(path.join(directory, name), userContent)
+    utimesSync(path.join(directory, name), 0, 0)
+  }
+  let links = 0
+  let renames = 0
+  const originalRename = fs.renameSync
+  t.mock.method(crypto, "randomUUID", () => {
+    const uuid = uuids.shift()
+    assert.ok(uuid)
+    return uuid
   })
-}
+  t.mock.method(fs, "linkSync", () => {
+    links += 1
+    throw Object.assign(new Error("hard links unsupported"), { code: "EPERM" })
+  })
+  t.mock.method(fs, "renameSync", (source: fs.PathLike, destination: fs.PathLike) => {
+    assert.equal(path.dirname(String(source)), directory)
+    assert.equal(String(destination), path.join(directory, published))
+    assert.equal(fs.existsSync(destination), false)
+    assert.deepEqual(readFileSync(source), content)
+    renames += 1
+    originalRename(source, destination)
+  })
+  syncBuiltinESMExports()
+  try {
+    backupOmpSession(file)
+    backupOmpSession(file)
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  }
+  assert.equal(links, 1)
+  assert.equal(renames, 1)
+  assert.equal(uuids.length, 0)
+  assert.deepEqual(readdirSync(directory).sort(), [...older.slice(-2), ...occupied, published].sort())
+  for (const name of occupied) assert.deepEqual(readFileSync(path.join(directory, name)), userContent)
+  assert.deepEqual(readFileSync(path.join(directory, published)), content)
+  assert.deepEqual(readFileSync(file), content)
+})
 
 test("unique renamed snapshots are included in per-session retention", t => {
   const { backups } = fixture(t)

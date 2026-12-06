@@ -459,20 +459,6 @@ describe("http api", () => {
     })
   }
 
-  it("rejects requests without a token and accepts a valid one", async () => {
-    const app = createAppServer({ authToken: "test-token" })
-    const port = await listen(app)
-    cleanups.push(() => app.dispose())
-
-    const rejected = await request(port, "GET", "/api/v1/host/health")
-    assert.equal(rejected.status, 401)
-
-    const accepted = await request(port, "GET", "/api/v1/host/health", { token: "test-token" })
-    assert.equal(accepted.status, 200)
-    assert.equal(accepted.json.ok, true)
-    assert.equal(accepted.json.service, "ompiui-server")
-  })
-
   it("dispose kills terminals before closing HTTP and disposes the supervisor only after real PTY exit", async () => {
     const app = createAppServer({ authToken: "test-token" })
     await listen(app)

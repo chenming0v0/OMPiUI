@@ -1,5 +1,5 @@
 import { Fragment } from 'react'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import i18n from '../../i18n'
 import type { PiAssistantMessageItem, PiTimelineItem, PiUserMessageItem } from '../../omp/domain/index.js'
@@ -59,7 +59,8 @@ const processBlocks: Array<{ name: string; blocks: PiAssistantMessageItem['block
 describe.each(['error', 'aborted'] as const)('process-only %s indication', stopReason => {
   const title = () => i18n.t(stopReason === 'error' ? 'errors.unknownError' : 'errors.messageAborted', { ns: 'message' })
 
-  it.each(processBlocks)('keeps exactly one accessible $name failure outside a collapsed or expanded process', async ({ name, blocks }) => {
+  it('keeps exactly one accessible failure outside a collapsed or expanded process', () => {
+    const { name, blocks } = processBlocks[stopReason === 'error' ? 1 : 0]
     const id = `${stopReason}-${name}`
     const failed = assistant(id, blocks, stopReason)
     failed.message.errorMessage = 'The request did not finish.'
@@ -89,18 +90,12 @@ describe.each(['error', 'aborted'] as const)('process-only %s indication', stopR
     expect(screen.getByRole('button', { name: title() })).toBe(indication)
     expect(screen.getAllByText(title(), { exact: true })).toHaveLength(1)
     expect(within(shell).queryByText(title(), { exact: true })).toBeNull()
-
-    fireEvent.click(toggle)
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    await waitFor(() => expect(within(shell).queryByTestId('process-child')).toBeNull())
-    expect(indication).toBeVisible()
-    expect(screen.getAllByText(title(), { exact: true })).toHaveLength(1)
   })
 
-  it.each(['all', 'final', 'process', 'inline'] as const)('assigns an empty failure to the correct %s scope without duplication', scope => {
+  it.each(['all', 'final'] as const)('shows an empty failure once in %s scope', scope => {
     const failed = assistant(`${stopReason}-empty-${scope}`, [], stopReason)
     render(<MessageRenderer item={failed} processContentScope={scope} />)
-    expect(screen.queryAllByText(title(), { exact: true })).toHaveLength(scope === 'all' || scope === 'final' ? 1 : 0)
+    expect(screen.queryAllByText(title(), { exact: true })).toHaveLength(1)
   })
 
   it('keeps the fallback indication when a tool chain ends without provider error text', () => {

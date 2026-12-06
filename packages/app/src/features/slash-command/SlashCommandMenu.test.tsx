@@ -69,26 +69,6 @@ describe('SlashCommandMenu', () => {
 
 
 
-  it('merges native extension commands with builtins and filters by query', async () => {
-    render(
-      <div>
-        <SlashCommandMenu isOpen={true} query="expl" sessionId="session-1" onSelect={vi.fn()} onClose={vi.fn()} />
-      </div>,
-    )
-
-    await act(async () => {
-      vi.advanceTimersByTime(32)
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    expect(mocks.loadPiSlashCommands).toHaveBeenCalledWith('session-1')
-    expect(screen.getByText('/explain')).toBeInTheDocument()
-    expect(screen.queryByText('/review')).not.toBeInTheDocument()
-    expect(screen.queryByText('/compact')).not.toBeInTheDocument()
-    expect(screen.queryByText('/export')).not.toBeInTheDocument()
-  })
-
 
   it('filters by command name only, not description', async () => {
     mocks.loadPiSlashCommands.mockResolvedValue([

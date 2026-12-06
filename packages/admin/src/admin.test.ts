@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { afterEach, test } from "node:test"
 import { adminTokenPath, loadAdminConfig, loadOrCreateAdminToken, saveAdminConfig, type AdminConfig } from "./config.ts"
 import { AdminHttpServer } from "./server.ts"
-import { ServiceManager } from "./manager.ts"
+import { ServiceManager, type ServiceStatus } from "./manager.ts"
 
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
@@ -47,7 +47,7 @@ test("concurrent status and credential reads share one bounded backend probe", a
 
 test("management API requires its own bearer token", async () => {
   const root = mkdtempSync(join(tmpdir(), "ompiui-admin-http-")); roots.push(root)
-  const env = { ...process.env, OMPIUI_DATA_DIR: root, OMPIUI_ADMIN_DATA_DIR: root }
+  const env = { ...process.env, OMPIUI_DATA_DIR: root, OMPIUI_ADMIN_DATA_DIR: root, OMPIUI_AUTH_TOKEN: "backend" }
   const config: AdminConfig = { ...loadAdminConfig(env), serverUrl: "http://127.0.0.1:1" }
   saveAdminConfig(config, env)
   const server = new AdminHttpServer(new ServiceManager({ config, env }), "admin-secret")
@@ -57,8 +57,12 @@ test("management API requires its own bearer token", async () => {
     assert.equal((await fetch(`${base}/api/status`)).status, 401)
     const response = await fetch(`${base}/api/status`, { headers: { authorization: "Bearer admin-secret" } })
     assert.equal(response.status, 200)
-    const body = await response.json() as { backendUrl: string }
+    const body = await response.json() as ServiceStatus
     assert.equal(body.backendUrl, "http://127.0.0.1:1")
+    assert.equal(body.health, null)
+    assert.match(body.healthError ?? "", /\S/)
+    assert.equal(body.share, null)
+    assert.equal(body.tunnel, null)
   } finally {
     await server.close()
   }
@@ -85,24 +89,6 @@ test("backend settings persist without exposing the tunnel key", () => {
     tunnelConfigured: "true",
   })
   assert.match(readFileSync(join(root, "admin.json"), "utf8"), /secret-key/)
-})
-
-test("start refuses when an unrelated backend answers 401 on the target address", async () => {
-  const root = mkdtempSync(join(tmpdir(), "ompiui-admin-foreign-")); roots.push(root)
-  const env = { ...process.env, OMPIUI_DATA_DIR: root, OMPIUI_ADMIN_DATA_DIR: root, OMPIUI_AUTH_TOKEN: "backend" }
-  const stranger = createServer((_request, response) => {
-    response.writeHead(401, { "content-type": "application/json" })
-    response.end(JSON.stringify({ error: "missing or invalid admin token" }))
-  })
-  await new Promise<void>(resolve => stranger.listen(0, "127.0.0.1", () => resolve()))
-  const port = (stranger.address() as AddressInfo).port
-  try {
-    const config: AdminConfig = { ...loadAdminConfig(env), serverUrl: `http://127.0.0.1:${port}` }
-    const manager = new ServiceManager({ config, env })
-    await assert.rejects(() => manager.start(), /already answering/)
-  } finally {
-    stranger.close()
-  }
 })
 
 function holdArgs(dir: string): string[] {
@@ -139,9 +125,10 @@ test("concurrent starts share one spawn and a failed start can run again", async
   const marks = join(root, "pids")
   mkdirSync(marks)
   const env = { ...process.env, OMPIUI_DATA_DIR: root, OMPIUI_ADMIN_DATA_DIR: root, OMPIUI_AUTH_TOKEN: "backend" }
+  let heldStatus = 401
   const held = createServer((_request, response) => {
-    response.writeHead(200, { "content-type": "application/json" })
-    response.end(JSON.stringify({ ok: true }))
+    response.writeHead(heldStatus, { "content-type": "application/json" })
+    response.end(JSON.stringify({ ok: heldStatus === 200 }))
   })
   await new Promise<void>(resolve => held.listen(0, "127.0.0.1", () => resolve()))
   const port = (held.address() as AddressInfo).port
@@ -160,6 +147,9 @@ test("concurrent starts share one spawn and a failed start can run again", async
     await new Promise<void>(resolve => held.close(() => resolve()))
   })
 
+  await assert.rejects(() => manager.start(), /already answering/)
+  assert.equal(readdirSync(marks).length, 0)
+  heldStatus = 200
   const failed = await Promise.allSettled([manager.start(), manager.start()])
   assert.equal(failed[0]?.status, "rejected")
   assert.equal(failed[1]?.status, "rejected")
@@ -182,7 +172,6 @@ test("concurrent starts share one spawn and a failed start can run again", async
   assert.equal(manager.isRunning(), false)
   assert.equal((await manager.status()).lifecycle, "stopped")
   const pid = Number(pids[0])
-  await new Promise(resolve => setTimeout(resolve, 50))
   assert.throws(() => process.kill(pid, 0))
 })
 
@@ -266,18 +255,4 @@ test("explicit empty overrides mask inherited env after reload and restart", asy
   await runner.restart()
   assert.deepEqual(await readMarker(), { tunnel: "", key: "", publicBaseUrl: "", host: "" })
   await runner.stop()
-})
-
-test("status reports an unreachable backend without throwing", async () => {
-  const root = mkdtempSync(join(tmpdir(), "ompiui-admin-unreachable-")); roots.push(root)
-  const env = { ...process.env, OMPIUI_DATA_DIR: root, OMPIUI_ADMIN_DATA_DIR: root, OMPIUI_AUTH_TOKEN: "backend" }
-  const config: AdminConfig = { ...loadAdminConfig(env), serverUrl: "http://127.0.0.1:1" }
-  const manager = new ServiceManager({ config, env })
-
-  const status = await manager.status()
-
-  assert.equal(status.health, null)
-  assert.match(status.healthError ?? "", /fetch failed|ECONNREFUSED|error/i)
-  assert.equal(status.share, null)
-  assert.equal(status.tunnel, null)
 })

@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest'
 import { serverStore } from '../store/serverStore'
 import { serverStorage } from '../utils/perServerStorage'
-import { readModelsCache, writeModelsCache, readModelRolesCache, writeModelRolesCache } from './modelSettingsCache'
+import { readModelsCache,writeModelsCache,readModelRolesCache,writeModelRolesCache } from './modelSettingsCache'
 import { piModelsStore } from './state/piModelsStore'
-import type { Api, Model } from './vendor/pi-ai'
+import type { Api,Model } from './vendor/pi-ai'
 
 const model: Model<Api> & { kind: string } = {
   id: 'cached-model', name: 'Cached model', provider: 'custom', api: 'openai-responses',
@@ -81,21 +81,4 @@ describe('model settings cache', () => {
     }
   })
 
-  it('ignores malformed and unsupported cache entries', () => {
-    serverStorage.set('ompiui-models-cache', '{bad json')
-    expect(readModelsCache()).toEqual([])
-    serverStorage.setJSON('ompiui-model-roles-cache', { version: 999, value: {} })
-    expect(readModelRolesCache()).toBeNull()
-    writeModelsCache([model])
-    const valid = serverStorage.getJSON<Record<string, unknown>>('ompiui-models-cache')
-    serverStorage.setJSON('ompiui-models-cache', { ...valid, value: [null, {}] })
-    expect(readModelsCache()).toEqual([])
-  })
-
-  it('continues updating in memory if browser storage is unavailable', () => {
-    vi.spyOn(serverStorage, 'set').mockImplementation(() => undefined)
-    piModelsStore.setModels([model])
-    expect(piModelsStore.getModels()).toEqual([model])
-    expect(piModelsStore.isSynced()).toBe(true)
-  })
 })

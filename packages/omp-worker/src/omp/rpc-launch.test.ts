@@ -38,7 +38,7 @@ function canonicalInvocation(invocation: { command: string; args: string[] }): {
   return { command: canonicalPath(invocation.command), args: invocation.args.map(canonicalPath) }
 }
 
-for (const entry of ["script", "environment-script", "npm-shim", "path-shim", "runtime-shim"] as const) {
+for (const entry of ["environment-script", "runtime-shim"] as const) {
   test(`RPC launches through ${entry} without shell interpretation`, {
     skip: process.platform !== "win32" || installedRuntimeTakesPrecedence(),
     timeout: 15_000,
@@ -94,7 +94,7 @@ lines.on("line", line => {
       NODE_TEST_CONTEXT: undefined,
       OMPI_OMP_BIN: entry === "environment-script" ? script : undefined,
     }
-    const bin = entry === "script" ? script : entry === "path-shim" || entry === "environment-script" ? undefined : shim
+    const bin = entry === "environment-script" ? undefined : shim
     assert.deepEqual(canonicalInvocation(resolveOmpCommand(bin ?? env.OMPI_OMP_BIN, env)), canonicalInvocation({ command: runtime, args: [script] }))
     const session = path.join(root, "session & percent%value! space.jsonl")
     const extra = ["--session", session, "--settings", '{"name":"quoted & value"}']

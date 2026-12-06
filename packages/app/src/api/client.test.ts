@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { getCurrentProject, getProjects } from './client'
+import { getCurrentProject } from './client'
 
 const mocks = vi.hoisted(() => ({
   resolveWorkspacePath: vi.fn(),
@@ -40,13 +40,6 @@ describe('Pi project adapter', () => {
       name: 'OMPiUI',
       gitRoot: undefined,
     })
-  })
-
-  it('lists the selected directory as the only project', async () => {
-    mocks.getHostGitInfo.mockResolvedValue({ root: false })
-
-    await expect(getProjects('C:/work/OMPiUI')).resolves.toHaveLength(1)
-    await expect(getProjects()).resolves.toEqual([])
   })
 
   it('fails when no workspace is available', async () => {

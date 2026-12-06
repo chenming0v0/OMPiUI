@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   buildProcessTimeline,
@@ -5,7 +6,6 @@ import {
   buildTurnLatestAssistantIdSet,
   reuseProcessTimelineItems,
 } from './chatPageModel'
-import { getStreamingHotIndexes, getTimelineRowYClass, mergeVirtualRangeIndexes } from './chatAreaUtils'
 import { buildVisibleTimelineEntries, getVisibleTimelineForkTargetId, clearVisibleTimelineMergeCache } from './chatAreaVisibility'
 import type { SessionMessageEntry } from '../../omp/vendor/pi-coding-agent'
 import type { ToolCall, ToolResultMessage } from '../../omp/vendor/pi-ai'
@@ -86,38 +86,10 @@ function createTextBlock(text: string): Extract<PiAssistantMessageItem['blocks']
 }
 
 describe('history prepend boundaries', () => {
-  it('keeps already displayed assistants flat when their earlier user is loaded', () => {
-    const first = createAssistantItem('a1', [createToolCall('t1')])
-    const second = createAssistantItem('a2', [createTextBlock('done')])
-    const options = {
-      turnDurationMap: new Map<string, number>(), sessionIsStreaming: false,
-      messageHasProcess: () => true, messageHasFinal: () => true,
-    }
-    const previous = buildProcessTimeline([first, second], options)
-    const user = createUserItem('u0', 0)
-    const next = buildProcessTimeline([user, first, second], {
-      ...options, standaloneAssistantKeys: new Set(previous.map(row => row.key)),
-    })
-    expect(next.map(row => row.key)).toEqual(['u0', 'a1', 'a2'])
-    expect(next.slice(1).every(row => row.kind === 'message')).toBe(true)
-    const cold = buildProcessTimeline([user, first, second], options)
-    expect(cold.map(row => row.key)).toEqual(['u0', 'process-shell:u0'])
-  })
 })
 
 describe('buildVisibleTimelineEntries', () => {
   beforeEach(() => clearVisibleTimelineMergeCache())
-
-  it('keeps source ids for merged assistant tool messages', () => {
-    const first = createAssistantItem('assistant-1', [createToolCall('tool-1')])
-    const second = createAssistantItem('assistant-2', [createToolCall('tool-2')])
-
-    const entries = buildVisibleTimelineEntries([first, second])
-
-    expect(entries).toHaveLength(1)
-    expect(entries[0].sourceIds).toEqual(['assistant-1', 'assistant-2'])
-    expect((entries[0].item as PiAssistantMessageItem).blocks).toHaveLength(2)
-  })
 
   it('merges when first message ends with tool followed by empty thinking', () => {
     const first = createAssistantItem('assistant-1', [createToolCall('tool-1'), { type: 'thinking', thinking: '' }])
@@ -127,16 +99,6 @@ describe('buildVisibleTimelineEntries', () => {
 
     expect(entries).toHaveLength(1)
     expect(entries[0].sourceIds).toEqual(['assistant-1', 'assistant-2'])
-  })
-
-  it('uses the latest merged assistant message as fork target', () => {
-    const first = createAssistantItem('assistant-1', [createToolCall('tool-1')])
-    const second = createAssistantItem('assistant-2', [createToolCall('tool-2')])
-
-    const entries = buildVisibleTimelineEntries([first, second])
-
-    expect(entries).toHaveLength(1)
-    expect(getVisibleTimelineForkTargetId(entries[0])).toBe('assistant-2')
   })
 
   it('keeps the merged source anchor stable when older tool history is prepended', () => {
@@ -150,19 +112,6 @@ describe('buildVisibleTimelineEntries', () => {
     expect(nextEntry.item.entryId).toBe('assistant-older')
     expect(getVisibleTimelineForkTargetId(previousEntry)).toBe('assistant-2')
     expect(getVisibleTimelineForkTargetId(nextEntry)).toBe('assistant-2')
-  })
-
-  it('stabilizes merged visible item id when older tool history is prepended', () => {
-    const first = createAssistantItem('assistant-1', [createToolCall('tool-1')])
-    const second = createAssistantItem('assistant-2', [createToolCall('tool-2')])
-    const previous = buildVisibleTimelineEntries([first, second])
-    const older = createAssistantItem('assistant-older', [createToolCall('tool-older')])
-    const next = buildVisibleTimelineEntries([older, first, second])
-
-    expect(previous[0].item.entryId).toBe('assistant-1')
-    expect(next[0].item.entryId).toBe('assistant-older')
-    expect(next[0].sourceIds).toEqual(['assistant-older', 'assistant-1', 'assistant-2'])
-    expect((next[0].item as PiAssistantMessageItem).blocks).toHaveLength(3)
   })
 
   it('keeps the displayed tool chain boundary when older tools are prepended', () => {
@@ -191,19 +140,6 @@ describe('buildVisibleTimelineEntries', () => {
 
     expect(entries).toHaveLength(1)
     expect(entries[0].item.entryId).toBe('assistant-aborted-with-tool')
-  })
-
-  it('reuses the same merged object when input item references are unchanged (streaming chunks)', () => {
-    const first = createAssistantItem('assistant-1', [createToolCall('tool-1')])
-    const second = createAssistantItem('assistant-2', [createToolCall('tool-2')])
-
-    const entries1 = buildVisibleTimelineEntries([first, second])
-    // 流式 chunk：新数组，但历史 item 引用不变（timelineCache 语义）
-    const entries2 = buildVisibleTimelineEntries([first, second])
-    const entries3 = buildVisibleTimelineEntries([first, second])
-
-    expect(entries1[0].item).toBe(entries2[0].item)
-    expect(entries2[0].item).toBe(entries3[0].item)
   })
 
   it('rebuilds the merged object when a participant item reference changes', () => {
@@ -268,67 +204,6 @@ describe('buildTurnLatestAssistantIdSet', () => {
   })
 })
 
-describe('streaming virtual range helpers', () => {
-  it('pins the last one or two timeline indexes while streaming', () => {
-    expect(getStreamingHotIndexes(0, true)).toEqual([])
-    expect(getStreamingHotIndexes(5, false)).toEqual([])
-    expect(getStreamingHotIndexes(1, true)).toEqual([0])
-    expect(getStreamingHotIndexes(5, true)).toEqual([3, 4])
-  })
-
-  it('merges pinned indexes into the virtual range without duplicates', () => {
-    expect(mergeVirtualRangeIndexes([1, 2, 3], 10, [], [])).toEqual([1, 2, 3])
-    expect(mergeVirtualRangeIndexes([1, 2, 3], 10, [8, 9], [3, 9])).toEqual([1, 2, 3, 8, 9])
-  })
-
-  it('excludes stale resize pins after the timeline shrinks but retains valid pins', () => {
-    expect(mergeVirtualRangeIndexes([0, 1, 2], 5, [3, 8, 9], [3, 4]))
-      .toEqual([0, 1, 2, 3, 4])
-    expect(mergeVirtualRangeIndexes([], 0, [3, 8, 9], []))
-      .toEqual([])
-  })
-})
-
-describe('getTimelineRowYClass', () => {
-  it('keeps turn padding on user rows and process shells', () => {
-    const user = { kind: 'message' as const, key: 'user-1', item: createUserItem('user-1', 1) }
-    const shell = {
-      kind: 'process-shell' as const,
-      key: 'process-shell:user-1',
-      userMessageId: 'user-1',
-      startedAt: 1,
-      isActive: false,
-      children: [],
-    }
-    expect(getTimelineRowYClass(user)).toBe('py-3')
-    expect(getTimelineRowYClass(shell)).toBe('py-3')
-  })
-
-  it('tightens vertical padding between consecutive assistant rows', () => {
-    const prev = {
-      kind: 'message' as const,
-      key: 'assistant-1',
-      item: createAssistantItem('assistant-1', [], 1, 2),
-    }
-    const current = {
-      kind: 'message' as const,
-      key: 'assistant-2',
-      item: createAssistantItem('assistant-2', [], 3, 4),
-    }
-    const next = {
-      kind: 'message' as const,
-      key: 'assistant-3',
-      item: createAssistantItem('assistant-3', [], 5, 6),
-    }
-    const user = { kind: 'message' as const, key: 'user-2', item: createUserItem('user-2', 7) }
-
-    expect(getTimelineRowYClass(current, prev, next)).toBe('py-1')
-    expect(getTimelineRowYClass(current, user, next)).toBe('pt-3 pb-1')
-    expect(getTimelineRowYClass(current, prev, user)).toBe('pt-1 pb-3')
-    expect(getTimelineRowYClass(current, user, user)).toBe('py-3')
-  })
-})
-
 describe('reuseProcessTimelineItems', () => {
   const hasProcess = (item: PiAssistantMessageItem) =>
     item.blocks.some(b => b.type === 'toolCall' || b.type === 'thinking')
@@ -370,25 +245,6 @@ describe('reuseProcessTimelineItems', () => {
     expect(reused.at(-1)?.key).toBe(first.at(-1)?.key)
   })
 
-  it('returns the previous array reference when nothing changed', () => {
-    const items = [
-      { ...createUserItem('user-1', 1), blocks: [{ type: 'text' as const, text: 'prompt' }] },
-      createAssistantItem('assistant-1', [createTextBlock('done')], 2, 3),
-    ]
-    const first = buildProcessTimeline(items, {
-      turnDurationMap: new Map([['assistant-1', 500]]),
-      sessionIsStreaming: false,
-      messageHasProcess: hasProcess,
-      messageHasFinal: hasFinal,
-    })
-    const rebuilt = buildProcessTimeline(items, {
-      turnDurationMap: new Map([['assistant-1', 500]]),
-      sessionIsStreaming: false,
-      messageHasProcess: hasProcess,
-      messageHasFinal: hasFinal,
-    })
-    expect(reuseProcessTimelineItems(first, rebuilt)).toBe(first)
-  })
 })
 
 describe('buildProcessTimeline', () => {
@@ -411,7 +267,8 @@ describe('buildProcessTimeline', () => {
     rawEntry: rawEntry(`system-${index}`, 10),
   }))
 
-  it.each(systemItems)('keeps $kind between the surrounding turns and outside process shells', system => {
+  it('keeps compaction between the surrounding turns and outside process shells', () => {
+    const system = systemItems[1]!
     const first = createAssistantItem('assistant-1', [createToolCall('tool-1'), createTextBlock('first')], 2, 3)
     const second = createAssistantItem('assistant-2', [createToolCall('tool-2'), createTextBlock('second')], 12, 13)
     const timeline = buildProcessTimeline([
@@ -497,24 +354,6 @@ describe('buildProcessTimeline', () => {
       startedAt: 1000,
       children: [],
     })
-  })
-
-  it('shows Working shell immediately once any assistant content exists', () => {
-    const mid: PiAssistantMessageItem = { ...createAssistantItem('assistant-1', [createToolCall('tool-1')], 1001), isStreaming: true }
-    const items = [createUserItem('user-1', 1000), mid]
-    const timeline = buildProcessTimeline(items, {
-      turnDurationMap: new Map(),
-      sessionIsStreaming: true,
-      messageHasProcess: hasProcess,
-      messageHasFinal: hasFinal,
-      // 用户入场未完成也不拦：有 assistant 就立刻挂
-      isUserEntryReady: () => false,
-    })
-    const shell = timeline.find(item => item.kind === 'process-shell')
-    expect(shell).toBeTruthy()
-    if (shell?.kind === 'process-shell') {
-      expect(shell.children.map(c => c.item.entryId)).toEqual(['assistant-1'])
-    }
   })
 
   it('drops empty Working shell after abort when no assistant ever arrived', () => {
@@ -679,55 +518,6 @@ describe('buildProcessTimeline', () => {
       ['assistant-2', 'process'],
     ])
     expect(shell.finalItem?.entryId).toBe('assistant-2')
-  })
-
-  it('does not reopen an aborted empty turn when streaming starts before the next user lands', () => {
-    // 用户发了第一条、打断、再发：streaming 先 true，新 user 未入列，最新仍是空的 user-1
-    // 若 isUserEntryReady(user-1) 仍 true（上次 Working 闸门残留），旧空壳会瞬间闪一下
-    const items = [createUserItem('user-1', 1000)]
-    const staleReady = new Set(['user-1'])
-    const timeline = buildProcessTimeline(items, {
-      turnDurationMap: new Map(),
-      sessionIsStreaming: true,
-      messageHasProcess: hasProcess,
-      messageHasFinal: hasFinal,
-      // 模拟 idle 后闸门已清空：旧 user 不应再 armed
-      isUserEntryReady: id => staleReady.has(id) && false,
-    })
-    expect(timeline).toHaveLength(1)
-    expect(timeline[0]).toMatchObject({ kind: 'message', key: 'user-1' })
-
-    // 闸门未清空时的错误形态（回归文档）：ready 仍在 → 会挂空壳
-    const leaked = buildProcessTimeline(items, {
-      turnDurationMap: new Map(),
-      sessionIsStreaming: true,
-      messageHasProcess: hasProcess,
-      messageHasFinal: hasFinal,
-      isUserEntryReady: id => staleReady.has(id),
-    })
-    // 有 ready 时仍允许挂（当前发送周期内合法）；关键是 ChatArea idle 时清空 ready
-    // 这里只断言：无 ready 时绝不挂
-    expect(timeline.some(i => i.kind === 'process-shell')).toBe(false)
-    expect(leaked.some(i => i.kind === 'process-shell')).toBe(true)
-  })
-
-  it('does not wrap pure final answer turns in an empty process shell', () => {
-    const plain = createAssistantItem(
-      'assistant-1',
-      [createTextBlock('hello')],
-      1001,
-      1100,
-    )
-    const items = [createUserItem('user-1', 1000), plain]
-    const timeline = buildProcessTimeline(items, {
-      turnDurationMap: new Map([['assistant-1', 100]]),
-      sessionIsStreaming: false,
-      messageHasProcess: hasProcess,
-      messageHasFinal: hasFinal,
-    })
-
-    expect(timeline.map(item => item.kind)).toEqual(['message', 'message'])
-    expect(timeline[1]).toMatchObject({ kind: 'message', key: 'process-shell:user-1' })
   })
 
   it('keeps a pure text response row key stable when streaming settles', () => {

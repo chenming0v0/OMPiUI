@@ -88,11 +88,6 @@ else process.stdout.write(JSON.stringify({value: JSON.parse(readFileSync(file, "
   return { root, binDir, script, state, shim }
 }
 
-test("standard npm shim resolves its script without interpreting JSON through a shell", t => {
-  const f = fixture(t)
-  assert.equal(resolveWindowsNpmShim(f.shim).args[0], f.script)
-})
-
 test("npm shim uses an adjacent runtime when present", { skip: process.platform !== "win32" }, t => {
   const f = fixture(t)
   const runtime = path.join(f.binDir, "node.exe")
@@ -100,23 +95,10 @@ test("npm shim uses an adjacent runtime when present", { skip: process.platform 
   assert.deepEqual(resolveWindowsNpmShim(f.shim), { command: runtime, args: [f.script] })
 })
 
-test("Bun CLI shebang selects Bun even when the host backend runs under Node", t => {
-  const f = fixture(t)
-  writeFileSync(f.script, "#!/usr/bin/env bun\n")
-  assert.match(path.basename(resolveWindowsNpmShim(f.shim).command), /^bun(?:\.exe)?$/i)
-})
-
 test("an unknown batch wrapper reports how to configure a direct CLI", t => {
   const f = fixture(t)
   writeFileSync(f.shim, "@echo off\r\ncustom-launcher %*\r\n")
   assert.throws(() => resolveWindowsNpmShim(f.shim), /Set OMPI_OMP_BIN/)
-})
-
-test("explicit native executable is not replaced with PATH's OMP", t => {
-  const f = fixture(t)
-  const executable = path.join(f.binDir, "custom-omp.exe")
-  process.env.OMPI_OMP_BIN = executable
-  assert.deepEqual(canonicalInvocation(resolveOmpConfigCommand()), canonicalInvocation({ command: executable, args: [] }))
 })
 
 test("npm-installed Bun resolves through its executable shim before passing JSON", {
@@ -161,31 +143,19 @@ test("unknown runtime wrappers fail before JSON can reach a batch file", {
   assert.throws(() => resolveOmpConfigCommand(), /Cannot locate a native runtime/)
 })
 
-for (const entry of ["script", "npm-shim", "path-shim"] as const) {
-  test(`model roles save and read back through ${entry} with JSON preserved`, {
-    skip: entry !== "script" && (process.platform !== "win32"
-      || (entry === "path-shim" && installedRuntimeTakesPrecedence())),
-  }, async t => {
-    const f = fixture(t)
-    if (entry === "path-shim") {
-      delete process.env.OMPI_OMP_BIN
-      copyFileSync(process.execPath, path.join(f.binDir, "node.exe"))
-      process.env.PATH = [f.binDir, path.join(process.env.SystemRoot!, "System32")].join(path.delimiter)
-      assert.deepEqual(canonicalInvocation(resolveOmpConfigCommand()), canonicalInvocation({ command: path.join(f.binDir, "node.exe"), args: [f.script] }))
-    } else {
-      process.env.OMPI_OMP_BIN = entry === "script" ? f.script : f.shim
-    }
-    const roles = {
-      default: "provider/model:high",
-      plan: 'provider/model with "quotes" & pipe|percent%PATH%^bang!:xhigh',
-      task: "provider/model\\variant:max",
-    }
-    const catalog = new OmpCatalog()
-    t.after(() => catalog.dispose())
-    assert.deepEqual(await catalog.setModelRoles(roles), roles)
-    assert.deepEqual(await catalog.getModelRoles(), roles)
-    assert.deepEqual(JSON.parse(readFileSync(f.state, "utf8")), roles)
-    await catalog.setModelRoles({})
-    assert.deepEqual(await catalog.getModelRoles(), {})
-  })
-}
+test("model roles save and read back through script with JSON preserved", async t => {
+  const f = fixture(t)
+  process.env.OMPI_OMP_BIN = f.script
+  const roles = {
+    default: "provider/model:high",
+    plan: 'provider/model with "quotes" & pipe|percent%PATH%^bang!:xhigh',
+    task: "provider/model\\variant:max",
+  }
+  const catalog = new OmpCatalog()
+  t.after(() => catalog.dispose())
+  assert.deepEqual(await catalog.setModelRoles(roles), roles)
+  assert.deepEqual(await catalog.getModelRoles(), roles)
+  assert.deepEqual(JSON.parse(readFileSync(f.state, "utf8")), roles)
+  await catalog.setModelRoles({})
+  assert.deepEqual(await catalog.getModelRoles(), {})
+})

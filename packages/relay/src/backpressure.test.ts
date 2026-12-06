@@ -35,9 +35,9 @@ class Visitor extends Duplex {
   }
 }
 
-async function harness(t: TestContext, connectionIdleTimeoutMs?: number) {
+async function harness(t: TestContext) {
   const key = generateTunnelKey()
-  const relay = await startRelay({ config: { port: 0, tunnels: [{ id: "test", key }] }, log: () => {}, connectionIdleTimeoutMs })
+  const relay = await startRelay({ config: { port: 0, tunnels: [{ id: "test", key }] }, log: () => {} })
   t.after(() => relay.close())
   const ws = new WebSocket(`ws://127.0.0.1:${relay.port}${CONTROL_PATH}?tunnel=test`, {
     headers: { authorization: `Bearer ${key}` },
@@ -157,8 +157,12 @@ test("control ping reserves bounded output during data backpressure without disc
 for (const kind of ["request", "upgrade"] as const) {
   test(`${kind}: open precedes streamed head/body at either side of the control high-water mark`, { timeout: 10_000 }, async t => {
     const h = await pressureHarness(t)
-    for (const delta of [-1, 0, 1]) {
-      for (const size of [1, 32 * 1024, FRAME_PAYLOAD_MAX + 1]) {
+    for (const [delta, sizes] of [
+      [-1, [FRAME_PAYLOAD_MAX + 1]],
+      [0, [32 * 1024]],
+      [1, [1, FRAME_PAYLOAD_MAX + 1]],
+    ] as const) {
+      for (const size of sizes) {
         const before = h.received.length
         h.setBufferedAmount(BACKPRESSURE_HIGH_WATER + delta)
         if (delta > 0) t.mock.timers.enable({ apis: ["setTimeout"] })
@@ -309,17 +313,7 @@ test("ended but undrained responses still count toward the per-tunnel connection
   await h.fastRoundtrip()
 })
 
-test("idle connection slots are reclaimed without disconnecting the tunnel", { timeout: 10_000 }, async t => {
-  const h = await harness(t, 100)
-  const { output, c } = await h.open("request")
-  const aborted = h.take("abort", c)
-  await aborted
-  assert.equal(output.destroyed, true)
-  assert.equal(h.relay.tunnelStatus()[0]!.connections, 0)
-  await h.fastRoundtrip()
-})
-
-test("healthy low-traffic upgrades survive progress windows while stalled HTTP still expires", { timeout: 10_000 }, async t => {
+test("healthy upgrades tolerate low traffic while stalled HTTP and idle upgrades release their slots", { timeout: 10_000 }, async t => {
   const intervals: Array<() => void> = []
   const setInterval = globalThis.setInterval
   const capture = t.mock.method(globalThis, "setInterval", (callback: () => void, delay?: number) => {
@@ -349,6 +343,15 @@ test("healthy low-traffic upgrades survive progress windows while stalled HTTP s
   scan()
   await h.take("abort", opened.c)
   assert.equal(stalled.output.destroyed, true)
+  assert.equal(output.destroyed, false)
+
+  const idleClosed = h.take("close", c)
+  now += 60_000
+  scan()
+  await idleClosed
+  assert.equal(output.destroyed, true)
+  assert.equal(h.relay.tunnelStatus()[0]!.connections, 0)
+  await h.fastRoundtrip()
 })
 
 test("a single source leaves capacity for other visitors", { timeout: 10_000 }, async t => {
@@ -396,7 +399,8 @@ for (const kind of ["request", "upgrade"] as const) {
     await h.fastRoundtrip()
     assert.equal(output.chunks.length, 1)
     assert.equal(output.destroyed, false)
-    const stopped = h.take(kind === "request" ? "abort" : "close", c)
+    const stopType = kind === "request" ? "abort" : "close"
+    const stopped = h.take(stopType, c)
     h.body(c, Buffer.alloc(RESPONSE_BUFFER_MAX))
     await stopped
     assert.equal(output.destroyed, true)
@@ -405,6 +409,7 @@ for (const kind of ["request", "upgrade"] as const) {
     output.emit("drain")
     await h.fastRoundtrip()
     assert.equal(output.chunks.length, 1)
+    assert.equal(h.frames.some(frame => frame.type === stopType && frame.c === c), false)
     assert.deepEqual(h.relay.onlineTunnelIds(), ["test"])
   })
 

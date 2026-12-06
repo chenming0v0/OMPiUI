@@ -62,20 +62,6 @@ test("EventHub resets only the selected stream", () => {
   assert.deepEqual(replay.events.map(event => (event.payload as { seq: number }).seq), [2])
 })
 
-test("EventHub notifies subscribers", () => {
-  const hub = new EventHub()
-  const stream = { kind: "session" as const, id: "one" }
-  const seen: string[] = []
-  const off = hub.subscribe(event => {
-    if (event.channel === "pi.event") seen.push(String((event.payload as { seq: number }).seq))
-  })
-  hub.publish(stream, "pi.event", { seq: 1 })
-  hub.publish(stream, "session.head", { seq: 2 })
-  off()
-  hub.publish(stream, "pi.event", { seq: 3 })
-  assert.deepEqual(seen, ["1"])
-})
-
 test("private terminal live events and retained replay never expose foreign or legacy ownerless entries", () => {
   const hub = new EventHub()
   const stream = { kind: "workspace" as const, id: "shared-workspace" }

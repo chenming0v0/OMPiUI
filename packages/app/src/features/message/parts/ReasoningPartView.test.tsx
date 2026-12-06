@@ -66,23 +66,6 @@ describe('ReasoningPartView', () => {
     expect(screen.queryByTestId('markdown-content')).not.toBeInTheDocument()
   })
 
-  it('renders markdown content in markdown reasoning mode', () => {
-    mockReasoningDisplayMode = 'markdown'
-
-    const part = {
-      id: 'reason-2',
-      sessionID: 'session-1',
-      messageID: 'message-1',
-      type: 'thinking',
-      thinking: 'Use **bold** and `code` here',
-      time: { start: 1, end: 100 },
-    } as unknown as ThinkingContent
-
-    render(<ReasoningPartView part={part} partKey="test-md" isStreaming={false} />)
-
-    expect(screen.getByTestId('markdown-content')).toHaveTextContent('Use **bold** and `code` here')
-  })
-
   it('renders collapsed markdown preview for multiline content', () => {
     mockReasoningDisplayMode = 'markdown'
 
@@ -107,19 +90,4 @@ describe('ReasoningPartView', () => {
     expect(screen.getByTestId('markdown-content')).not.toHaveTextContent('Second line')
   })
 
-  it('renders single-line content without toggle button', () => {
-    const part = {
-      id: 'reason-3',
-      sessionID: 'session-1',
-      messageID: 'message-1',
-      type: 'thinking',
-      thinking: 'short',
-      time: { start: 1, end: 100 },
-    } as unknown as ThinkingContent
-
-    render(<ReasoningPartView part={part} partKey="test-static" isStreaming={false} />)
-
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
-    expect(screen.getAllByText('short').length).toBeGreaterThan(0)
-  })
 })

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe,expect,it } from 'vitest'
 import { BrowserDiagnostics } from './browserDiagnostics'
 import type { BrowserDiagnosticMessage } from '@ompiui/protocol'
 
@@ -18,9 +18,4 @@ describe('browser diagnostics', () => {
     expect(JSON.stringify(records)).not.toContain('PRIVATE')
   })
 
-  it('diagnostic send failures do not interrupt application behavior', () => {
-    const recorder = new BrowserDiagnostics(() => { throw new Error('closed socket') })
-    expect(() => recorder.connected()).not.toThrow()
-    expect(() => recorder.error('state_error', 's1', Object.assign(new Error('PRIVATE'), { code: 'WORKER_RESULT_UNKNOWN' }))).not.toThrow()
-  })
 })

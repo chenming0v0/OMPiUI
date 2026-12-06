@@ -14,19 +14,16 @@ const configModule = new URL("./config.ts", import.meta.url).href
 test("default server entry and cwd derive from the package, not the launching directory", () => {
   const unrelated = mkdtempSync(join(tmpdir(), "ompiui-admin-cwd-"))
   try {
-    // Supported Node versions can strip this module's types directly. Import
-    // it from three caller directories without mutating this process's cwd.
-    for (const cwd of [workspace, join(workspace, "packages/admin"), unrelated]) {
-      const result = spawnSync(process.execPath, [
-        "--input-type=module", "-e",
-        `import { defaultAdminConfig } from ${JSON.stringify(configModule)}; console.log(JSON.stringify(defaultAdminConfig({})))`,
-      ], { cwd, encoding: "utf8", timeout: 10_000 })
-      assert.equal(result.status, 0, result.stderr)
-      const config = JSON.parse(result.stdout)
-      assert.equal(config.serverCommand, process.execPath)
-      assert.deepEqual(config.serverArgs, [join(serverDir, "dist/bundle-entry.js"), "web"])
-      assert.equal(config.serverCwd, serverDir)
-    }
+    // 用独立进程从仓库外启动，验证默认路径与调用者的 cwd 无关。
+    const result = spawnSync(process.execPath, [
+      "--input-type=module", "-e",
+      `import { defaultAdminConfig } from ${JSON.stringify(configModule)}; console.log(JSON.stringify(defaultAdminConfig({})))`,
+    ], { cwd: unrelated, encoding: "utf8", timeout: 10_000 })
+    assert.equal(result.status, 0, result.stderr)
+    const config = JSON.parse(result.stdout)
+    assert.equal(config.serverCommand, process.execPath)
+    assert.deepEqual(config.serverArgs, [join(serverDir, "dist/bundle-entry.js"), "web"])
+    assert.equal(config.serverCwd, serverDir)
   } finally {
     rmSync(unrelated, { recursive: true, force: true })
   }
@@ -66,16 +63,14 @@ test("root and workspace npm admin forward --help and exit without starting a ba
       OMPIUI_SERVER_ENTRY: join(root, "must-not-run.js"),
     }
     const npm = process.platform === "win32" ? "npm.cmd" : "npm"
-    for (const cwd of [workspace, join(workspace, "packages/admin")]) {
-      const result = spawnSync(npm, ["run", "admin", "--", "--help"], {
-        cwd, env, encoding: "utf8", timeout: 15_000, shell: process.platform === "win32",
-      })
-      assert.equal(result.status, 0, `${result.error ?? ""}\n${result.stderr}`)
-      assert.match(result.stdout, /Usage: ompiui-admin <command>/)
-      assert.match(result.stdout, /--host <host>/)
-      assert.doesNotMatch(result.stdout, /backend started|management UI:/)
-      assert.deepEqual(readdirSync(root), [])
-    }
+    const result = spawnSync(npm, ["run", "admin", "--", "--help"], {
+      cwd: workspace, env, encoding: "utf8", timeout: 15_000, shell: process.platform === "win32",
+    })
+    assert.equal(result.status, 0, `${result.error ?? ""}\n${result.stderr}`)
+    assert.match(result.stdout, /Usage: ompiui-admin <command>/)
+    assert.match(result.stdout, /--host <host>/)
+    assert.doesNotMatch(result.stdout, /backend started|management UI:/)
+    assert.deepEqual(readdirSync(root), [])
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

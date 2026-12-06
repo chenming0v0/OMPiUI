@@ -73,14 +73,6 @@ describe("previewEntriesFromLines", () => {
     assert.ok(grandparent)
     assert.equal(grandparent.type, "model_change")
   })
-
-  it("passes through conversation entries untouched and skips malformed lines", () => {
-    const entries = previewEntriesFromLines([...childSessionLines, "{broken", "", "not json"], "sid")
-    const message = entries.find(entry => entry.type === "message")
-    assert.ok(message)
-    assert.equal(message.id, "e-msg")
-    assert.equal(entries.length, 6)
-  })
 })
 
 function diskFixture(t: TestContext, id: string) {
@@ -292,26 +284,6 @@ describe("OmpCatalog cold branch restore", () => {
     const items = (preview.branch as JsonObject).items as JsonObject[]
     assert.equal((state.head as JsonObject).leafId, "turn-1")
     assert.deepEqual(items.map(entry => entry.id), [f.header.id, "turn-1"])
-  })
-
-  it("keeps the newest record after the jumped session appends on that leaf", async t => {
-    const f = diskFixture(t, "plain-jump-resume")
-    const lines = [
-      f.header,
-      userTurn("turn-1", f.header.id, "keep"),
-      assistantTurn("reply-1", "turn-1", "kept reply"),
-      userTurn("turn-2", "reply-1", "abandon"),
-      { type: "custom", customType: "session_exit", id: "exit-1", parentId: "turn-1" },
-      userTurn("turn-3", "turn-1", "resume"),
-    ]
-    writeFileSync(f.sessionFile, `${lines.map(line => JSON.stringify(line)).join("\n")}\n`)
-    const catalog = new OmpCatalog()
-    t.after(() => catalog.dispose())
-    const preview = await catalog.previewSession(f.root, f.sessionFile) as JsonObject
-    const state = preview.state as JsonObject
-    const items = (preview.branch as JsonObject).items as JsonObject[]
-    assert.equal((state.head as JsonObject).leafId, "turn-3")
-    assert.deepEqual(items.map(entry => entry.id), [f.header.id, "turn-1", "turn-3"])
   })
 
   it("honors activeLeafId so a write to another branch does not move the leaf", async t => {

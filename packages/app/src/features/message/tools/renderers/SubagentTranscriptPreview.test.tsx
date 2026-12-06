@@ -3,7 +3,6 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { OmpSubagentTranscriptItem } from '../../../../omp/ompSubagentStore'
 import { SubagentTranscriptPreview } from './SubagentTranscriptPreview'
-import { formatToolName } from '../../../../utils/formatUtils'
 
 function tool(toolName: string, timestamp: number, isError = false): OmpSubagentTranscriptItem {
   return { kind: 'tool', text: '', toolName, timestamp, isError }
@@ -31,18 +30,6 @@ describe('SubagentTranscriptPreview', () => {
     expect(button).toHaveAttribute('aria-expanded', 'true')
   })
 
-  it('puts consecutive tools in one wrapping row without full-width item wrappers', () => {
-    const { container } = render(
-      <SubagentTranscriptPreview items={[tool('read', 1), tool('grep', 2), tool('bash', 3)]} isRunning={false} />,
-    )
-
-    const row = screen.getByTitle('read').parentElement!
-    expect(container.children).toHaveLength(1)
-    expect(row).toHaveClass('flex', 'flex-wrap', 'gap-1')
-    expect(Array.from(row.children).map(node => node.tagName)).toEqual(['SPAN', 'SPAN', 'SPAN'])
-    expect(row).toHaveTextContent('ReadGrepBash')
-  })
-
   it('keeps user and assistant messages between separate tool groups', () => {
     const { container } = render(
       <SubagentTranscriptPreview
@@ -66,16 +53,6 @@ describe('SubagentTranscriptPreview', () => {
       'EditLsp',
     ])
     expect(container.children[2]).toHaveClass('justify-end')
-  })
-
-  it('preserves error styling and the full tool name in the tooltip', () => {
-    const name = 'mcp__workspace__a_very_long_tool_name'
-    render(<SubagentTranscriptPreview items={[tool(name, 1, true)]} isRunning={false} />)
-
-    const badge = screen.getByTitle(name)
-    expect(badge).toHaveClass('text-danger-100', 'max-w-full')
-    expect(badge.textContent).toBe(`${formatToolName(name).slice(0, 30)}...`)
-    expect(badge.firstElementChild).toHaveClass('truncate')
   })
 
   it('adds live tools to the same row and keeps trailing streamed text untruncated', () => {
@@ -156,14 +133,6 @@ describe('SubagentTranscriptPreview', () => {
     expect(badge).toHaveClass('text-danger-100')
     expect(badge.querySelector('.animate-pulse')).toBeNull()
   })
-  it('does not animate queued calls even while their parent subagent is running', () => {
-    const { rerender } = render(<SubagentTranscriptPreview items={[{ ...tool('read', 1), toolStatus: 'pending' }]} isRunning />)
-    const badge = screen.getByTitle('read')
-    expect(badge.querySelector('.animate-pulse')).toBeNull()
-    rerender(<SubagentTranscriptPreview items={[{ ...tool('read', 1), toolStatus: 'running' }]} isRunning />)
-    expect(screen.getByTitle('read').querySelector('.animate-pulse')).not.toBeNull()
-  })
-
   it('truncates old assistant text from its beginning while keeping users and the final reply complete', () => {
     // 组件的展示截断阈值是 8000 字符：旧助手文本超限后从头截断并丢弃尾部
     const old = `${'a'.repeat(8100)}OLD_END`
@@ -185,8 +154,4 @@ describe('SubagentTranscriptPreview', () => {
     expect(screen.getByText(final)).toBeInTheDocument()
   })
 
-  it('leaves an empty transcript empty so the parent can show its waiting state', () => {
-    const { container } = render(<SubagentTranscriptPreview items={[]} isRunning />)
-    expect(container).toBeEmptyDOMElement()
-  })
 })

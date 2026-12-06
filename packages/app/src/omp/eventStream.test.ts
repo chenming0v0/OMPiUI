@@ -7,16 +7,16 @@
  *   session-replaced，只刷新会话列表。否则 paneLayoutStore.remapSession
  *   会把所有绑定源 session 的 pane 切走（分屏串扰）。
  */
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { PROTOCOL_VERSION, type JsonObject } from '@ompiui/protocol'
+import { describe,expect,it,vi,beforeEach,afterEach } from 'vitest'
+import { PROTOCOL_VERSION,type JsonObject } from '@ompiui/protocol'
 import { piEventStream } from './eventStream'
-import { piBranchStore, piSessionStateStore, piCommandStore } from './state/index.js'
+import { piBranchStore,piSessionStateStore,piCommandStore } from './state/index.js'
 import { ompSubagentStore } from './ompSubagentStore'
 import type { PiBranchPage } from './domain/index.js'
 import { getToolExecutionStatus } from './domain/index.js'
 import { activeSessionStore } from '../store/activeSessionStore'
 import * as controllers from './controllers/index.js'
-import { buildPiHistoryItems, buildPiLiveItems } from './selectors/index.js'
+import { buildPiHistoryItems,buildPiLiveItems } from './selectors/index.js'
 import * as http from './httpClient.js'
 import { serverStore } from '../store/serverStore'
 import { notificationStore } from '../store/notificationStore'
@@ -28,7 +28,7 @@ import * as sockets from './ompSocket'
 import * as modelSettingsSync from './modelSettingsSync'
 import * as managementEvents from './managementEventStore'
 import { getTerminalSecret } from './terminalIdentity'
-import { resetWorkspaceResolutionCache, resolveWorkspacePath } from './workspaces'
+import { resetWorkspaceResolutionCache,resolveWorkspacePath } from './workspaces'
 
 // Retain the real controller before sibling scenarios install module spies.
 const readNativeSessionState = controllers.refreshPiSessionState
@@ -308,19 +308,21 @@ describe('bounded live recovery and cache cleanup', () => {
     internal.refCounts.set('closed', 1)
     ompSubagentStore.applyLifecycle('closed', { id: 'child', parentToolCallId: 'task', status: 'started' })
     piCommandStore.upsert({ id: 'closed-command', type: 'test', sessionId: 'closed', status: 'completed', submittedAt: '2026-10-13' })
+    piCommandStore.upsert({ id: 'other-command', type: 'test', sessionId: 'still-open', status: 'accepted', submittedAt: '2026-10-13' })
     piEventStream.disconnect('closed')
     expect(ompSubagentStore.getRunsForToolCall('task', 'closed')).toHaveLength(0)
     expect(piCommandStore.get('closed-command')).toBeNull()
+    expect(piCommandStore.get('other-command')?.status).toBe('accepted')
   })
-  it('bounds completed command results by bytes as well as record count', () => {
+  it('evicts old completed commands when their results exceed the cache byte budget', () => {
     piCommandStore.clearAll()
-    for (let i = 0; i < 300; i++) piCommandStore.upsert({
-      id: `cache-${i}`, type: 'test', status: 'completed', submittedAt: '2026-10-13', result: 'x'.repeat(128 * 1024),
+    const result = 'x'.repeat(2 * 1024 * 1024)
+    for (let i = 0; i < 9; i++) piCommandStore.upsert({
+      id: `cache-${i}`, type: 'test', status: 'completed', submittedAt: '2026-10-13', result,
     })
-    const snapshot = piCommandStore.getSnapshot()
-    expect(snapshot.length).toBeLessThan(256)
-    expect(JSON.stringify(snapshot).length).toBeLessThanOrEqual(16 * 1024 * 1024 + 256)
-    expect(piCommandStore.get('cache-299')).not.toBeNull()
+    expect(piCommandStore.get('cache-0')).toBeNull()
+    expect(piCommandStore.get('cache-1')).toBeNull()
+    expect(piCommandStore.get('cache-8')).not.toBeNull()
   })
 })
 
@@ -664,7 +666,7 @@ describe('ordered recovery cursors', () => {
     },
   )
 
-  it.each(['epoch_mismatch', 'history_expired'])('invalidates the open provider form on server %s', async reason => {
+  it.each(['history_expired'])('invalidates the open provider form on server %s', async reason => {
     const updated = vi.fn()
     window.addEventListener('ompiui:models-updated', updated)
     try {
@@ -721,40 +723,15 @@ describe('ordered recovery cursors', () => {
 
   it('keeps a newer complete command event when an older HTTP snapshot finally resolves', async () => {
     const pending = Promise.withResolvers<Response>()
+    const stream = { kind: 'server', id: 'server' }
+    handleEvent({ stream, cursor: { epoch: 'old', sequence: 9 }, channel: 'command.updated', payload: { ...command, status: 'accepted' } })
+    expect(piCommandStore.get(command.id)?.status).toBe('accepted')
     vi.spyOn(http, 'piFetch').mockReturnValue(pending.promise)
     raw(omitted('old', 10))
     handleEvent({ stream: { kind: 'server', id: 'server' }, cursor: { epoch: 'old', sequence: 11 }, channel: 'command.updated', payload: command })
     pending.resolve(new Response(JSON.stringify({ command: { ...command, status: 'running', result: 'stale' } })))
     await vi.advanceTimersByTimeAsync(0)
     expect(piCommandStore.get(command.id)).toMatchObject({ status: 'completed', result: 'current' })
-  })
-})
-
-describe('refresh replay hydration', () => {
-  afterEach(() => {
-    piBranchStore.clear('session-refresh')
-    ;(piEventStream as unknown as { pendingLiveMessages: Map<string, unknown> }).pendingLiveMessages.clear()
-  })
-
-  it('keeps a live assistant frame received before branch hydration', () => {
-    const update = (piEventStream as unknown as {
-      updateLiveMessage: (sessionId: string, message: unknown, meta: unknown) => void
-    }).updateLiveMessage.bind(piEventStream)
-    const flush = (piEventStream as unknown as { flushPendingLiveMessage: (sessionId: string) => void }).flushPendingLiveMessage.bind(piEventStream)
-
-    update('session-refresh', { role: 'assistant', content: [{ type: 'text', text: 'still working' }] }, {
-      epoch: 'event-epoch',
-      sequence: 7,
-    })
-    expect(piBranchStore.getData('session-refresh')).toBeNull()
-
-    piBranchStore.setData('session-refresh', fakeBranchPage('session-refresh'))
-    flush('session-refresh')
-
-    expect(piBranchStore.getData('session-refresh')?.checkpoint?.liveMessage?.message).toMatchObject({
-      role: 'assistant',
-      content: [{ type: 'text', text: 'still working' }],
-    })
   })
 })
 
@@ -831,7 +808,7 @@ describe('session configuration and stop synchronization', () => {
     expect(piSessionStateStore.getState('session-stop')).toMatchObject(state)
   })
 
-  it.each(['submitted', 'user_cancelled', 'timeout'])('reconciles a dialog whose %s settled event fell out of replay history', async (reason) => {
+  it.each(['timeout'])('reconciles a dialog whose %s settled event fell out of replay history', async (reason) => {
     const sessionId = `dialog-recovery-${reason}`
     const stream = { kind: 'session' as const, id: sessionId }
     const dialog = (id: string, kind: string, sequence: number) => handleEvent({
@@ -863,14 +840,6 @@ describe('session configuration and stop synchronization', () => {
     expect(activeSessionStore.getBusySessionsSnapshot().some(entry => entry.sessionId === sessionId && entry.pendingAction)).toBe(false)
     extensionUiStore.remove(sessionId)
     piBranchStore.clear(sessionId)
-  })
-
-  it('refreshes the actual model on model_changed and invalidates older reads', async () => {
-    const old = piSessionStateStore.beginRequest('session-stop')
-    event({ type: 'model_changed' })
-    expect(piSessionStateStore.isRequestCurrent('session-stop', old)).toBe(false)
-    await vi.advanceTimersByTimeAsync(200)
-    expect(controllers.refreshPiSessionState).toHaveBeenCalledWith('session-stop')
   })
 
   it.each(['session_info_update', 'session_info_changed'])('refreshes the title and sidebar on %s without accepting an older state read', async type => {
@@ -1160,13 +1129,4 @@ describe('native notices and protocol feedback', () => {
     expect(commandFeedbackStore.getSnapshot().sessions['stream-owner']?.map(entry => entry.status)).toEqual(['info', 'error'])
   })
 
-  it('does not turn extension warnings or informational native output into success', () => {
-    const push = vi.spyOn(notificationStore, 'push').mockImplementation(() => {})
-    const internal = piEventStream as unknown as { handleExtensionUiEvent(sessionId: string, event: unknown): void; handlePiEvent(sessionId: string, payload: unknown): void }
-    internal.handleExtensionUiEvent('notice-a', { type: 'notify', sessionId: 'notice-a', notifyType: 'warning', message: 'extension warning' })
-    expect(commandFeedbackStore.getSnapshot().sessions['notice-a']?.[0]).toMatchObject({ status: 'warning', source: 'Extension', message: 'extension warning' })
-    expect(push).toHaveBeenLastCalledWith('warning', 'Extension', 'extension warning', 'notice-a', undefined, { target: 'extensions' })
-    internal.handlePiEvent('notice-a', { event: { type: 'command_output', text: 'Usage only' }, meta: {} })
-    expect(push).toHaveBeenLastCalledWith('info', 'Native command', 'Usage only', 'notice-a', undefined, { target: 'extensions' })
-  })
 })

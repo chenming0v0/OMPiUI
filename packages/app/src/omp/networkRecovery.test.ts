@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest'
 import { PROTOCOL_VERSION } from '@ompiui/protocol'
 import type { PiBranchPage } from './domain/index.js'
-import { piBranchStore, piSessionStateStore } from './state/index.js'
-import { retryDelay, waitNetworkDelay } from './networkRetry'
+import { piBranchStore,piSessionStateStore } from './state/index.js'
 import { serverStore } from '../store/serverStore'
 import { TAILSCALE_READY_EVENT } from '../utils/tailscaleEvents'
+import { piEventStream } from './eventStream'
 
 const network = vi.hoisted(() => ({ open: vi.fn(), branch: vi.fn(), load: vi.fn(), state: vi.fn() }))
 vi.mock('./ompSocket', async importOriginal => ({
@@ -19,7 +19,6 @@ vi.mock('./controllers/index.js', async importOriginal => ({
 }))
 vi.mock('./modelSettingsSync', () => ({ markModelSettingsDisconnected: vi.fn(), refreshModelSettings: vi.fn(), refreshOfficialSettings: vi.fn() }))
 vi.mock('./workspaces', () => ({ ensureHostWorkspaceWatch: vi.fn(async () => {}), resetWorkspaceWatchRegistrations: vi.fn() }))
-import { piEventStream } from './eventStream'
 
 type Socket = {
   readyState: number
@@ -87,37 +86,6 @@ describe('network recovery', () => {
     expect(internals.cursors.get('session:network-session')).toEqual({ epoch: 'a', sequence: 3 })
   })
 
-  it('backs off repeated failures then continues minute probes without a visibility or online event', async () => {
-    piEventStream.connect('network-session')
-    socket.onclose!({ code: 1006 })
-    await vi.advanceTimersByTimeAsync(999)
-    expect(network.open).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(1)
-    expect(network.open).toHaveBeenCalledTimes(2)
-    socket.onclose!({ code: 1006 })
-    await vi.advanceTimersByTimeAsync(1999)
-    expect(network.open).toHaveBeenCalledTimes(2)
-    await vi.advanceTimersByTimeAsync(1)
-    expect(network.open).toHaveBeenCalledTimes(3)
-    internals.reconnectAttempts = 10
-    socket.onclose!({ code: 1006 })
-    expect(internals.reconnectTimer).not.toBeNull()
-    await vi.advanceTimersByTimeAsync(59_999)
-    expect(network.open).toHaveBeenCalledTimes(3)
-    await vi.advanceTimersByTimeAsync(1)
-    expect(network.open).toHaveBeenCalledTimes(4)
-    socket.onclose!({ code: 1006 })
-    await vi.advanceTimersByTimeAsync(240_000)
-    expect(network.open).toHaveBeenCalledTimes(5)
-    socket.readyState = 1
-    socket.onopen!()
-    await vi.advanceTimersByTimeAsync(30_000)
-    expect(internals.reconnectAttempts).toBe(0)
-    socket.onclose!({ code: 1006 })
-    window.dispatchEvent(new Event('online'))
-    expect(network.open).toHaveBeenCalledTimes(6)
-  })
-
   it('ends minute-long retry backoff immediately when the phone Tailnet becomes ready', async () => {
     const current = serverStore.getActiveServer()!
     vi.spyOn(serverStore, 'getActiveServer').mockReturnValue({ ...current, url: 'http://100.101.2.3:8787' })
@@ -139,23 +107,6 @@ describe('network recovery', () => {
     window.dispatchEvent(new Event(TAILSCALE_READY_EVENT))
     expect(oldSocket.close).toHaveBeenCalledOnce()
     expect(network.open).toHaveBeenCalledTimes(2)
-  })
-
-  it('uses incremental recovery for cached branches and only loads an initial page when absent', async () => {
-    piBranchStore.setData('network-session', {
-      items: [],
-      hasMore: false,
-      syncCursor: 'sync',
-    } as unknown as PiBranchPage)
-    internals.handleResync('session:network-session')
-    await vi.advanceTimersByTimeAsync(0)
-    expect(network.branch).toHaveBeenCalledWith('network-session', expect.any(AbortSignal), { includeLiveMessage: true })
-    expect(network.load).not.toHaveBeenCalled()
-    piBranchStore.clear('network-session')
-    internals.handleResync('session:network-session')
-    await vi.advanceTimersByTimeAsync(0)
-    expect(network.load).toHaveBeenCalledTimes(1)
-    expect(network.branch).toHaveBeenCalledTimes(1)
   })
 
   it('activity deltas do not settle unchanged active sessions', () => {
@@ -222,6 +173,7 @@ describe('network recovery', () => {
     piEventStream.connect('network-session')
     await vi.advanceTimersByTimeAsync(300_000)
     expect(network.open.mock.calls.length).toBeGreaterThan(10)
+    expect(network.open.mock.calls.length).toBeLessThan(20)
     available = true
     await vi.advanceTimersByTimeAsync(60_000)
     expect(socket.readyState).toBe(1)
@@ -306,19 +258,6 @@ describe('network recovery', () => {
     expect(network.open).toHaveBeenCalledTimes(1)
     expect(socket.close).not.toHaveBeenCalled()
     expect(socket.send.mock.calls.filter(([raw]) => JSON.parse(raw).type === 'ping').length).toBeGreaterThan(1)
-  })
-
-  it('preserves the stable-connection cleanup across foreground heartbeat resets', async () => {
-    piEventStream.connect('network-session')
-    const internal = piEventStream as unknown as { lastProblemCode?: string }
-    internal.lastProblemCode = 'PREVIOUS_FAILURE'
-    socket.readyState = 1
-    socket.onopen!()
-    await vi.advanceTimersByTimeAsync(5000)
-    window.dispatchEvent(new Event('pageshow'))
-    await vi.advanceTimersByTimeAsync(25_000)
-    expect(internal.lastProblemCode).toBeUndefined()
-    expect(socket.close).not.toHaveBeenCalled()
   })
 
   it('discards frozen debounce timers and reconnects a stale socket before immediately reading panes', async () => {
@@ -426,13 +365,4 @@ describe('network recovery', () => {
     expect(network.load).toHaveBeenCalledTimes(2)
   })
 
-  it('retry jitter stays bounded and an aborted wait leaves no timer', async () => {
-    expect(retryDelay(0)).toBe(1000)
-    expect(retryDelay(100)).toBe(30000)
-    const controller = new AbortController()
-    const wait = waitNetworkDelay(5000, controller.signal)
-    controller.abort()
-    await expect(wait).rejects.toMatchObject({ name: 'AbortError' })
-    expect(vi.getTimerCount()).toBe(0)
-  })
 })

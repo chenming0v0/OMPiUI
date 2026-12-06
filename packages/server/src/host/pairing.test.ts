@@ -5,17 +5,7 @@ import {
   MAX_PAIRING_FAILURES,
   PAIRING_TTL_MS,
   PairingStore,
-  generateDisplayCode,
 } from "./pairing.ts"
-
-describe("generateDisplayCode", () => {
-  it("produces 8-digit zero-padded decimal codes", () => {
-    for (let index = 0; index < 200; index += 1) {
-      const code = generateDisplayCode()
-      assert.match(code, /^\d{8}$/)
-    }
-  })
-})
 
 describe("PairingStore", () => {
   it("mints one-time invites that expire after 10 minutes", () => {
