@@ -105,8 +105,8 @@ describe('HTML native ask', () => {
       <label for="default"><input id="default" name="channel" type="radio" value="default" checked>Default</label>
       <label for="custom"><input id="custom" name="channel" type="radio" value="custom">Custom</label>
     </fieldset></form>`)
-    fireEvent.click(screen.getByRole('button', { name: 'Custom', exact: true }))
-    expect(screen.getByRole('button', { name: 'Default', exact: true })).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(screen.getByRole('button', { name: 'Custom' }))
+    expect(screen.getByRole('button', { name: 'Default' })).toHaveAttribute('aria-pressed', 'false')
     submit()
     await waitFor(() => expect(respondPiExtensionUi).toHaveBeenCalledWith('session-1', 'form-1', expect.objectContaining({ data: { channel: 'custom' } })))
   })

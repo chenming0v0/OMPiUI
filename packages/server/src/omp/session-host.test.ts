@@ -44,7 +44,7 @@ test('routes form requests, reconnect snapshots and typed data responses without
   const opened = hub.replaySince(stream, start).events.filter(event => event.channel === 'extension.ui')
   assert.deepEqual(opened.map(event => event.payload), [{ type: 'requested', request: ui.listPending()[0] }])
   const requestId = '1234567890123456'
-  await assert.rejects(Promise.resolve(host.executeSessionCommand(id, 'respondExtensionUi', { requestId, response: { data: { invalid: true } } })), { code: 'INVALID_REQUEST' })
+  await assert.rejects(Promise.resolve(host.executeSessionCommand(id, 'respondExtensionUi', { requestId, response: { data: { invalid: {} } } })), { code: 'INVALID_REQUEST' })
   assert.equal(ui.listPending().length, 1)
   assert.equal(responses.length, 0)
   const data = JSON.parse('{"__proto__":"kept","constructor":["one","two"],"toString":2}') as JsonObject
