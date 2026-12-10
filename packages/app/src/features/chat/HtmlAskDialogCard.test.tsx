@@ -100,6 +100,37 @@ describe('HTML native ask', () => {
     })))
   })
 
+  it('keeps choices interactive when an explicit label also contains its input', async () => {
+    openForm(`<form><fieldset><legend>Channel</legend>
+      <label for="default"><input id="default" name="channel" type="radio" value="default" checked>Default</label>
+      <label for="custom"><input id="custom" name="channel" type="radio" value="custom">Custom</label>
+    </fieldset></form>`)
+    fireEvent.click(screen.getByRole('button', { name: 'Custom', exact: true }))
+    expect(screen.getByRole('button', { name: 'Default', exact: true })).toHaveAttribute('aria-pressed', 'false')
+    submit()
+    await waitFor(() => expect(respondPiExtensionUi).toHaveBeenCalledWith('session-1', 'form-1', expect.objectContaining({ data: { channel: 'custom' } })))
+  })
+
+  it('renders booldeck cards with context and submits boolean answers while omitting skipped cards', async () => {
+    openForm(`<form><input type="hidden" name="source" value="review"><booldeck yes="Fix" no="Ignore">
+      <card name="first"><p>First finding</p><pre>important context</pre><input name="ignored" value="no"></card>
+      <card name="second" yes="Keep" no="Drop"><h2>Second finding</h2></card>
+      <card name="third"><p>Third finding</p></card>
+    </booldeck></form>`)
+    const first = screen.getByRole('group', { name: 'First finding' })
+    const second = screen.getByRole('group', { name: 'Second finding' })
+    const third = screen.getByRole('group', { name: 'Third finding' })
+    expect(within(first).getByText('important context')).toBeVisible()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(within(first).getByRole('button', { name: 'Fix' }))
+    fireEvent.click(within(second).getByRole('button', { name: 'Drop' }))
+    fireEvent.click(within(third).getByRole('button', { name: 'Fix' }))
+    fireEvent.click(within(third).getByRole('button', { name: /skip|跳过/i }))
+    expect(within(third).getByRole('button', { name: 'Fix' })).toHaveAttribute('aria-pressed', 'false')
+    submit()
+    await waitFor(() => expect(respondPiExtensionUi).toHaveBeenCalledWith('session-1', 'form-1', expect.objectContaining({ data: { source: 'review', first: true, second: false } })))
+  })
+
   it('uses the send key, ignores IME, and cancels without validating', async () => {
     vi.spyOn(keybindingStore, 'getKey').mockReturnValue('Ctrl+Enter')
     openForm('<label>Notes <textarea name="notes" required></textarea></label>')

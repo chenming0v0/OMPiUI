@@ -599,6 +599,25 @@ describe("http api", () => {
     assert.equal((await request(port, "GET", "/api/v1/host/pair/invite", { token: "test-token" })).status, 200)
   })
 
+  it("pairing preserves the Tailnet IP or MagicDNS origin used to redeem the code", async () => {
+    const pairing = new PairingStore()
+    const app = createAppServer({ authToken: "test-token", pairing })
+    const port = await listen(app)
+    cleanups.push(() => app.dispose())
+
+    for (const host of ["100.101.2.3:8787", "desktop.tail1234.ts.net:8787"]) {
+      const invite = pairing.mint()
+      const result = await request(port, "POST", "/api/v1/host/pair/redeem", {
+        body: { pair: `${invite.id}.${invite.secret}` }, headers: { host },
+      })
+      assert.equal(result.status, 200)
+      assert.equal(result.json.url, `http://${host}`)
+      const link = new URL(result.json.link)
+      assert.equal(link.searchParams.get("url"), `http://${host}`)
+      assert.equal(result.json.token, "test-token")
+    }
+  })
+
   it("share prefers the configured public base URL over the LAN address", async () => {
     const app = createAppServer({
       authToken: "test-token",

@@ -339,7 +339,7 @@ export function normalizePublicBaseUrl(
     return null;
   }
 }
-// 仅允许 Host 为私网/CGNAT(Tailscale)/.local 或已配置的分享主机;回环与任意公网名一律不信任
+// 仅允许 Host 为私网/CGNAT(Tailscale)/MagicDNS/.local 或已配置的分享主机;回环与任意公网名一律不信任
 const TRUSTED_FALLBACK_IPV4 =
   /^(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3})$/;
 
@@ -362,6 +362,7 @@ function pairFallbackBase(
     const name = parsed.hostname;
     const trusted =
       TRUSTED_FALLBACK_IPV4.test(name) ||
+      name.endsWith(".ts.net") ||
       name.endsWith(".local") ||
       (!!shareHost &&
         shareHost !== "0.0.0.0" &&

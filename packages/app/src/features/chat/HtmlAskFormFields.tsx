@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { MarkdownImage } from '../../components/MarkdownImage'
 import { htmlAskError, type HtmlAskDraft, type HtmlAskForm, type HtmlAskNode } from './htmlAskForm'
 import { NativeAskQuestion } from './NativeAskQuestion'
+import { HtmlAskBoolCard } from './HtmlAskBoolCard'
 
 const textTypes: Record<string, true> = { text: true, number: true, date: true, 'datetime-local': true, time: true, month: true, week: true, email: true, url: true, tel: true, password: true, search: true, color: true }
 
@@ -29,7 +30,12 @@ export function HtmlAskFormFields({ form, drafts, disabled, showErrors, onChange
     const update = (patch: Partial<HtmlAskDraft>) => onChange(index, { ...draft, ...patch })
     const common = { id, disabled: locked, 'aria-invalid': error ? true : undefined, 'aria-describedby': error ? `${id}-error` : undefined, 'aria-required': field.required, className: 'questionnaire-input' }
     let control: ReactNode
-    if (field.options) {
+    if (field.type === 'boolean' && field.options) {
+      control = <HtmlAskBoolCard label={field.label} yes={field.options[0].label} no={field.options[1].label}
+        selected={draft.checked[0]} disabled={locked} onChange={selected => update({ checked: selected === undefined ? [] : [selected] })}>
+        {field.content?.map(renderNode)}
+      </HtmlAskBoolCard>
+    } else if (field.options) {
       const label = field.label || field.options.map(option => option.label).join(' / ')
       control = <NativeAskQuestion
         question={{ id, question: field.type === 'select' ? field.label : '', multi: field.multi,

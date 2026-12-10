@@ -166,7 +166,7 @@ export class OmpExtensionUiBridge {
     const pending = this.pending.get(requestId)
     if (!pending) return false
     if (pending.request.kind === "form" && !isCancelled(response) && !isFormData(response.data)) {
-      throw Object.assign(new Error("form response must carry a data object with string, finite number or string-array values"), { code: "INVALID_REQUEST" })
+      throw Object.assign(new Error("form response must carry a data object with string, boolean, finite number or string-array values"), { code: "INVALID_REQUEST" })
     }
     this.clearPending(requestId)
     const ompResponse: JsonObject = { type: "extension_ui_response", id: pending.ompId }
@@ -243,7 +243,7 @@ function isFormData(value: unknown): boolean {
   if (!isJsonObject(value)) return false
   const prototype = Object.getPrototypeOf(value)
   if (prototype !== Object.prototype && prototype !== null) return false
-  return Object.values(value).every(entry => typeof entry === "string"
+  return Object.values(value).every(entry => typeof entry === "string" || typeof entry === "boolean"
     || (typeof entry === "number" && Number.isFinite(entry))
     || (Array.isArray(entry) && entry.every(item => typeof item === "string")))
 }

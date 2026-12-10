@@ -1,4 +1,4 @@
-export type HtmlAskData = Record<string, string | number | string[]>
+export type HtmlAskData = Record<string, string | number | boolean | string[]>
 export interface HtmlAskOption { value: string; label: string; description?: string; checked: boolean; disabled: boolean }
 export interface HtmlAskField {
   name: string
@@ -15,6 +15,7 @@ export interface HtmlAskField {
   pattern?: string
   rows: number
   options?: HtmlAskOption[]
+  content?: HtmlAskNode[]
   multi: boolean
   other: boolean
 }
@@ -58,13 +59,32 @@ export function parseHtmlAsk(html: string): HtmlAskForm {
     const raw = element.getAttribute(name)
     return raw !== null && raw.trim() !== '' && Number.isFinite(Number(raw)) ? Number(raw) : undefined
   }
-  const children = (node: Node, svg = false): HtmlAskNode[] => Array.from(node.childNodes).flatMap(child => walk(child, svg))
-  const walk = (node: Node, svg = false): HtmlAskNode[] => {
+  const sideLabel = (element: Element, side: string) => element.getAttribute(side)?.replace(/\s+/g, ' ').trim() || undefined
+  const children = (node: Node, svg = false, inCard = false): HtmlAskNode[] => Array.from(node.childNodes).flatMap(child => walk(child, svg, inCard))
+  const walk = (node: Node, svg = false, inCard = false): HtmlAskNode[] => {
     if (node.nodeType === Node.TEXT_NODE) return [node.textContent ?? '']
     if (node.nodeType !== Node.ELEMENT_NODE) return []
     const element = node as Element
     const tag = element.localName
     if (Object.hasOwn(skipped, tag)) return []
+    // 官方卡片只承载说明，内部控件和嵌套卡片不参与表单字段解析。
+    if (inCard && ['input', 'select', 'textarea', 'booldeck', 'card'].includes(tag)) return []
+    if (tag === 'booldeck') {
+      return Array.from(element.querySelectorAll('card')).map(card => {
+        const name = card.getAttribute('name') ?? ''
+        const title = card.querySelector('p,h1,h2,h3,h4,h5,h6')
+        const field: HtmlAskField = {
+          name, label: (title ? plain(title) : '') || card.querySelector('img')?.getAttribute('alt') || name,
+          type: 'boolean', value: '', required: false, disabled: false, placeholder: '', rows: 1, multi: false, other: false,
+          content: children(card, false, true),
+          options: [
+            { value: 'true', label: sideLabel(card, 'yes') ?? sideLabel(element, 'yes') ?? 'Yes', checked: false, disabled: false },
+            { value: 'false', label: sideLabel(card, 'no') ?? sideLabel(element, 'no') ?? 'No', checked: false, disabled: false },
+          ],
+        }
+        return { field: fields.push(field) - 1 }
+      })
+    }
     if (svg || tag === 'svg') {
       if (!Object.hasOwn(svgTags, tag)) return []
       const props: Record<string, string> = {}
@@ -84,9 +104,9 @@ export function parseHtmlAsk(html: string): HtmlAskForm {
       return image ? [{ image, alt: element.getAttribute('alt') ?? '' }] : []
     }
     if (tag === 'label') {
-      if (element.hasAttribute('for')) return []
       const controls = element.querySelectorAll('input,select,textarea')
-      if (controls.length) return Array.from(controls).flatMap(control => walk(control))
+      if (controls.length) return inCard ? [] : Array.from(controls).flatMap(control => walk(control))
+      if (element.hasAttribute('for')) return []
     }
     if (tag === 'input' || tag === 'select' || tag === 'textarea') {
       const type = tag === 'input' ? (element.getAttribute('type') ?? 'text').toLowerCase() : tag
@@ -132,10 +152,10 @@ export function parseHtmlAsk(html: string): HtmlAskForm {
       const index = fields.push(field) - 1
       return [{ field: index }]
     }
-    return Object.hasOwn(tags, tag) ? [{ tag, props: {}, children: children(element) }] : children(element)
+    return Object.hasOwn(tags, tag) ? [{ tag, props: {}, children: children(element, false, inCard) }] : children(element, false, inCard)
   }
   const nodes = children(root)
-  for (const field of fields) field.other = !!field.options && field.type !== 'select' && field.options.length > 1 && !field.options.some(option => /^\s*other\b/i.test(option.label))
+  for (const field of fields) field.other = !!field.options && field.type !== 'select' && field.type !== 'boolean' && field.options.length > 1 && !field.options.some(option => /^\s*other\b/i.test(option.label))
   return { nodes, fields, hidden }
 }
 
@@ -168,7 +188,8 @@ export function initialHtmlAskDraft(form: HtmlAskForm): HtmlAskDraft[] {
   })
 }
 
-export function htmlAskValue(field: HtmlAskField, draft: HtmlAskDraft): string | number | string[] | undefined {
+export function htmlAskValue(field: HtmlAskField, draft: HtmlAskDraft): string | number | boolean | string[] | undefined {
+  if (field.type === 'boolean') return draft.checked.length ? draft.checked[0] === 0 : undefined
   if (!field.options) {
     if ((field.type === 'number' || field.type === 'range') && draft.text.trim() && Number.isFinite(Number(draft.text))) return Number(draft.text)
     return draft.text

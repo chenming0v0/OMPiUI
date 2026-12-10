@@ -150,13 +150,13 @@ describe("OMP extension UI wire contract", () => {
     ui.handleOmpRequest({ type: "extension_ui_request", method: "form", id: "form", html: '<input name="__proto__"><input name="constructor"><input name="toString">' })
     const pending = ui.listPending()[0]
     for (const response of [{}, { value: "wrong shape" }, { data: null }, { data: [] }, { data: "text" },
-      { data: { checked: true } }, { data: { nested: {} } }, { data: { mixed: ["yes", 1] } }, { data: { invalid: NaN } },
+      { data: { nested: {} } }, { data: { mixed: ["yes", 1] } }, { data: { invalid: NaN } },
       { data: { invalid: Infinity } }, { data: Object.create({ inherited: "not a field" }) }] as JsonObject[]) {
       assert.throws(() => ui.respond("form", response), { code: "INVALID_REQUEST" })
       assert.deepEqual(ui.listPending(), [pending])
       assert.deepEqual(responses, [])
     }
-    const data = JSON.parse('{"__proto__":"ordinary value","constructor":["a","b"],"toString":3,"empty":"","zero":0,"negative":-2,"none":[]}') as JsonObject
+    const data = JSON.parse('{"__proto__":"ordinary value","constructor":["a","b"],"toString":3,"empty":"","zero":0,"negative":-2,"none":[],"accepted":true,"rejected":false}') as JsonObject
     assert.equal(ui.respond("form", { responseId: "client-response", data }), true)
     assert.deepEqual(responses, [{ type: "extension_ui_response", id: "form", data }])
     assert.deepEqual(JSON.parse(JSON.stringify(responses[0])).data, data)
