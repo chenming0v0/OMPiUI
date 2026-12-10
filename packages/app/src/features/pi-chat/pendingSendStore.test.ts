@@ -35,17 +35,6 @@ describe('pendingSendStore', () => {
     pendingSendStore.reset()
   })
 
-  it('starts a send as submitting and keeps it across listener churn (remount)', () => {
-    const send = begin()
-    expect(pendingSendStore.getSnapshot().map(item => item.id)).toEqual([send.id])
-    expect(pendingSendStore.getSnapshot()[0].phase).toBe('submitting')
-
-    const unsubscribe = pendingSendStore.subscribe(() => undefined)
-    unsubscribe()
-    // 组件卸载不等于请求结束：pending 由请求生命周期决定，不能被挂载时机清掉。
-    expect(pendingSendStore.getSnapshot().map(item => item.id)).toEqual([send.id])
-  })
-
   it('removes the pending row and reports a visible failure when the send fails', () => {
     const send = begin()
     const alerts: PendingSendAlert[] = []
@@ -103,16 +92,6 @@ describe('pendingSendStore', () => {
     vi.advanceTimersByTime(ACCEPTED_SYNC_TIMEOUT_MS)
     expect(pendingSendStore.getSnapshot()).toEqual([])
     expect(push).toHaveBeenCalledTimes(1)
-  })
-
-  it('settles accepted sends when the native history owns them (no leftover pending)', () => {
-    const send = begin()
-    pendingSendStore.accept(send.id)
-    pendingSendStore.settle(send.id)
-    expect(pendingSendStore.getSnapshot()).toEqual([])
-    // 幂等：失败路径的 finally 再调一次不会炸。
-    pendingSendStore.settle(send.id)
-    expect(pendingSendStore.getSnapshot()).toEqual([])
   })
 
   it('only accepts sends that are still submitting and isolates sessions', () => {

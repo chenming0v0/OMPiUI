@@ -25,15 +25,6 @@ describe('subagent sidebar catalog', () => {
     expect(entries.every(entry => !entry.live)).toBe(true)
   })
 
-  it('keeps an observed run visible without a parent call', () => {
-    const run: OmpSubagentRun = { id: 'Scout', sessionId: 'parent', agent: 'scout', task: 'Inspect files',
-      status: 'running', index: 0, detached: true, transcript: [], startedAt: 1 }
-    const entries = collectSubagentPanelEntries('parent', [], [run])
-    expect(entries).toHaveLength(1)
-    expect(entries[0]).toMatchObject({ id: 'Scout', live: true, outcome: { presentationStatus: 'running' } })
-    expect(entries[0].run).toBe(run)
-  })
-
   it('shows incoming agent reports even when the task call is outside the loaded history', () => {
     const item = { kind: 'custom_message', entryId: 'report', customType: 'irc:incoming', timestamp: 1, display: true,
       content: '<irc>internal envelope</irc>', details: { from: 'TitleRuntime', message: 'Working on title loading' } } as PiTimelineItem

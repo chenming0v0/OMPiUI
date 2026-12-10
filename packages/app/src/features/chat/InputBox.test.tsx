@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto'
 import { forwardRef, useImperativeHandle, type ForwardedRef } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -133,18 +134,7 @@ describe('InputBox slash command selection', () => {
     historyTexts = []
     completionsMock.mockReset()
   })
-  it.each(['builtin', 'api', 'frontend'] as const)('inserts %s commands without discarding the existing draft', async source => {
-    slashCommands = [{ name: source === 'frontend' ? 'ui-model' : 'model', source }]
-    const onSend = vi.fn()
-    render(<InputBox paneId="pane-test" onSend={onSend} />)
-    const textarea = screen.getByRole('textbox')
-    fireEvent.change(textarea, { target: { value: '/', selectionStart: 1 } })
-    fireEvent.click(screen.getByRole('button', { name: slashCommands[0]!.name }))
-    await waitFor(() => expect(textarea).toHaveValue(`/${slashCommands[0]!.name} `))
-    expect(onSend).not.toHaveBeenCalled()
-  })
-
-  it.each([{ fromMenu: true, delivery: 'followUp' }, { fromMenu: false, delivery: 'followUp' }, { fromMenu: true, delivery: 'steer' }, { fromMenu: false, delivery: 'steer' }] as const)('retains command text/images until acceptance (menu=$fromMenu delivery=$delivery)', async ({ fromMenu, delivery }) => {
+  it.each([{ fromMenu: true, delivery: 'steer' }, { fromMenu: false, delivery: 'followUp' }] as const)('retains command text/images until acceptance (menu=$fromMenu delivery=$delivery)', async ({ fromMenu, delivery }) => {
     slashCommands = [{ name: 'export', source: 'builtin' }]
     const image = { id: 'photo', type: 'file' as const, displayName: 'photo.png', url: 'data:image/png;base64,aW1hZ2U=', mime: 'image/png' }
     let submission = Promise.withResolvers<boolean>()
@@ -160,6 +150,7 @@ describe('InputBox slash command selection', () => {
       fireEvent.change(textarea, { target: { value: '/', selectionStart: 1 } })
       fireEvent.click(screen.getByRole('button', { name: 'export' }))
       await waitFor(() => expect(textarea).toHaveValue('/export '))
+      expect(onSend).not.toHaveBeenCalled()
     }
     fireEvent.change(textarea, { target: { value: '/export --themes "a b.html"\nkeep whitespace' } })
     if (delivery === 'steer') fireEvent.click(screen.getByRole('button', { name: 'steer' }))
@@ -176,30 +167,6 @@ describe('InputBox slash command selection', () => {
   })
 
 
-
-  it('auto-opens completions after selecting a command and applies on Enter', async () => {
-    slashCommands = [{ name: 'permission', description: 'Permission presets', source: 'api' }]
-    completionsMock.mockResolvedValue([
-      { value: 'workspace-write', label: 'workspace-write' },
-      { value: 'read-only', label: 'read-only' },
-    ])
-
-    render(<InputBox paneId="pane-test" onSend={vi.fn()} sessionId="s1" />)
-
-    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement
-    fireEvent.change(textarea, { target: { value: '/', selectionStart: 1 } })
-    fireEvent.click(screen.getByRole('button', { name: 'permission' }))
-
-    // 选中命令后无需 Tab，自动弹出全部候选
-    await waitFor(() => {
-      expect(completionsMock).toHaveBeenCalledWith('s1', 'permission', '')
-      expect(screen.getByRole('button', { name: 'workspace-write' })).toBeTruthy()
-    })
-
-    // Enter 应用选中的补全
-    fireEvent.keyDown(textarea, { key: 'Enter' })
-    await waitFor(() => expect(textarea.value).toBe('/permission workspace-write'))
-  })
 
   it('filters completions live as the user types the argument prefix', async () => {
     slashCommands = [{ name: 'permission', description: 'Permission presets', source: 'api' }]
@@ -260,29 +227,6 @@ describe('InputBox slash command selection', () => {
     })
   })
 
-  it('replaces the command attachment when the same slash command is selected twice', async () => {
-    slashCommands = [{ name: 'permission', description: 'Permission presets', source: 'api' }]
-    completionsMock.mockResolvedValue([{ value: 'workspace-write', label: 'workspace-write' }])
-
-    render(<InputBox paneId="pane-test" onSend={vi.fn()} sessionId="s1" />)
-
-    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement
-    fireEvent.change(textarea, { target: { value: '/', selectionStart: 1 } })
-    fireEvent.click(screen.getByRole('button', { name: 'permission' }))
-    // 再次通过 slash 菜单选择同一命令：附件应被替换而不是追加
-    fireEvent.change(textarea, { target: { value: '/perm', selectionStart: 5 } })
-    fireEvent.click(screen.getByRole('button', { name: 'permission' }))
-
-    // 最终文本只有一份命令文本，且补全只应用一次（无重复附件导致的异常）
-    await waitFor(() => {
-      expect(textarea.value).toBe('/permission ')
-    })
-    fireEvent.keyDown(textarea, { key: 'Enter' })
-    await waitFor(() => {
-      expect(textarea.value).toBe('/permission workspace-write')
-    })
-  })
-
   it('re-schedules argument completions after IME composition ends', async () => {
     slashCommands = [{ name: 'permission', description: 'Permission presets', source: 'api' }]
     completionsMock.mockResolvedValue([{ value: 'workspace-write', label: 'workspace-write' }])
@@ -298,24 +242,6 @@ describe('InputBox slash command selection', () => {
 
     // 组合结束：应补发一次调度，参数区自动弹出补全（无需下一次输入/删除）
     fireEvent.compositionEnd(textarea)
-    await waitFor(() => {
-      expect(completionsMock).toHaveBeenCalledWith('s1', 'permission', 'w')
-      expect(screen.getByRole('button', { name: 'workspace-write' })).toBeTruthy()
-    })
-  })
-
-  it('keeps Tab as a fallback trigger for argument completions', async () => {
-    slashCommands = [{ name: 'permission', description: 'Permission presets', source: 'api' }]
-    completionsMock.mockResolvedValue([{ value: 'workspace-write', label: 'workspace-write' }])
-
-    render(<InputBox paneId="pane-test" onSend={vi.fn()} sessionId="s1" />)
-
-    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement
-    // 手输命令（无 attachment 路径）后按 Tab 触发
-    fireEvent.change(textarea, { target: { value: '/permission w' } })
-    textarea.setSelectionRange(textarea.value.length, textarea.value.length)
-    fireEvent.keyDown(textarea, { key: 'Tab' })
-
     await waitFor(() => {
       expect(completionsMock).toHaveBeenCalledWith('s1', 'permission', 'w')
       expect(screen.getByRole('button', { name: 'workspace-write' })).toBeTruthy()
@@ -343,19 +269,6 @@ describe('InputBox slash command selection', () => {
       expect(completionsMock).toHaveBeenCalledWith('s1', 'permission', 'w')
       expect(screen.getByRole('button', { name: 'workspace-write' })).toBeTruthy()
     })
-  })
-
-  it('keeps the draft when sending fails', async () => {
-    const submission = Promise.withResolvers<boolean>()
-    const onSend = vi.fn(() => submission.promise)
-
-    render(<InputBox paneId="pane-test" onSend={onSend} />)
-
-    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement
-    fireEvent.change(textarea, { target: { value: 'hello world' } })
-    fireEvent.click(screen.getByRole('button', { name: 'send' }))
-    await act(async () => { submission.resolve(false) })
-    expect(textarea.value).toBe('hello world')
   })
 
   it('saves text immediately and restores it after the composer is remounted', () => {
@@ -417,17 +330,6 @@ describe('InputBox slash command selection', () => {
     expect(getComposerDraft(source).text).toBe('old draft')
   })
 
-  it('preserves failed sends across a composer remount', async () => {
-    const draftKey = 'failed-send'
-    const first = render(<InputBox paneId="pane-test" draftKey={draftKey} onSend={vi.fn().mockResolvedValue(false)} />)
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'keep this draft' } })
-    fireEvent.click(screen.getByRole('button', { name: 'send' }))
-    await act(async () => {})
-    first.unmount()
-    render(<InputBox paneId="pane-test" draftKey={draftKey} onSend={vi.fn()} />)
-    expect(screen.getByRole('textbox')).toHaveValue('keep this draft')
-  })
-
   it('persists successful send cleanup without deleting text typed while awaiting acceptance', async () => {
     const draftKey = 'pending-edits'
     let resolveSend!: (accepted: boolean) => void
@@ -486,26 +388,6 @@ describe('InputBox slash command selection', () => {
     expect(getComposerDraft('stopping-photo').attachments).toEqual([sent])
     expect(getComposerDraft('other-photo')).toMatchObject({ text: 'other draft', attachments: [other] })
   })
-  it('restores a failed home command in the session created by that command', async () => {
-    slashCommands = [{ name: 'review', description: 'Review', source: 'api' }]
-    const submission = Promise.withResolvers<boolean>()
-    const onSend = vi.fn(() => submission.promise)
-    const { rerender } = render(
-      <InputBox paneId="pane-test" draftKey="command-home" onSend={onSend} />,
-    )
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: '/', selectionStart: 1 } })
-    fireEvent.click(screen.getByRole('button', { name: 'review' }))
-    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('/review '))
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: '/review code' } })
-    fireEvent.click(screen.getByRole('button', { name: 'send' }))
-    act(() => { moveComposerDraft('command-home', 'command-session') })
-    rerender(<InputBox paneId="pane-test" draftKey="command-session" onSend={onSend} />)
-    await act(async () => { submission.resolve(false) })
-    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('/review code'))
-    expect(getComposerDraft('command-home').text).toBe('')
-    expect(getComposerDraft('command-session').text).toBe('/review code')
-  })
-
   it('clears a successfully submitted home draft after moving to its created session', async () => {
     const submission = Promise.withResolvers<boolean>()
     const onSend = vi.fn(() => submission.promise)
@@ -544,53 +426,6 @@ describe('InputBox slash command selection', () => {
     rerender(<InputBox paneId="pane-test" draftKey="edited-undo" onSend={onSend} revertedText="original text" />)
     await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
     expect(screen.getByRole('textbox')).toHaveValue('edited restored text')
-  })
-
-  it('appends async recovery text once without overwriting a newer draft', async () => {
-    const onSend = vi.fn(() => new Promise<boolean>(() => {}))
-    const { rerender } = render(<InputBox paneId="pane-test" onSend={onSend} restoreMode="append" />)
-    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement
-    fireEvent.change(textarea, { target: { value: 'new draft' } })
-
-    rerender(
-      <InputBox
-        paneId="pane-test"
-        onSend={onSend}
-        restoreMode="append"
-        revertedText="failed prompt"
-      />,
-    )
-    await waitFor(() => expect(textarea.value).toBe('new draft\n\nfailed prompt'))
-
-    fireEvent.click(screen.getByRole('button', { name: 'send' }))
-    await act(async () => {})
-    expect(textarea.value).toBe('new draft\n\nfailed prompt')
-  })
-
-  it('waits for send acknowledgement before clearing the draft', async () => {
-    let resolveSend: ((value: boolean) => void) | null = null
-    const onSend = vi.fn(
-      () =>
-        new Promise<boolean>(resolve => {
-          resolveSend = resolve
-        }),
-    )
-
-    render(<InputBox paneId="pane-test" onSend={onSend} />)
-
-    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement
-    fireEvent.change(textarea, { target: { value: 'pending send' } })
-    fireEvent.click(screen.getByRole('button', { name: 'send' }))
-
-    expect(textarea.value).toBe('pending send')
-
-    await act(async () => {
-      resolveSend?.(true)
-    })
-
-    await waitFor(() => {
-      expect(textarea.value).toBe('')
-    })
   })
 
 

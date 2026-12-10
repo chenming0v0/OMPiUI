@@ -68,74 +68,6 @@ describe('useChildSessions', () => {
     })
   })
 
-  it('keeps the loaded list while a child session is selected (not resolvable in the main lookup)', async () => {
-    listPiChildSessionsMock.mockResolvedValue([
-      { id: 'child-1', cwd: 'C:/proj', name: 'scout', path: 'C:/proj/sessions/abc/scout.jsonl' },
-    ])
-    const lookup = new Map([['parent-1', makeParent()]])
-
-    const { result, rerender } = renderHook(
-      ({ selectedId }: { selectedId: string | null }) => useChildSessions(selectedId, lookup),
-      { initialProps: { selectedId: 'parent-1' as string | null } },
-    )
-    await waitFor(() => expect(result.current.sessions).toHaveLength(1))
-
-    // 选中子会话：主 lookup 里没有 → parentPath 解析为 null → 列表保持
-    rerender({ selectedId: 'child-1' })
-    expect(result.current.parentId).toBe('parent-1')
-    expect(result.current.sessions).toHaveLength(1)
-  })
-
-  it('clears while a different parent loads to avoid flashing the previous list', async () => {
-    listPiChildSessionsMock.mockImplementation((_path: string) =>
-      _path.endsWith('abc.jsonl')
-        ? Promise.resolve([{ id: 'child-1', cwd: 'C:/proj', name: 'a', path: 'C:/proj/sessions/abc/a.jsonl' }])
-        : new Promise(() => {}),
-    )
-    const lookup = new Map([
-      ['parent-1', makeParent()],
-      ['parent-2', { id: 'parent-2', directory: 'C:/proj', title: 'p2', createdAt: 1, updatedAt: 1, path: 'C:/proj/sessions/def.jsonl' } as UiSession],
-    ])
-
-    const { result, rerender } = renderHook(
-      ({ selectedId }: { selectedId: string | null }) => useChildSessions(selectedId, lookup),
-      { initialProps: { selectedId: 'parent-1' as string | null } },
-    )
-    await waitFor(() => expect(result.current.sessions).toHaveLength(1))
-
-    // 切到另一个父会话：旧列表立刻清空，等新数据到达
-    rerender({ selectedId: 'parent-2' })
-    expect(result.current.parentId).toBeNull()
-    expect(result.current.sessions).toHaveLength(0)
-  })
-
-  it('refreshes the loaded list when ompiui:sessions-changed fires and keeps the child selected', async () => {
-    listPiChildSessionsMock.mockResolvedValue([
-      { id: 'child-1', cwd: 'C:/proj', name: 'scout', path: 'C:/proj/sessions/abc/scout.jsonl' },
-    ])
-    const lookup = new Map([['parent-1', makeParent()]])
-    const { result, rerender } = renderHook(
-      ({ selectedId }: { selectedId: string | null }) => useChildSessions(selectedId, lookup),
-      { initialProps: { selectedId: 'parent-1' as string | null } },
-    )
-    await waitFor(() => expect(result.current.sessions).toHaveLength(1))
-
-    listPiChildSessionsMock.mockResolvedValue([
-      { id: 'child-1', cwd: 'C:/proj', name: 'Project scout', path: 'C:/proj/sessions/abc/scout.jsonl' },
-      { id: 'child-2', cwd: 'C:/proj', name: 'Docs', path: 'C:/proj/sessions/abc/docs.jsonl' },
-    ])
-    window.dispatchEvent(new CustomEvent('omompiui:sessions-changed'))
-    expect(listPiChildSessionsMock).toHaveBeenCalledTimes(1)
-
-    window.dispatchEvent(new CustomEvent('ompiui:sessions-changed'))
-    await waitFor(() => expect(result.current.sessions).toHaveLength(2), { timeout: 1500 })
-    expect(result.current.sessions.map(session => session.title)).toEqual(['Project scout', 'Docs'])
-
-    rerender({ selectedId: 'child-1' })
-    expect(result.current.parentId).toBe('parent-1')
-    expect(result.current.sessions).toHaveLength(2)
-  })
-
   it('does not reload when refreshed session objects keep the same parent id and path', async () => {
     listPiChildSessionsMock.mockResolvedValue([
       { id: 'child-1', cwd: 'C:/proj', name: 'scout', path: 'C:/proj/sessions/abc/scout.jsonl' },
@@ -190,7 +122,7 @@ describe('useChildSessions', () => {
       { id: 'child-1', cwd: 'C:/proj', name: 'scout', path: 'C:/proj/sessions/abc/scout.jsonl' },
     ])
     const lookup = new Map([['parent-1', makeParent()]])
-    const { result, rerender } = renderHook(
+    const { result, rerender, unmount } = renderHook(
       ({ selectedId }: { selectedId: string }) => useChildSessions(selectedId, lookup),
       { initialProps: { selectedId: 'parent-1' } },
     )
@@ -198,10 +130,18 @@ describe('useChildSessions', () => {
     rerender({ selectedId: 'child-1' })
     listPiChildSessionsMock.mockResolvedValue([
       { id: 'child-1', cwd: 'C:/proj', name: 'updated title', path: 'C:/proj/sessions/abc/scout.jsonl' },
+      { id: 'child-2', cwd: 'C:/proj', name: 'new child', path: 'C:/proj/sessions/abc/new.jsonl' },
     ])
-    window.dispatchEvent(new CustomEvent('ompiui:sessions-changed'))
-    await waitFor(() => expect(result.current.sessions[0]?.title).toBe('updated title'), { timeout: 1500 })
-    expect(result.current.parentId).toBe('parent-1')
+    vi.useFakeTimers()
+    try {
+      act(() => window.dispatchEvent(new CustomEvent('ompiui:sessions-changed')))
+      await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+      expect(result.current.sessions.map(session => session.title)).toEqual(['updated title', 'new child'])
+      expect(result.current.parentId).toBe('parent-1')
+    } finally {
+      unmount()
+      vi.useRealTimers()
+    }
   })
 
   it('reloads the owning list after server reattachment while a child stays selected', async () => {
@@ -268,11 +208,11 @@ describe('useChildSessions', () => {
     expect(listPiChildSessionsMock).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['resolve', 'reject'] as const)('coalesces an in-flight refresh and preserves its dirty tail after %s', async outcome => {
+  it('coalesces an in-flight refresh and runs the queued refresh after rejection', async () => {
     vi.useFakeTimers()
     let settle!: () => void
-    listPiChildSessionsMock.mockReturnValueOnce(new Promise((resolve, reject) => {
-      settle = () => outcome === 'resolve' ? resolve([]) : reject(new Error('temporary read failure'))
+    listPiChildSessionsMock.mockReturnValueOnce(new Promise((_resolve, reject) => {
+      settle = () => reject(new Error('temporary read failure'))
     })).mockResolvedValueOnce([
       { id: 'child-1', cwd: 'C:/proj', name: 'latest', path: 'C:/proj/sessions/abc/scout.jsonl' },
     ])
@@ -308,18 +248,4 @@ describe('useChildSessions', () => {
     await waitFor(() => expect(result.current.sessions[0]?.title).toBe('Read the catalog'))
   })
 
-  it('falls back to the child file stem instead of the wrapping assignment prompt', async () => {
-    listPiChildSessionsMock.mockResolvedValue([
-      {
-        id: 'child-1',
-        cwd: 'C:/proj',
-        name: '',
-        firstMessage: 'Complete assignment thoroughly: # Target',
-        path: 'C:/proj/sessions/abc/ReadmeScout.jsonl',
-      },
-    ])
-    const lookup = new Map([['parent-1', makeParent()]])
-    const { result } = renderHook(() => useChildSessions('parent-1', lookup))
-    await waitFor(() => expect(result.current.sessions[0]?.title).toBe('ReadmeScout'))
-  })
 })

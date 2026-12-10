@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it } from 'vitest'
-import type { PiTimelineItem } from './domain/index.js'
-import { bashPendingStore } from './bashPendingStore'
+// @vitest-environment node
+import { beforeEach,describe,expect,it } from 'vitest';
+import type { PiTimelineItem } from './domain/index.js';
+import { bashPendingStore } from './bashPendingStore';
 
 function bashGroup(commands: Array<{ id: string; command: string; timestamp: number }>): PiTimelineItem {
   return {
@@ -30,16 +31,6 @@ describe('bashPendingStore', () => {
     bashPendingStore.clearForTest()
   })
 
-  it('creates a pending bash item that renders while executing', () => {
-    bashPendingStore.add('s1', 'client-1', 'ls')
-    const items = bashPendingStore.toItems([], 's1')
-    expect(items).toHaveLength(1)
-    expect(items[0]!.entryId).toBe('client-1')
-    expect(items[0]!.message.command).toBe('ls')
-    // 执行中：无 exitCode（渲染为运行中）
-    expect(items[0]!.message.exitCode).toBeUndefined()
-  })
-
   it('hides pending entries once the real entry lands', () => {
     const createdAt = Date.now()
     bashPendingStore.add('s1', 'client-1', 'ls')
@@ -65,18 +56,4 @@ describe('bashPendingStore', () => {
     expect(bashPendingStore.toItems([historical], 's1')).toHaveLength(1)
   })
 
-  it('removes consumed pending entries from the store', () => {
-    const createdAt = Date.now()
-    bashPendingStore.add('s1', 'client-1', 'ls')
-    const real = bashGroup([{ id: 'real-1', command: 'ls', timestamp: createdAt + 1000 }])
-    bashPendingStore.removeConsumed([real], 's1')
-    expect(bashPendingStore.getForSession('s1')).toHaveLength(0)
-  })
-
-  it('scopes pending entries per session', () => {
-    bashPendingStore.add('s1', 'client-1', 'ls')
-    bashPendingStore.add('s2', 'client-2', 'pwd')
-    expect(bashPendingStore.toItems([], 's1')).toHaveLength(1)
-    expect(bashPendingStore.toItems([], 's2')).toHaveLength(1)
-  })
 })

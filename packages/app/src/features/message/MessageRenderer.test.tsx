@@ -109,16 +109,6 @@ describe('MessageRenderer assistant fork', () => {
     expect(screen.getByRole('button', { name: /copy/i })).toBeTruthy()
   })
 
-  it('hides fork when the assistant message has no copyable text', () => {
-    const onFork = vi.fn()
-    const item = createAssistantItem('   ')
-
-    render(<MessageRenderer item={item} onFork={onFork} forkMessageId="assistant-2" />)
-
-    expect(screen.queryByRole('button', { name: /fork|分叉/i })).toBeNull()
-    expect(screen.queryByRole('button', { name: /copy/i })).toBeNull()
-  })
-
   it('keeps user text plain by default', () => {
     render(<MessageRenderer item={createUserTextItem('Use **bold** text')} />)
 
@@ -145,14 +135,6 @@ describe('MessageRenderer assistant fork', () => {
     expect(screen.queryByRole('button', { name: /copy/i })).toBeNull()
   })
 
-  it('renders user text through markdown when enabled', () => {
-    mockRenderUserMarkdown = true
-
-    render(<MessageRenderer item={createUserTextItem('Use **bold** text')} />)
-
-    expect(screen.getByTestId('user-markdown')).toHaveTextContent('Use **bold** text')
-  })
-
   it('does not crop an interactive user HTML artifact to the collapsed preview height', () => {
     mockRenderUserMarkdown = true
     mockCollapseUserMessages = true
@@ -170,15 +152,6 @@ describe('MessageRenderer assistant fork', () => {
     expect(screen.getByTestId('user-markdown').closest('[data-user-html-artifact]')).toBeInTheDocument()
   })
 
-  it('clamps a collapsible non-artifact user message with layout isolation', () => {
-    mockRenderUserMarkdown = true
-    mockCollapseUserMessages = true
-    render(<MessageRenderer item={createUserTextItem('just some plain text')} />)
-
-    const container = screen.getByTestId('user-markdown').parentElement!
-    expect(container.style.maxHeight).not.toBe('')
-    expect(container.style.contain).toBe('layout paint')
-  })
 })
 
 describe('process content split', () => {

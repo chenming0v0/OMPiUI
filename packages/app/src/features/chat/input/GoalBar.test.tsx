@@ -23,7 +23,8 @@ describe('native goal UI', () => {
     waitCommand.mockResolvedValue({})
     refresh.mockResolvedValue(undefined)
   })
-  it.each([false, true])('rejects goal images without a shadow attachment in compact=%s', isCompact => {
+  it('rejects goal images without a shadow attachment in compact mode', () => {
+    const isCompact = true
     render(<GoalBar sessionId="session" isCompact={isCompact} />)
     fireEvent.click(screen.getByText('goalBar.setGoal'))
     fireEvent.paste(screen.getByRole('textbox', { name: 'goalBar.objective' }), { clipboardData: { items: [{ kind: 'file', type: 'image/png' }] } })

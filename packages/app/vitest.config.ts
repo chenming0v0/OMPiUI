@@ -11,6 +11,7 @@ export default defineConfig({
   },
   plugins: [react(), tailwindcss()],
   test: {
+    pool: 'threads',
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],

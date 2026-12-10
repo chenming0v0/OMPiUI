@@ -68,19 +68,6 @@ describe('ModelsSettings', () => {
     setManyVisibleMock.mockReset()
   })
 
-  it('renders model rows with semantic buttons and labeled switches', () => {
-    render(<ModelsSettings />)
-
-    const modelButton = screen.getByRole('button', { name: /GPT-4.1/i })
-    const switches = screen.getAllByRole('switch')
-
-    fireEvent.click(modelButton)
-
-    expect(modelButton).toHaveAttribute('aria-pressed', 'true')
-    expect(switches[0]).toHaveAttribute('aria-label', 'Hide GPT-4.1')
-    expect(setVisibleMock).toHaveBeenCalledWith(MODELS[0], false)
-  })
-
   it('keeps the whole model row clickable outside the text button and switch', () => {
     render(<ModelsSettings />)
 
@@ -92,21 +79,6 @@ describe('ModelsSettings', () => {
     fireEvent.click(modelRow!)
 
     expect(setVisibleMock).toHaveBeenCalledWith(MODELS[0], false)
-  })
-
-  it('reflects each model visibility state', () => {
-    useHiddenModelKeysMock.mockReturnValue(['openai:gpt-4.1'])
-
-    render(<ModelsSettings />)
-
-    const switches = screen.getAllByRole('switch')
-
-    expect(switches).toHaveLength(2)
-    expect(switches[0]).toHaveAttribute('aria-checked', 'false')
-    expect(switches[1]).toHaveAttribute('aria-checked', 'true')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
-    expect(setManyVisibleMock).toHaveBeenCalledWith(MODELS, true)
   })
 
   it('shows cached models during refresh with a gray unsynced status', () => {

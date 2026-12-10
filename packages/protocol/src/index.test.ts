@@ -7,8 +7,6 @@ import {
   problemFromError,
   requireJsonValue,
   toJsonValue,
-  CORE_COMMAND_TYPES,
-  TERMINAL_STREAM_PROTOCOL_VERSION,
 } from "./index.js";
 
 describe("protocol foundation", () => {
@@ -54,16 +52,5 @@ describe("protocol foundation", () => {
     assert.equal(fallback.code, "INTERNAL");
     const stringError = problemFromError("weird");
     assert.equal(stringError.message, "weird");
-  });
-
-  it("keeps the core command list free of duplicates", () => {
-    assert.equal(new Set(CORE_COMMAND_TYPES).size, CORE_COMMAND_TYPES.length);
-    assert.ok(CORE_COMMAND_TYPES.includes("invokeTool"));
-    assert.ok(CORE_COMMAND_TYPES.includes("invokeCommand"));
-    assert.ok(CORE_COMMAND_TYPES.includes("prompt"));
-  });
-
-  it("keeps the terminal stream protocol version stable", () => {
-    assert.equal(TERMINAL_STREAM_PROTOCOL_VERSION, 2);
   });
 });

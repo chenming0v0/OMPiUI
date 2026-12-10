@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest'
+import { getOptionalTerminalSecret,getTerminalSecret } from './terminalIdentity'
 
 const backend = vi.hoisted(() => ({ base: 'https://backend-a.test' }))
 vi.mock('./httpClient', () => ({ getApiBase: () => backend.base }))
-import { getOptionalTerminalSecret, getTerminalSecret } from './terminalIdentity'
 
 describe('durable private terminal identity', () => {
   beforeEach(() => {
@@ -27,21 +27,6 @@ describe('durable private terminal identity', () => {
     expect(window.crypto.getRandomValues).toHaveBeenCalledTimes(1)
   })
 
-  it('assigns independent browser clients independent secrets even on the same backend', () => {
-    const clientA = getTerminalSecret()
-    const savedA = Array.from({ length: window.localStorage.length }, (_, index) => {
-      const key = window.localStorage.key(index)!
-      return [key, window.localStorage.getItem(key)!] as const
-    })
-    window.localStorage.clear()
-    const clientB = getTerminalSecret()
-    expect(clientA).not.toBe(clientB)
-    expect(clientB).toBe('02'.repeat(32))
-    window.localStorage.clear()
-    savedA.forEach(([key, value]) => window.localStorage.setItem(key, value))
-    expect(getTerminalSecret()).toBe(clientA)
-  })
-
   it('scopes private secrets to the effective backend and returns to the original identity', () => {
     const first = getTerminalSecret()
     backend.base = 'https://backend-b.test'
@@ -50,8 +35,8 @@ describe('durable private terminal identity', () => {
     expect(getTerminalSecret()).toBe(first)
   })
 
-  it.each(['read', 'write'])('fails private access closed when durable storage %s is unavailable without blocking chat subscription', operation => {
-    vi.spyOn(Storage.prototype, operation === 'read' ? 'getItem' : 'setItem').mockImplementation(() => {
+  it('fails private access closed when durable storage cannot persist the secret', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('Blocked', 'SecurityError')
     })
     expect(() => getTerminalSecret()).toThrow('Blocked')

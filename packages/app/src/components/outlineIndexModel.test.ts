@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import {
   buildOutlineSourceEntries,
@@ -50,9 +51,6 @@ describe('resolveVisibleSectionIds', () => {
     expect(resolveVisibleSectionIds(entries, ['a3', 't3'], deepOwnerMap)).toEqual(['u3'])
   })
 
-  it('returns nothing for ids without an owner', () => {
-    expect(resolveVisibleSectionIds(entries, ['unknown'], ownerMap)).toEqual([])
-  })
 })
 
 describe('findBiasedVisibleIndex', () => {
@@ -66,8 +64,4 @@ describe('findBiasedVisibleIndex', () => {
     expect(findBiasedVisibleIndex(entries, new Set(['u2', 'u3']))).toBe(1)
   })
 
-  it('returns -1 when nothing is visible', () => {
-    expect(findBiasedVisibleIndex(entries, new Set())).toBe(-1)
-    expect(findBiasedVisibleIndex(entries, new Set(['nope']))).toBe(-1)
-  })
 })

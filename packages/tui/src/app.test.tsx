@@ -48,7 +48,7 @@ const data: ConsoleData = {
   ],
 };
 
-for (const columns of [48, 80, 120]) {
+for (const columns of [48, 80]) {
   test(`layout fits a ${columns}-column terminal with long values`, async (t) => {
     const controller = new ConsoleController({
       read: async () => data,

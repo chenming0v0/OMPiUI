@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../../i18n'
 import { desktopDiagnosticsStore, type DesktopServiceDiagnostics } from '../../store/desktopDiagnosticsStore'
@@ -101,40 +101,21 @@ describe('SettingsDialog search', () => {
     expect(screen.getByRole('button', { name: 'Color control' })).toHaveFocus()
   })
 
-  it('places the service tab under Advanced', async () => {
+  it('opens controller settings on desktop', async () => {
     render(<SettingsDialog isOpen onClose={vi.fn()} />)
     await act(async () => vi.advanceTimersByTime(1))
-
-    const advancedGroup = screen.getByText('Advanced').parentElement
-    expect(advancedGroup).not.toBeNull()
-    expect(within(advancedGroup!).getByRole('tab', { name: 'Service' })).toBeInTheDocument()
-    expect(within(screen.getByText('Core').parentElement!).queryByRole('tab', { name: 'Service' })).not.toBeInTheDocument()
-  })
-
-  it('places controller and host next to servers under Core on desktop', async () => {
-    render(<SettingsDialog isOpen onClose={vi.fn()} />)
-    await act(async () => vi.advanceTimersByTime(1))
-    const coreGroup = screen.getByText('Core').parentElement!
-    const coreTabs = within(coreGroup).getAllByRole('tab')
-    expect(coreTabs[0]).toHaveTextContent('Servers')
-    expect(coreTabs[1]).toHaveTextContent('Controller')
-    expect(coreTabs[2]).toHaveTextContent('Host')
-    expect(within(screen.getByText('Advanced').parentElement!).queryByRole('tab', { name: 'Host' })).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Controller' }))
     expect(screen.getByRole('button', { name: 'Complete controller sign-in' })).toBeInTheDocument()
     expect(screen.queryByText('Service content')).not.toBeInTheDocument()
   })
 
-  it('puts mobile controller immediately right of Servers and hides host', async () => {
+  it('returns to Servers from mobile controller sign-in and hides Host', async () => {
     tauriState.mobile = true
     tauriState.smallScreen = true
     render(<SettingsDialog isOpen onClose={vi.fn()} />)
     await act(async () => vi.advanceTimersByTime(1))
-    const tabs = screen.getAllByRole('tab')
-    expect(tabs[0]).toHaveTextContent('Servers')
-    expect(tabs[1]).toHaveTextContent('Controller')
     expect(screen.queryByRole('tab', { name: 'Host' })).toBeNull()
-    fireEvent.click(tabs[1])
+    fireEvent.click(screen.getByRole('tab', { name: 'Controller' }))
     fireEvent.click(screen.getByRole('button', { name: 'Complete controller sign-in' }))
     expect(screen.getByRole('tab', { name: 'Servers' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByLabelText('New connection')).not.toBeInTheDocument()

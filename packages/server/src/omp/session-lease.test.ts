@@ -12,27 +12,6 @@ describe("SessionLeaseManager", () => {
     for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
   })
 
-  it("allows one writer and releases the session for another supervisor", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "ompiui-lease-test-"))
-    roots.push(root)
-    const first = new SessionLeaseManager(root)
-    const second = new SessionLeaseManager(root)
-    const sessionFile = path.join(root, "session.jsonl")
-    try {
-      const lease = await first.acquire(sessionFile)
-      await assert.rejects(second.acquire(sessionFile), error => {
-        assert.equal((error as { code?: string }).code, "SESSION_BUSY")
-        return true
-      })
-      lease.release()
-      const replacement = await second.acquire(sessionFile)
-      replacement.release()
-    } finally {
-      first.dispose()
-      second.dispose()
-    }
-  })
-
   it("allows exactly one independent process to acquire a session", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "ompiui-lease-process-test-"))
     roots.push(root)

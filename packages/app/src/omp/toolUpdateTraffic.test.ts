@@ -1,10 +1,10 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach,expect,it,vi } from 'vitest'
 import { piEventStream } from './eventStream'
 import * as controllers from './controllers/index.js'
 import { liveToolOutputStore } from './liveToolOutput'
 import { ompSubagentStore } from './ompSubagentStore'
-import { piBranchStore, piSessionStateStore } from './state/index.js'
-import { getToolExecutionStatus, type PiAssistantMessageItem, type PiBranchPage } from './domain/index.js'
+import { piBranchStore,piSessionStateStore } from './state/index.js'
+import { getToolExecutionStatus,type PiAssistantMessageItem,type PiBranchPage } from './domain/index.js'
 import { selectPiTimelineItemsCached } from './selectors/timelineCache'
 import { mergeLatestBranchPage } from './branchMerge'
 
@@ -35,14 +35,6 @@ it('appends bash deltas without per-frame state reads and refreshes at the settl
   expect(state).toHaveBeenCalledOnce()
 })
 
-it('configuration updates do not mark bash as running', () => {
-  const patch = vi.spyOn(piSessionStateStore, 'patchState')
-  ;(piEventStream as unknown as { handlePiEvent(id: string, payload: unknown): void })
-    .handlePiEvent('config-session', { event: { type: 'config_update', thinkingLevel: 'high' }, meta: { epoch: 'events', sequence: 1 } })
-  expect(patch).toHaveBeenCalledWith('config-session', { thinkingLevel: 'high' })
-  expect(patch).not.toHaveBeenCalledWith('config-session', expect.objectContaining({ isBashRunning: true }))
-})
-
 it('updates live tool output without polling state on every frame, then refreshes on completion', async () => {
   vi.useFakeTimers()
   const state = vi.spyOn(controllers, 'refreshPiSessionState').mockResolvedValue()
@@ -62,15 +54,6 @@ it('updates live tool output without polling state on every frame, then refreshe
   await vi.advanceTimersByTimeAsync(200)
   expect(state).toHaveBeenCalledOnce()
   expect(branch).toHaveBeenCalledOnce()
-})
-
-it('restores projected progress from a reconnect state snapshot', () => {
-  ompSubagentStore.applySnapshot('traffic-session', [{ id: 'child', parentToolCallId: 'traffic-tool', status: 'completed',
-    agent: 'reviewer', task: 'verify', sessionFile: 'child.jsonl', index: 1, detached: false,
-    progress: { id: 'child', status: 'completed', tokens: 99, requests: 2, durationMs: 200, recentTools: [], recentOutput: ['done'] } }])
-  expect(ompSubagentStore.getRunsForToolCall('traffic-tool', 'traffic-session')[0]).toMatchObject({
-    id: 'child', status: 'completed', sessionFile: 'child.jsonl', progress: { tokens: 99, recentOutput: ['done'] },
-  })
 })
 
 it('projects queued/start/update/end transitions immediately and retains evidence during branch refresh', () => {

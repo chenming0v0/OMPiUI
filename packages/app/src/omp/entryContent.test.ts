@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it, vi } from 'vitest'
 import type { PiBranchPage } from './domain'
 import { hydrateEntryContent } from './entryContent'

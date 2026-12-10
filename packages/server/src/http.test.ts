@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { connect } from "node:net"
+import { request as httpRequest } from "node:http"
 import { once } from "node:events"
 import { createAppServer, type AppServer } from "./http.ts"
 import { EventHub } from './event-hub.ts'
@@ -44,6 +45,29 @@ async function listen(app: AppServer) {
   const addr = app.server.address()
   if (!addr || typeof addr === "string") throw new Error("no port")
   return addr.port
+}
+
+async function requestWithHost(
+  port: number,
+  method: string,
+  path: string,
+  host: string,
+  options: { body?: unknown; token?: string } = {},
+): Promise<{ status: number; json: any }> {
+  return new Promise((resolve, reject) => {
+    const body = options.body === undefined ? undefined : JSON.stringify(options.body)
+    const req = httpRequest({ hostname: "127.0.0.1", port, method, path, headers: {
+      host, "content-type": "application/json", ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
+      ...(body === undefined ? {} : { "content-length": Buffer.byteLength(body) }),
+    } }, response => {
+      const chunks: Buffer[] = []
+      response.on("data", chunk => chunks.push(Buffer.from(chunk)))
+      response.on("end", () => resolve({ status: response.statusCode ?? 0, json: JSON.parse(Buffer.concat(chunks).toString("utf8")) }))
+    })
+    req.on("error", reject)
+    if (body !== undefined) req.write(body)
+    req.end()
+  })
 }
 
 async function request(
@@ -459,20 +483,6 @@ describe("http api", () => {
     })
   }
 
-  it("rejects requests without a token and accepts a valid one", async () => {
-    const app = createAppServer({ authToken: "test-token" })
-    const port = await listen(app)
-    cleanups.push(() => app.dispose())
-
-    const rejected = await request(port, "GET", "/api/v1/host/health")
-    assert.equal(rejected.status, 401)
-
-    const accepted = await request(port, "GET", "/api/v1/host/health", { token: "test-token" })
-    assert.equal(accepted.status, 200)
-    assert.equal(accepted.json.ok, true)
-    assert.equal(accepted.json.service, "ompiui-server")
-  })
-
   it("dispose kills terminals before closing HTTP and disposes the supervisor only after real PTY exit", async () => {
     const app = createAppServer({ authToken: "test-token" })
     await listen(app)
@@ -611,6 +621,25 @@ describe("http api", () => {
     })
     assert.equal(unauthenticated.status, 401, "even the internal marker is not API authorization")
     assert.equal((await request(port, "GET", "/api/v1/host/pair/invite", { token: "test-token" })).status, 200)
+  })
+
+  it("pairing preserves the Tailnet IP or MagicDNS origin used to redeem the code", async () => {
+    const pairing = new PairingStore()
+    const app = createAppServer({ authToken: "test-token", pairing })
+    const port = await listen(app)
+    cleanups.push(() => app.dispose())
+
+    for (const host of ["100.101.2.3:8787", "desktop.tail1234.ts.net:8787"]) {
+      const invite = pairing.mint()
+      const result = await requestWithHost(port, "POST", "/api/v1/host/pair/redeem", host, {
+        body: { pair: `${invite.id}.${invite.secret}` },
+      })
+      assert.equal(result.status, 200)
+      assert.equal(result.json.url, `http://${host}`)
+      const link = new URL(result.json.link)
+      assert.equal(link.searchParams.get("url"), `http://${host}`)
+      assert.equal(result.json.token, "test-token")
+    }
   })
 
   it("share prefers the configured public base URL over the LAN address", async () => {

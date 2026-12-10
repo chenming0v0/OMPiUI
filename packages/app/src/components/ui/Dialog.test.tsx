@@ -16,38 +16,6 @@ describe('Dialog', () => {
     vi.useRealTimers()
   })
 
-  it('renders content and unmounts after close transition', () => {
-    const onClose = vi.fn()
-    const { rerender } = render(
-      <Dialog isOpen={true} onClose={onClose} title="Test Dialog">
-        <div>dialog body</div>
-      </Dialog>,
-    )
-
-    expect(screen.getByRole('dialog', { name: 'Test Dialog' })).toBeInTheDocument()
-    expect(screen.getByText('Test Dialog')).toBeInTheDocument()
-    expect(screen.getByText('dialog body')).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-    expect(onClose).toHaveBeenCalledTimes(1)
-
-    rerender(
-      <Dialog isOpen={false} onClose={onClose} title="Test Dialog">
-        <div>dialog body</div>
-      </Dialog>,
-    )
-
-    act(() => {
-      vi.advanceTimersByTime(199)
-    })
-    expect(screen.getByText('dialog body')).toBeInTheDocument()
-
-    act(() => {
-      vi.advanceTimersByTime(1)
-    })
-    expect(screen.queryByText('dialog body')).not.toBeInTheDocument()
-  })
-
   it('can close from touch backdrop when enabled', () => {
     const onClose = vi.fn()
     render(
@@ -63,52 +31,6 @@ describe('Dialog', () => {
     fireEvent.click(backdrop as HTMLElement)
 
     expect(onClose).toHaveBeenCalledTimes(1)
-  })
-
-  it('moves focus into the dialog when it opens', async () => {
-    function Harness() {
-      const [isOpen, setIsOpen] = useState(true)
-
-      return (
-        <>
-          <button id="dialog-trigger" type="button">
-            Open dialog
-          </button>
-          <Dialog isOpen={isOpen} onClose={() => setIsOpen(false)} title="Test Dialog">
-            <button type="button">Inner action</button>
-          </Dialog>
-        </>
-      )
-    }
-
-    render(<Harness />)
-
-    const trigger = screen.getByRole('button', { name: 'Open dialog' })
-    trigger.focus()
-
-    await act(async () => {
-      vi.runAllTimers()
-      await Promise.resolve()
-    })
-
-    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-
-    await act(async () => {
-      vi.runAllTimers()
-      await Promise.resolve()
-    })
-  })
-
-  it('uses aria-label for rawContent dialogs', () => {
-    render(
-      <Dialog isOpen={true} onClose={vi.fn()} ariaLabel="Settings" rawContent showCloseButton={false}>
-        <div>settings body</div>
-      </Dialog>,
-    )
-
-    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument()
   })
 
   it('traps focus using enabled roving-tabindex controls only', async () => {

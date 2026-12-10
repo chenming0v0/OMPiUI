@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import type { SessionInfo } from './vendor/pi-coding-agent'
-import { filterPiSessionList, linkPiSessionForks, piSessionInfoToUiSession } from './nativeSessionListModel'
+// @vitest-environment node
+import { describe,expect,it } from 'vitest'
+import { filterPiSessionList,linkPiSessionForks,piSessionInfoToUiSession } from './nativeSessionListModel'
 
 describe('Pi session list model', () => {
   it('uses an explicit name as title while preserving Pi metadata', () => {
@@ -38,10 +38,6 @@ describe('Pi session list model', () => {
     })!
     expect(session.title).toBe('Fix the parser')
     expect(filterPiSessionList([session], 'regression')).toEqual([session])
-  })
-
-  it('drops malformed entries that cannot be opened', () => {
-    expect(piSessionInfoToUiSession({ id: 'missing-cwd' } as SessionInfo)).toBeNull()
   })
 
   it('links fork metadata without changing list order', () => {

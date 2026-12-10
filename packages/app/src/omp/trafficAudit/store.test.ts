@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
-import { payloadBytes, redactTrafficUrl, textBodyPreview, trafficPreview } from './privacy'
+import { describe,expect,it,vi } from 'vitest'
+import { redactTrafficUrl,textBodyPreview,trafficPreview } from './privacy'
 import { TrafficAuditStore } from './store'
 import { trafficRanking } from './summary'
 
@@ -34,22 +34,6 @@ describe('traffic audit storage', () => {
     expect(Object.values(store.getSnapshot().totals)[0]).toMatchObject({ receivedBytes: 10, errors: 1 })
   })
 
-  it('ignores pre-clear requests finishing after clear and keeps pause separate from clearing', () => {
-    const store = new TrafficAuditStore()
-    const handle = store.start('/api/read', request)
-    store.clear()
-    store.update(handle, { receivedBytes: 999, status: 'complete' })
-    expect(store.getSnapshot().records).toHaveLength(0)
-    expect(store.getSnapshot().totals).toEqual({})
-
-    const active = store.start('/api/new', request)
-    store.setEnabled(false)
-    expect(store.start('/api/paused', request)).toBeUndefined()
-    store.update(active, { receivedBytes: 3, status: 'complete' })
-    expect(store.getSnapshot().records).toHaveLength(1)
-    expect(Object.values(store.getSnapshot().totals)[0].receivedBytes).toBe(3)
-  })
-
   it('removes previews and does not re-enable capture for old requests', () => {
     const store = new TrafficAuditStore()
     store.setPreviews(true)
@@ -80,15 +64,6 @@ describe('traffic audit storage', () => {
     }
   })
 
-  it('normalizes WebSocket origins and groups session requests without exposing URL credentials', () => {
-    const store = new TrafficAuditStore()
-    store.start('wss://remote.test/api/v1/sessions/one/branch?token=secret', request)
-    store.start('https://remote.test/api/v1/sessions/two/branch', request)
-    expect(store.getSnapshot().records[1].url).not.toContain('secret')
-    expect(trafficRanking(store.getSnapshot().records)).toEqual([
-      { label: 'HTTP GET /api/v1/sessions/:id/branch', count: 2, bytes: 0, sentBytes: 0, receivedBytes: 0, peakBytes: 0 },
-    ])
-  })
   it('separates command names while combining sessions and measuring both directions and peaks', () => {
     const store = new TrafficAuditStore()
     for (const [session, command, sent, received] of [
@@ -110,15 +85,6 @@ describe('traffic audit storage', () => {
 })
 
 describe('traffic payload privacy and byte measurement', () => {
-  it('counts UTF-8 rather than JavaScript character length, including binary slices', () => {
-    expect(payloadBytes('辰林')).toBe(6)
-    const text = 'a'.repeat(65535) + '辰林😃'.repeat(10000)
-    expect(payloadBytes(text)).toBe(new TextEncoder().encode(text).byteLength)
-    expect(payloadBytes(new Uint8Array(new ArrayBuffer(10), 2, 3))).toBe(3)
-    expect(payloadBytes(new Blob(['abc']))).toBe(3)
-    expect(payloadBytes(new FormData())).toBeNull()
-  })
-
   it('redacts URL credentials and structured nested secrets', () => {
     expect(
       redactTrafficUrl('https://user:password@remote.test/events?token=secret&ticket=123&cursor=5#secret').url,

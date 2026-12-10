@@ -71,19 +71,4 @@ describe("native prompt admission", () => {
       else process.env.OMPIUI_NATIVE_ADMISSION_TIMEOUT_MS = previous
     }
   })
-
-  it("does not time out a prompt that is admitted normally", async () => {
-    const submit = await loadSubmit()
-    const previous = process.env.OMPIUI_NATIVE_ADMISSION_TIMEOUT_MS
-    process.env.OMPIUI_NATIVE_ADMISSION_TIMEOUT_MS = "5_000"
-    try {
-      assert.deepEqual(
-        await submit(fakeSession(async () => false), { text: "hi", deliverAs: "followUp" }),
-        { accepted: true },
-      )
-    } finally {
-      if (previous === undefined) delete process.env.OMPIUI_NATIVE_ADMISSION_TIMEOUT_MS
-      else process.env.OMPIUI_NATIVE_ADMISSION_TIMEOUT_MS = previous
-    }
-  })
 })

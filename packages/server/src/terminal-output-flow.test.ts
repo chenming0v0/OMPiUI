@@ -14,6 +14,10 @@ test("terminal downlink bounds actual wire bytes per second without consuming re
   assert.equal(flow.retryAfterMs(TERMINAL_OUTPUT_PER_SECOND), 0)
   flow.sent(2, TERMINAL_OUTPUT_PER_SECOND)
   assert.equal(flow.retryAfterMs(32768), 16)
+  now += 60_000
+  assert.equal(flow.retryAfterMs(TERMINAL_OUTPUT_BURST), 0)
+  flow.sent(3, TERMINAL_OUTPUT_BURST)
+  assert.ok(flow.retryAfterMs(1) > 0)
   assert.equal(flow.hasPendingAcknowledgements, false)
 })
 

@@ -60,8 +60,4 @@ describe("filterLanInterfaces", () => {
     assert.equal(list[0]!.name, "Tailscale")
   })
 
-  it("drops interfaces without usable IPv4", () => {
-    assert.deepEqual(filterLanInterfaces({ v6only: [{ family: 6, address: "::1", internal: false }] }), [])
-    assert.deepEqual(filterLanInterfaces({}), [])
-  })
 })

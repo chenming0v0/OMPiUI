@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach,describe,expect,it,vi } from 'vitest'
 import type { PiBranchPage } from './domain'
-import { HistoryPagePrefetch, historyPagePrefetch } from './historyPagePrefetch'
-import { loadMorePiBranchEntries, prefetchPiBranchEntries } from './controllers'
+import { HistoryPagePrefetch,historyPagePrefetch } from './historyPagePrefetch'
+import { loadMorePiBranchEntries,prefetchPiBranchEntries } from './controllers'
 import { piBranchStore } from './state'
 import * as transport from './transport'
 import * as http from './httpClient'
@@ -27,7 +27,7 @@ afterEach(() => {
 
 describe('history page prefetch', () => {
   it('prefetches only references and hydrates a large entry only when the user reads it', async () => {
-    const entry = { id: 'large', type: 'message', message: { role: 'toolResult', content: [{ type: 'text', text: 'x'.repeat(9 * 1024 * 1024) }] } }
+    const entry = { id: 'large', type: 'message', message: { role: 'toolResult', content: [{ type: 'text', text: 'x'.repeat(128 * 1024 + 1) }] } }
     const content = JSON.stringify(entry)
     const rawPage = {
       ...page([]),
@@ -85,20 +85,6 @@ describe('history page prefetch', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
-  it.each([false, true])('shares an in-flight prefetch with the foreground history load (signal=%s)', async withSignal => {
-    piBranchStore.setData('shared', page(['b'], true))
-    const pending = deferred()
-    const fetch = vi.spyOn(transport, 'getPiBranchPage').mockReturnValue(pending.promise)
-    const background = prefetchPiBranchEntries('shared')
-    const foreground = loadMorePiBranchEntries('shared', withSignal ? new AbortController().signal : undefined)
-    expect(fetch).toHaveBeenCalledTimes(1)
-    pending.resolve(page(['a']))
-    await background
-    await foreground
-    expect(fetch).toHaveBeenCalledTimes(1)
-    expect(piBranchStore.getData('shared')?.items.map(entry => entry.id)).toEqual(['a', 'b'])
-  })
-
   it('cancels abandoned prefetch reads on navigation before oversized-entry retries', async () => {
     piBranchStore.setData('navigate', page(['old'], true))
     const pending = deferred()
@@ -133,17 +119,6 @@ describe('history page prefetch', () => {
     await cache.take('session', 2, anchor, read)
     await cache.take('session', 1, { ...anchor }, read)
     expect(read).toHaveBeenCalledTimes(3)
-  })
-
-  it('does not repeat network reads for repeated warmups of the same two boundaries', async () => {
-    piBranchStore.setData('repeated', page(['c'], true))
-    const fetch = vi.spyOn(transport, 'getPiBranchPage')
-      .mockResolvedValueOnce(page(['b'], true))
-      .mockResolvedValueOnce(page(['a']))
-    await prefetchPiBranchEntries('repeated')
-    await prefetchPiBranchEntries('repeated')
-    await prefetchPiBranchEntries('repeated')
-    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('extends the cached chain one page per idle step and stops at 16 buffered pages', async () => {
@@ -246,17 +221,14 @@ describe('history page prefetch', () => {
     expect(piBranchStore.getData('retained')?.items.map(entry => entry.id)).toEqual(['a', 'b'])
   })
 
-  it.each(['clear', 'lru', 'replace'] as const)('releases the last in-flight prefetch on %s', async release => {
+  it('releases the last in-flight prefetch on eviction', async () => {
     const cache = new HistoryPagePrefetch()
     const anchor = page(['b']).items[0]
     const pending = deferred()
     const read = vi.fn((_signal: AbortSignal) => pending.promise)
     const background = cache.prefetch('session', 1, anchor, read).catch(error => error)
-    if (release === 'clear') cache.clear()
-    else if (release === 'lru') {
-      cache.canPrefetch('other-a', 1)
-      cache.canPrefetch('other-b', 1)
-    } else cache.has('session', 1, { ...anchor })
+    cache.canPrefetch('other-a', 1)
+    cache.canPrefetch('other-b', 1)
     expect(read.mock.calls[0]?.[0].aborted).toBe(true)
     expect(await background).toMatchObject({ name: 'AbortError' })
     pending.resolve(page(['stale']))

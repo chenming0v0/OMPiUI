@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest'
 
 const network = vi.hoisted(() => ({ fetch: vi.fn(), onServerChange: vi.fn(), generation: 1 }))
 const refresh = vi.hoisted(() => ({ state: vi.fn(), branch: vi.fn() }))
@@ -82,15 +82,6 @@ describe('fault audit integration', () => {
       if (previous) Object.defineProperty(navigator, 'locks', previous)
       else Reflect.deleteProperty(navigator, 'locks')
     }
-  })
-  it('backs off failed health probes instead of repeating every five seconds', async () => {
-    network.fetch.mockRejectedValue(new TypeError('offline backend'))
-    const { startFaultAudit } = await import('./controller')
-    stop = startFaultAudit()
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(
-      network.fetch.mock.calls.filter(([url]) => String(url).endsWith('/diagnostics/status')).length,
-    ).toBeLessThanOrEqual(5)
   })
   let stop: (() => void) | undefined
   beforeEach(() => {

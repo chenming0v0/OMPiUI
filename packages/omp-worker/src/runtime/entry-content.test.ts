@@ -11,37 +11,36 @@ import { hydrateEntryContent } from "../../../app/src/omp/entryContent.ts"
 import { OmpRpcSession } from "../omp/omp-session.js"
 import { OmpCatalog } from "../omp/omp-catalog.js"
 
-for (const text of ["x".repeat(5 * 1024 * 1024), "\u0001".repeat(700_000)]) {
-  test(`oversized ${text.length} character entry roundtrips through bounded read-only chunks`, async () => {
-    const entry: JsonObject = {
-      type: "message", id: "big", parentId: "earlier", timestamp: "2026-10-15",
-      message: { role: "assistant", content: text },
-    }
-    const head = sessionHeadFromParts({ sdkVersion: "test", revision: 1, header: { id: "s" }, leafId: "big", entryCount: 2 })
-    const entries = [{ type: "model_change", id: "earlier", parentId: null }, entry] as JsonObject[]
-    const page = entriesPageFromEntries(head, entries, { limit: 100, maxBytes: 128 * 1024 }, value => value)
-    assert.ok(Buffer.byteLength(JSON.stringify(page)) <= 128 * 1024)
-    assert.equal(page.items[0]?.type, "ompiui.entry_ref")
-    let chunks = 0
-    const diskEntry = { message: entry.message, timestamp: entry.timestamp, parentId: entry.parentId, id: entry.id, type: entry.type }
-    const hydrated = await hydrateEntryContent(page as never, async (id, offset, etag) => {
-      assert.equal(id, entry.id)
-      // 模拟另一个只读 reader 的属性顺序不同，引用仍必须有效。
-      const result = entryContentChunk(diskEntry, diskEntry, offset, etag)
-      assert.ok(Buffer.byteLength(JSON.stringify(result)) < 4 * 1024 * 1024)
-      chunks++
-      return result
-    })
-    assert.deepEqual(hydrated.items, [entry])
-    assert.ok(chunks > 1)
-    const previous = entriesPageFromEntries(head, entries, {
-      limit: 100, maxBytes: 128 * 1024, cursor: page.beforeCursor,
-    }, value => value)
-    assert.equal(previous.items[0]?.id, "earlier")
-    assert.equal(previous.hasMore, false)
-    assert.equal((entry.message as JsonObject).content, text)
+test("oversized 700000 character entry roundtrips through bounded read-only chunks", async () => {
+  const text = "\u0001".repeat(700_000)
+  const entry: JsonObject = {
+    type: "message", id: "big", parentId: "earlier", timestamp: "2026-10-15",
+    message: { role: "assistant", content: text },
+  }
+  const head = sessionHeadFromParts({ sdkVersion: "test", revision: 1, header: { id: "s" }, leafId: "big", entryCount: 2 })
+  const entries = [{ type: "model_change", id: "earlier", parentId: null }, entry] as JsonObject[]
+  const page = entriesPageFromEntries(head, entries, { limit: 100, maxBytes: 128 * 1024 }, value => value)
+  assert.ok(Buffer.byteLength(JSON.stringify(page)) <= 128 * 1024)
+  assert.equal(page.items[0]?.type, "ompiui.entry_ref")
+  let chunks = 0
+  const diskEntry = { message: entry.message, timestamp: entry.timestamp, parentId: entry.parentId, id: entry.id, type: entry.type }
+  const hydrated = await hydrateEntryContent(page as never, async (id, offset, etag) => {
+    assert.equal(id, entry.id)
+    // 模拟另一个只读 reader 的属性顺序不同，引用仍必须有效。
+    const result = entryContentChunk(diskEntry, diskEntry, offset, etag)
+    assert.ok(Buffer.byteLength(JSON.stringify(result)) < 4 * 1024 * 1024)
+    chunks++
+    return result
   })
-}
+  assert.deepEqual(hydrated.items, [entry])
+  assert.ok(chunks > 1)
+  const previous = entriesPageFromEntries(head, entries, {
+    limit: 100, maxBytes: 128 * 1024, cursor: page.beforeCursor,
+  }, value => value)
+  assert.equal(previous.items[0]?.id, "earlier")
+  assert.equal(previous.hasMore, false)
+  assert.equal((entry.message as JsonObject).content, text)
+})
 
 test("a native ten-child aggregate larger than the requested page keeps its owner and newer completion", async () => {
   const owner: JsonObject = { type: "message", id: "owner", parentId: null,

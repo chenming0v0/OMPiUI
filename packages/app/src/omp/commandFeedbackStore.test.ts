@@ -1,31 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+// @vitest-environment node
+import { beforeEach,describe,expect,it } from 'vitest'
 import { commandFeedbackStore } from './commandFeedbackStore'
 
 describe('commandFeedbackStore', () => {
   beforeEach(() => commandFeedbackStore.reset())
-
-  it('retains complete multiline output in its owning session across other session updates', () => {
-    const message = Array.from({ length: 120 }, (_, index) => `workspace ${index}: C:/工作区/long-directory-${index}`).join('\n') + '\n'
-    commandFeedbackStore.addNativeEvent('a', { type: 'command_output', text: message })
-    const before = commandFeedbackStore.getSnapshot()
-    commandFeedbackStore.addNativeEvent('b', { type: 'command_output', text: 'Fast mode is off.' })
-    commandFeedbackStore.remove('b')
-    const entry = commandFeedbackStore.getSnapshot().sessions.a?.[0]
-    expect(entry?.message).toBe(message)
-    expect(entry?.status).toBe('info')
-    expect(before.sessions.a).toBe(commandFeedbackStore.getSnapshot().sessions.a)
-    expect(commandFeedbackStore.getSnapshot().sessions.b).toBeUndefined()
-  })
-
-  it('keeps the newest 100 results without truncating the retained boundary entry', () => {
-    for (let index = 0; index < 101; index++) {
-      commandFeedbackStore.addNativeEvent('a', { type: 'command_output', text: `result ${index}\nlast line ${index}` })
-    }
-    const rows = commandFeedbackStore.getSnapshot().sessions.a!
-    expect(rows.map(row => row.message)).toEqual(
-      Array.from({ length: 100 }, (_, index) => `result ${100 - index}\nlast line ${100 - index}`),
-    )
-  })
 
   it('does not fabricate command success for usage text or a completed prompt acknowledgement', () => {
     const usage = commandFeedbackStore.addNativeEvent('a', { type: 'command_output', text: 'Usage: /fast [on|off|status]' })

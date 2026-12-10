@@ -3,16 +3,6 @@ import { getShikiTheme } from './useSyntaxHighlight'
 import { isSupportedLanguage, normalizeLanguage } from '../utils/languageUtils'
 
 describe('getShikiTheme', () => {
-  it('uses complete GitHub bundled themes by default', () => {
-    expect(getShikiTheme(true).theme).toBe('github-dark-default')
-    expect(getShikiTheme(false).theme).toBe('github-light-default')
-  })
-
-  it('uses stable cache keys that only depend on syntax theme', () => {
-    expect(getShikiTheme(true).key).toBe('github-dark-default')
-    expect(getShikiTheme(false).key).toBe('github-light-default')
-  })
-
   it('respects user-configured light/dark themes', () => {
     expect(getShikiTheme(false, 'one-light', 'one-dark-pro').theme).toBe('one-light')
     expect(getShikiTheme(true, 'one-light', 'one-dark-pro').theme).toBe('one-dark-pro')

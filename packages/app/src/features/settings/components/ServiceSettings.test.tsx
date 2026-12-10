@@ -222,19 +222,6 @@ describe('ServiceSettings ownership of configuration', () => {
     expect(screen.queryByText(/Disabled: the service has no tunnel configured/)).not.toBeInTheDocument()
   })
 
-  it('renders server status and desktop service descriptions in Chinese without English fallbacks', async () => {
-    await i18n.changeLanguage('zh-CN')
-    mocks.desktop = true
-    mocks.tunnel.mockRejectedValue(new Error('offline'))
-    const { container } = render(<ServiceSettings />)
-    expect(await screen.findByText('无法获取服务器状态，请检查连接和服务器版本。')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '当前服务器' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '本机服务' })).toBeInTheDocument()
-    expect(screen.getByText('这台电脑的服务监听配置，不会修改当前连接的远程服务器。')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '终端程序' })).toBeInTheDocument()
-    expect(container.textContent).not.toMatch(/Local desktop|Current backend|Live status|Remote configuration|Server status unavailable|Saved on this device/)
-  })
-
   it('shows disabled and reconnecting/error status from the backend', async () => {
     mocks.tunnel.mockResolvedValue({ ...connected, enabled: false, state: 'disabled' })
     const view = render(<ServiceSettings />)

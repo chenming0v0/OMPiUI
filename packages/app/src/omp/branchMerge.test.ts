@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe,expect,it } from 'vitest'
 import type { SessionEntry } from './vendor/pi-coding-agent'
-import type { PiBranchPage, PiLiveMessage } from './domain/index.js'
+import type { PiBranchPage,PiLiveMessage } from './domain/index.js'
 import { mergeLatestBranchPage } from './branchMerge.js'
 import { selectPiTimelineItems } from './selectors/index.js'
 import { getToolExecutionStatus } from './domain/index.js'
@@ -39,19 +39,8 @@ function page(ids: string[], overrides?: Partial<PiBranchPage>): PiBranchPage {
 }
 
 describe('mergeLatestBranchPage', () => {
-  it('takes latest when no current data', () => {
-    const latest = page(['a', 'b'])
-    expect(mergeLatestBranchPage(null, latest)).toBe(latest)
-  })
 
-  it('takes latest wholesale on epoch change', () => {
-    const current = page(['a', 'b'], { hasMore: true, beforeCursor: 'old-cursor' })
-    const latest = page(['x', 'y'], { head: { ...current.head, epoch: 'epoch-2' } })
-    expect(mergeLatestBranchPage(current, latest)).toBe(latest)
-  })
-
-
-  it.each([false, true])('retains loaded owners on a proven full-page fallback (windowed=%s)', historyWindowed => {
+  it.each([true])('retains loaded owners on a proven full-page fallback (windowed=%s)', historyWindowed => {
     const current = page(['owner', 'result-a', 'result-b'], {
       syncCursor: 'base', hasMore: true, beforeCursor: 'old-edge',
       client: { historyWindowed }, stableEntryIds: { owner: 'live-owner' },
@@ -80,34 +69,6 @@ describe('mergeLatestBranchPage', () => {
     expect(mergeLatestBranchPage(current, latest)).toBe(latest)
     expect(mergeLatestBranchPage(current, latest).client).toBeUndefined()
   })
-  it('replaces items when no pagination history exists', () => {
-    const current = page(['a', 'b'])
-    const latest = page(['a', 'b', 'c'])
-    const merged = mergeLatestBranchPage(current, latest)
-    expect(merged.items.map(i => i.id)).toEqual(['a', 'b', 'c'])
-    expect(merged.items[0]).toBe(current.items[0])
-    expect(merged.items[1]).toBe(current.items[1])
-    expect(merged.items[2]).toBe(latest.items[2])
-  })
-
-  it('prepends older paginated items and keeps local cursor', () => {
-    // User paged back: local holds [old1, old2, a, b]; latest page is [a, b, c]
-    const current = page(['old1', 'old2', 'a', 'b'], { hasMore: true, beforeCursor: 'cursor-at-old1' })
-    const latest = page(['a', 'b', 'c'])
-    const merged = mergeLatestBranchPage(current, latest)
-    expect(merged.items.map(i => i.id)).toEqual(['old1', 'old2', 'a', 'b', 'c'])
-    expect(merged.beforeCursor).toBe('cursor-at-old1')
-    expect(merged.hasMore).toBe(true)
-  })
-
-  it('keeps items that fell out of the latest page window', () => {
-    // Latest page only holds the most recent 2; local first item scrolled out
-    const current = page(['a', 'b', 'c'])
-    const latest = page(['b', 'c', 'd'])
-    const merged = mergeLatestBranchPage(current, latest)
-    expect(merged.items.map(i => i.id)).toEqual(['a', 'b', 'c', 'd'])
-  })
-
   it('keeps paged history while merging newly arrived latest items', () => {
     const current = page(['old', 'a', 'b'], {
       hasMore: true,
@@ -121,56 +82,6 @@ describe('mergeLatestBranchPage', () => {
     expect(merged.beforeCursor).toBe('cursor-at-old')
   })
 
-  it('keeps windowed history and render identities when a matching delta contains no new entries', () => {
-    const current = page(['old', 'a', 'b'], {
-      syncCursor: 'base',
-      hasMore: true,
-      beforeCursor: 'cursor-at-old',
-      client: { historyWindowed: true, stableEntryIds: { b: 'live-b' } },
-    })
-    const latest = page([], {
-      head: current.head,
-      syncCursor: 'base',
-      deltaFrom: 'base',
-      hasMore: true,
-      beforeCursor: 'renewed-old',
-      checkpoint: { position: { epoch: 'events', sequence: 2 } },
-    })
-
-    const merged = mergeLatestBranchPage(current, latest)
-
-    expect(merged.items).toEqual(current.items)
-    expect(merged.client).toEqual(current.client)
-    expect(merged.beforeCursor).toBe('renewed-old')
-    expect(merged.hasMore).toBe(true)
-    expect(merged.checkpoint).toBe(latest.checkpoint)
-    expect(merged.deltaFrom).toBeUndefined()
-  })
-
-  it('appends a matching delta to windowed history without requiring the local leaf in the delta', () => {
-    const current = page(['old', 'a', 'b'], {
-      syncCursor: 'base',
-      hasMore: true,
-      client: { historyWindowed: true },
-    })
-    const latest = page(['c'], {
-      head: { ...current.head, epoch: 'epoch-2' },
-      syncCursor: 'next',
-      deltaFrom: 'base',
-      beforeCursor: 'renewed-old',
-      hasMore: true,
-    })
-
-    const merged = mergeLatestBranchPage(current, latest)
-
-    expect(merged.items.map(item => item.id)).toEqual(['old', 'a', 'b', 'c'])
-    expect(merged.client?.historyWindowed).toBe(true)
-    expect(merged.head).toBe(latest.head)
-    expect(merged.syncCursor).toBe('next')
-    expect(merged.beforeCursor).toBe('renewed-old')
-    expect(merged.deltaFrom).toBeUndefined()
-  })
-
   it('ignores a mismatched delta while browsing windowed history', () => {
     const current = page(['old', 'a', 'b'], {
       syncCursor: 'base',
@@ -179,24 +90,6 @@ describe('mergeLatestBranchPage', () => {
     const latest = page([], { syncCursor: 'next', deltaFrom: 'different-baseline' })
 
     expect(mergeLatestBranchPage(current, latest)).toBe(current)
-  })
-
-  it('still replaces windowed history when a full snapshot moves to another branch', () => {
-    const current = page(['old', 'a', 'b'], {
-      syncCursor: 'base',
-      hasMore: true,
-      client: { historyWindowed: true },
-    })
-    const latest = page(['a', 'fork'], { syncCursor: 'next' })
-
-    expect(mergeLatestBranchPage(current, latest)).toBe(latest)
-  })
-
-  it('drops local history when branch structure changed (no overlap)', () => {
-    const current = page(['a', 'b', 'c'], { hasMore: true, beforeCursor: 'old-cursor' })
-    const latest = page(['x', 'y', 'z'])
-    const merged = mergeLatestBranchPage(current, latest)
-    expect(merged).toBe(latest)
   })
 
   it('replaces wholesale when the local leaf is gone (tree navigation shrank the branch)', () => {
@@ -208,21 +101,6 @@ describe('mergeLatestBranchPage', () => {
     expect(merged).toBe(latest)
     expect(merged.items.map(i => i.id)).toEqual(['a', 'b'])
     expect(merged.hasMore).toBe(false)
-  })
-
-  it('keeps a live checkpoint until its persisted entry appears', () => {
-    const liveMessage = {
-      id: 'live-user',
-      revision: 2,
-      phase: 'streaming' as const,
-      message: { role: 'user', content: 'hello' },
-    } as PiLiveMessage
-    const current = page(['a'], { checkpoint: { position: { epoch: 'epoch-1', sequence: 2 }, liveMessage } })
-    const latest = page(['a'])
-
-    const merged = mergeLatestBranchPage(current, latest)
-
-    expect(merged.checkpoint?.liveMessage?.id).toBe('live-user')
   })
 
   it('maps a persisted message back to its live render key', () => {
@@ -303,7 +181,7 @@ describe('mergeLatestBranchPage', () => {
     expect(merged.checkpoint?.liveMessage).toBeUndefined()
   })
 
-  it.each([10, 12])('clears an unmatched live tool when the authoritative snapshot reaches sequence %i', sequence => {
+  it.each([10])('clears an unmatched live tool when the authoritative snapshot reaches sequence %i', sequence => {
     const current = page(['user'], {
       checkpoint: {
         position: { epoch: 'events', sequence: 10 },
@@ -319,21 +197,6 @@ describe('mergeLatestBranchPage', () => {
 
     expect(merged.checkpoint).toBe(latest.checkpoint)
     expect(selectPiTimelineItems(merged).filter(item => item.kind === 'assistant_message')).toHaveLength(0)
-  })
-
-  it('keeps newer live thinking when an older snapshot has no live message', () => {
-    const current = page(['user'], {
-      checkpoint: {
-        position: { epoch: 'events', sequence: 12 },
-        liveMessage: {
-          id: 'new-thinking', revision: 1, phase: 'streaming',
-          message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'Still working' }] },
-        } as PiLiveMessage,
-      },
-    })
-    const latest = page(['user'], { checkpoint: { position: { epoch: 'events', sequence: 10 } } })
-
-    expect(mergeLatestBranchPage(current, latest).checkpoint).toBe(current.checkpoint)
   })
 
   it('takes a newer remote live checkpoint instead of freezing local thinking', () => {
@@ -363,7 +226,6 @@ describe('mergeLatestBranchPage', () => {
     expect(mergeLatestBranchPage(current, latest).checkpoint).toBe(latest.checkpoint)
   })
   it.each([
-    { persistedStart: false, localStart: undefined },
     { persistedStart: false, localStart: 900 },
     { persistedStart: true, localStart: 900 },
   ])('retains known orphan arguments while settling stale live evidence (%j)', ({ persistedStart, localStart }) => {

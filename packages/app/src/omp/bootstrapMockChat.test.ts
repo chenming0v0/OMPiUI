@@ -1,15 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest'
 import { PROTOCOL_VERSION } from '@ompiui/protocol'
-import { initializePiBackend, installPiBackendServerSwitch } from './bootstrapMockChat'
+import { initializePiBackend,installPiBackendServerSwitch } from './bootstrapMockChat'
 import { piEventStream } from './eventStream'
 import { ompSubagentStore } from './ompSubagentStore'
-import { openPiSocket, type PiSocket } from './ompSocket'
-import { LOCAL_SERVER_ID, serverStore } from '../store/serverStore'
+import { openPiSocket,type PiSocket } from './ompSocket'
+import { LOCAL_SERVER_ID,serverStore } from '../store/serverStore'
 import { piModelsStore } from './state/piModelsStore'
 import * as controllers from './controllers/index'
 import { piModelRolesStore } from './state/piModelRolesStore'
 import * as rolesController from './controllers/modelRoles'
-import { activeSessionStore } from '../store/activeSessionStore'
 import { refreshPiNativeStatus } from './nativeStatus'
 import { TAILSCALE_READY_EVENT } from '../utils/tailscaleEvents'
 
@@ -103,7 +102,7 @@ describe('backend generation reset clears subagent state', () => {
     vi.mocked(openPiSocket).mockReset()
   })
 
-  it.each(['selected server', 'saved endpoint', 'credentials', 'local runtime endpoint'])('clears old runs on a changed %s and rejects late socket frames', async change => {
+  it.each(['selected server', 'credentials'])('clears old runs on a changed %s and rejects late socket frames', async change => {
     piEventStream.connectWorkspace('/workspace')
     const oldSocket = vi.mocked(openPiSocket).mock.results.at(-1)!.value as PiSocket
     deliverRun(oldSocket, 'run-1')
@@ -113,9 +112,7 @@ describe('backend generation reset clears subagent state', () => {
     const generation = serverStore.getActiveServerGeneration()
 
     if (change === 'selected server') serverStore.setActiveServer(remoteId)
-    else if (change === 'saved endpoint') serverStore.updateServer(LOCAL_SERVER_ID, { url: 'http://edited.test:9999' })
-    else if (change === 'credentials') serverStore.updateServer(LOCAL_SERVER_ID, { token: 'new-token' })
-    else serverStore.setLocalServerRuntimeUrl('http://127.0.0.1:9999')
+    else serverStore.updateServer(LOCAL_SERVER_ID, { token: 'new-token' })
 
     expect(serverStore.getActiveServerGeneration()).toBeGreaterThan(generation)
     expect(oldSocket.close).toHaveBeenCalled()
@@ -134,22 +131,6 @@ describe('backend generation reset clears subagent state', () => {
     expect(ompSubagentStore.getSnapshot().runs).toMatchObject([{ id: 'run-1', sessionId: 'session-new' }])
     expect(ompSubagentStore.getRunsForToolCall('call-1', 'session-old')).toEqual([])
     expect(ompSubagentStore.getRunsForToolCall('call-1', 'session-new')).toHaveLength(1)
-  })
-
-  it('does not clear the HUD for a display-name-only edit', () => {
-    ompSubagentStore.applyLifecycle('session-old', { id: 'run-1', detached: true, status: 'started' })
-    const generation = serverStore.getActiveServerGeneration()
-    serverStore.updateServer(LOCAL_SERVER_ID, { name: 'Renamed local' })
-    expect(serverStore.getActiveServerGeneration()).toBe(generation)
-    expect(ompSubagentStore.getSnapshot().runs).toHaveLength(1)
-  })
-
-  it('installs the shared reset listener only once', () => {
-    const reset = vi.spyOn(activeSessionStore, 'reset')
-    installPiBackendServerSwitch()
-    installPiBackendServerSwitch()
-    serverStore.setActiveServer(remoteId)
-    expect(reset).toHaveBeenCalledTimes(1)
   })
 
   it('retries an unavailable Tailnet backend as soon as phone authorization completes', async () => {

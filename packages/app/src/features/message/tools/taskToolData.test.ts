@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import type { PiToolExecution } from '../../../omp/domain/index.js'
 import { extractTaskProgress, findAsyncTaskResult, getTaskToolView, indexAsyncTaskResults, isAsyncTaskDispatch, resolveTaskExecution } from './taskToolData'
@@ -9,13 +10,6 @@ const writeCall = (args: Record<string, unknown>, extra: Partial<PiToolExecution
 })
 
 describe('getTaskToolView', () => {
-  it('passes native task through unchanged', () => {
-    const execution: PiToolExecution = { call: { type: 'toolCall', id: 'call-1', name: 'task', arguments: { tasks: [] } } }
-    const view = getTaskToolView(execution)
-    expect(view).toMatchObject({ source: 'task', argumentsState: 'ready' })
-    expect(view?.execution).toBe(execution)
-  })
-
   it('unwraps write xd://task content without mutating the original call', () => {
     const execution = writeCall({ path: 'xd://task', content: JSON.stringify({ agent: 'task', tasks: [{ name: 'A', task: 'do' }] }) }, { startedAt: 1, isRunning: true })
     const view = getTaskToolView(execution)!

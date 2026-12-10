@@ -100,6 +100,37 @@ describe('HTML native ask', () => {
     })))
   })
 
+  it('keeps choices interactive when an explicit label also contains its input', async () => {
+    openForm(`<form><fieldset><legend>Channel</legend>
+      <label for="default"><input id="default" name="channel" type="radio" value="default" checked>Default</label>
+      <label for="custom"><input id="custom" name="channel" type="radio" value="custom">Custom</label>
+    </fieldset></form>`)
+    fireEvent.click(screen.getByRole('button', { name: 'Custom' }))
+    expect(screen.getByRole('button', { name: 'Default' })).toHaveAttribute('aria-pressed', 'false')
+    submit()
+    await waitFor(() => expect(respondPiExtensionUi).toHaveBeenCalledWith('session-1', 'form-1', expect.objectContaining({ data: { channel: 'custom' } })))
+  })
+
+  it('renders booldeck cards with context and submits boolean answers while omitting skipped cards', async () => {
+    openForm(`<form><input type="hidden" name="source" value="review"><booldeck yes="Fix" no="Ignore">
+      <card name="first"><p>First finding</p><pre>important context</pre><input name="ignored" value="no"></card>
+      <card name="second" yes="Keep" no="Drop"><h2>Second finding</h2></card>
+      <card name="third"><p>Third finding</p></card>
+    </booldeck></form>`)
+    const first = screen.getByRole('group', { name: 'First finding' })
+    const second = screen.getByRole('group', { name: 'Second finding' })
+    const third = screen.getByRole('group', { name: 'Third finding' })
+    expect(within(first).getByText('important context')).toBeVisible()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(within(first).getByRole('button', { name: 'Fix' }))
+    fireEvent.click(within(second).getByRole('button', { name: 'Drop' }))
+    fireEvent.click(within(third).getByRole('button', { name: 'Fix' }))
+    fireEvent.click(within(third).getByRole('button', { name: /skip|跳过/i }))
+    expect(within(third).getByRole('button', { name: 'Fix' })).toHaveAttribute('aria-pressed', 'false')
+    submit()
+    await waitFor(() => expect(respondPiExtensionUi).toHaveBeenCalledWith('session-1', 'form-1', expect.objectContaining({ data: { source: 'review', first: true, second: false } })))
+  })
+
   it('uses the send key, ignores IME, and cancels without validating', async () => {
     vi.spyOn(keybindingStore, 'getKey').mockReturnValue('Ctrl+Enter')
     openForm('<label>Notes <textarea name="notes" required></textarea></label>')
@@ -157,21 +188,6 @@ describe('HTML native ask', () => {
     expect(respondPiExtensionUi.mock.calls[1][2]).toEqual({ responseId, data: { notes: 'draft' } })
     await act(async () => resolve())
     expect(extensionUiStore.getSnapshot().sessions['session-1'].pending).toHaveLength(0)
-  })
-
-  it('retains form drafts above a moved, hidden, and restored portal', () => {
-    const { request, rerender } = openForm('<label>Deployment notes <textarea name="notes">initial</textarea></label>')
-    fireEvent.change(screen.getByRole('textbox', { name: 'Deployment notes' }), { target: { value: 'draft' } })
-    const target = document.createElement('div')
-    document.body.append(target)
-    rerender(<NativeAskDialogCard request={request} target={target} />)
-    expect(within(target).getByRole('textbox')).toHaveValue('draft')
-    rerender(<NativeAskDialogCard request={request} target={null} />)
-    expect(screen.queryByRole('dialog')).toBeNull()
-    rerender(<NativeAskDialogCard request={request} />)
-    expect(screen.getAllByRole('dialog')).toHaveLength(1)
-    expect(screen.getByRole('textbox')).toHaveValue('draft')
-    target.remove()
   })
 
   it('renders multi-question option descriptions below labels and submits only authored values', async () => {

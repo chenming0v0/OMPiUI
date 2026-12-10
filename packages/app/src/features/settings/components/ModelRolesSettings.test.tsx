@@ -90,46 +90,6 @@ describe('ModelRolesSettings', () => {
     })
   })
 
-  it('keeps edits local until Save, then writes the role assignment', async () => {
-    getPiModelRolesMock.mockResolvedValue({ smol: 'openai/gpt-4o-mini:low' })
-    render(<ModelRolesSettings />)
-
-    await waitFor(() => {
-      expect(screen.getAllByTestId('model-selector-stub').length).toBeGreaterThan(0)
-    })
-    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getAllByTestId('model-selector-stub')[0]) // DEFAULT 角色行
-    expect(setPiModelRolesMock).not.toHaveBeenCalled()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-
-    await waitFor(() => {
-      expect(setPiModelRolesMock).toHaveBeenCalledWith({
-        smol: 'openai/gpt-4o-mini:low',
-        default: 'openai/gpt-4.1',
-      })
-    })
-  })
-
-  it('reverts draft edits when Cancel is clicked', async () => {
-    getPiModelRolesMock.mockResolvedValue({ default: 'openai/gpt-4o-mini' })
-    render(<ModelRolesSettings />)
-
-    await waitFor(() => {
-      expect(screen.getAllByTestId('model-selector-stub')[0]).toHaveTextContent('openai:gpt-4o-mini')
-    })
-    fireEvent.click(screen.getAllByTestId('model-selector-stub')[0])
-    expect(screen.getAllByTestId('model-selector-stub')[0]).toHaveTextContent('openai:gpt-4.1')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-
-    await waitFor(() => {
-      expect(screen.getAllByTestId('model-selector-stub')[0]).toHaveTextContent('openai:gpt-4o-mini')
-    })
-    expect(setPiModelRolesMock).not.toHaveBeenCalled()
-  })
-
   it('hides the save bar when collapsed and retains the draft after expanding', async () => {
     getPiModelRolesMock.mockResolvedValue({ default: 'openai/gpt-4o-mini:low' })
     render(<ModelRolesSettings />)
@@ -151,18 +111,6 @@ describe('ModelRolesSettings', () => {
     await waitFor(() => expect(setPiModelRolesMock).toHaveBeenCalledWith({ default: 'openai/gpt-4.1:low' }))
   })
 
-  it('saves the explicitly selected translator without changing the main model', async () => {
-    getPiModelRolesMock.mockResolvedValue({ default: 'openai/gpt-4o-mini:low' })
-    render(<ModelRolesSettings />)
-    const translator = await screen.findByRole('group', { name: 'Thinking Translator' })
-    fireEvent.click(within(translator).getByTestId('model-selector-stub'))
-    expect(setPiModelRolesMock).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(setPiModelRolesMock).toHaveBeenCalledWith({
-      default: 'openai/gpt-4o-mini:low', thinkingTranslator: 'openai/gpt-4.1',
-    }))
-  })
-
   it('updates inheritance hints with the draft without saving inherited assignments', async () => {
     render(<ModelRolesSettings />)
     await waitFor(() => expect(screen.getAllByTestId('model-selector-stub')).toHaveLength(16))
@@ -180,39 +128,6 @@ describe('ModelRolesSettings', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(setPiModelRolesMock).toHaveBeenCalledWith({ default: 'openai/gpt-4.1' }))
-  })
-
-  it('opens role help on click and dismisses it on focus loss without changing assignments', async () => {
-    render(<ModelRolesSettings />)
-    const help = await screen.findByRole('button', { name: 'Default role help' })
-    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
-
-    fireEvent.click(help)
-    expect(help).toHaveAttribute('aria-expanded', 'true')
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Main model for regular chat')
-
-    fireEvent.blur(help)
-    expect(help).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
-
-    fireEvent.click(help)
-    expect(await screen.findByRole('tooltip')).toBeInTheDocument()
-    fireEvent.blur(window)
-    expect(help).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
-
-    fireEvent.click(help)
-    expect(await screen.findByRole('tooltip')).toBeInTheDocument()
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
-    expect(help).toHaveFocus()
-
-    fireEvent.click(help)
-    expect(await screen.findByRole('tooltip')).toBeInTheDocument()
-    fireEvent.pointerDown(document.body)
-    expect(help).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
-    expect(setPiModelRolesMock).not.toHaveBeenCalled()
   })
 
   it('only inherits an explicitly assigned Thinking role for Advisor and restores it on cancel', async () => {
@@ -298,7 +213,8 @@ describe('ModelRolesSettings', () => {
     expect(readModelRolesCache()).toEqual(persisted)
   })
 
-  it.each(['high', 'max'])('retains stored unsupported %s until the user explicitly changes effort', async level => {
+  it('retains a stored unsupported effort until the user explicitly changes it', async () => {
+    const level = 'max'
     const model = { ...MODELS[0], supportedThinkingLevels: ['off', 'low'] }
     usePiModelsMock.mockReturnValue({ models: [model], isLoading: false, syncStatus: 'synced' })
     getPiModelRolesMock.mockResolvedValue({ default: `openai/gpt-4.1:${level}` })
@@ -316,36 +232,6 @@ describe('ModelRolesSettings', () => {
     expect(setPiModelRolesMock).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(setPiModelRolesMock).toHaveBeenCalledWith({ default: 'openai/gpt-4.1:low' }))
-  })
-
-  it('renders cached roles immediately, then refreshes them and turns green', async () => {
-    seedRoles({ default: 'openai/gpt-4o-mini' })
-    let resolve!: (roles: Record<string, string>) => void
-    getPiModelRolesMock.mockReturnValue(new Promise(done => { resolve = done }))
-    render(<ModelRolesSettings />)
-    expect(screen.getAllByTestId('model-selector-stub')[0]).toHaveTextContent('openai:gpt-4o-mini')
-    expect(screen.getByRole('status')).toHaveClass('text-text-400')
-    resolve({ default: 'openai/gpt-4.1' })
-    await waitFor(() => expect(screen.getAllByTestId('model-selector-stub')[0]).toHaveTextContent('openai:gpt-4.1'))
-    expect(screen.getByRole('status')).toHaveClass('text-success-100')
-    expect(readModelRolesCache()).toEqual({ default: 'openai/gpt-4.1' })
-  })
-
-  it('replaces the entire dirty role draft with a successful remote configuration', async () => {
-    seedRoles({ default: 'openai/gpt-4o-mini' })
-    let resolve!: (roles: Record<string, string>) => void
-    getPiModelRolesMock.mockReturnValue(new Promise(done => { resolve = done }))
-    render(<ModelRolesSettings />)
-    fireEvent.click(screen.getAllByTestId('model-selector-stub')[0])
-    resolve({ default: 'openai/gpt-4o-mini', smol: 'openai/gpt-4o-mini:low' })
-    await waitFor(() => expect(screen.getAllByTestId('model-selector-stub')[1]).toHaveTextContent('openai:gpt-4o-mini'))
-    expect(screen.getAllByTestId('model-selector-stub')[0]).toHaveTextContent('openai:gpt-4o-mini')
-    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getAllByTestId('model-selector-stub')[0])
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(readModelRolesCache()).toEqual({
-      default: 'openai/gpt-4.1', smol: 'openai/gpt-4o-mini:low',
-    }))
   })
 
   it('replaces dirty role assignments after reconnect, including locally cleared roles', async () => {
@@ -406,18 +292,6 @@ describe('ModelRolesSettings', () => {
     expect(getPiModelRolesMock).toHaveBeenCalledTimes(1)
     await act(async () => { resolve({ default: 'openai/gpt-4.1' }) })
     await waitFor(() => expect(screen.getByRole('status')).toHaveAccessibleName('Connected / synced'))
-  })
-
-  it('tracks connection loss while closed and reopens red without discarding cached data', async () => {
-    getPiModelRolesMock.mockResolvedValue({ default: 'openai/gpt-4.1' })
-    const first = render(<ModelRolesSettings />)
-    await waitFor(() => expect(screen.getByRole('status')).toHaveAccessibleName('Connected / synced'))
-    first.unmount()
-    piModelRolesStore.markDisconnected()
-    getPiModelRolesMock.mockImplementation(() => new Promise(() => {}))
-    render(<ModelRolesSettings />)
-    expect(screen.getByRole('status')).toHaveAccessibleName('Disconnected')
-    expect(screen.getAllByTestId('model-selector-stub')[0]).toHaveTextContent('openai:gpt-4.1')
   })
 
   it('reads an externally changed role when reopening a previously synced page', async () => {

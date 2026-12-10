@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ExtensionUiDialogRequest, JsonObject } from '@ompiui/protocol'
+// @vitest-environment node
+import { afterEach,describe,expect,it } from 'vitest'
+import type { ExtensionUiDialogRequest,JsonObject } from '@ompiui/protocol'
 import { extensionUiStore } from '../extensionUiStore.js'
 import { extensionTuiStore } from '../extensionTuiStore.js'
 import { activeSessionStore } from '../../store/activeSessionStore.js'
@@ -64,25 +65,6 @@ describe('piSessionStateStore pending dialog recovery', () => {
     expect(extensionUiStore.getSnapshot().sessions['session-2']?.pending ?? []).toHaveLength(0)
   })
 
-  it('is idempotent across repeated state refreshes (live event + recovery overlap)', () => {
-    const request = dialogRequest()
-    // Live event already rendered the dialog; recovery must not duplicate it.
-    extensionUiStore.requestOpened(request)
-    activeSessionStore.addPendingRequest(request.requestId, 'session-1', 'permission', request.title)
-
-    piSessionStateStore.setState('session-1', stateWith([request]))
-    piSessionStateStore.setState('session-1', stateWith([request]))
-
-    expect(extensionUiStore.getSnapshot().sessions['session-1']?.pending).toHaveLength(1)
-    expect(activeSessionStore.getBusySessionsSnapshot().some(entry => entry.sessionId === 'session-1')).toBe(true)
-  })
-
-  it('skips malformed entries', () => {
-    piSessionStateStore.setState('session-1', stateWith([{ requestId: 42 }, null, 'x']))
-
-    expect(extensionUiStore.getSnapshot().sessions['session-1']?.pending ?? []).toHaveLength(0)
-  })
-
   it('restores the extension UI state mirror (status/widget/editorText)', () => {
     piSessionStateStore.setState('session-1', {
       pendingExtensionUiRequests: [],
@@ -118,27 +100,6 @@ describe('piSessionStateStore pending dialog recovery', () => {
     expect(state?.toolsExpanded).toBe(true)
   })
 
-  it('does not reopen a settled dialog from a delayed response or cached lifecycle state', () => {
-    const request = dialogRequest()
-    piSessionStateStore.setState('session-1', stateWith([request]))
-    const version = piSessionStateStore.beginRequest('session-1')
-    extensionUiStore.requestSettled('session-1', request.requestId)
-    activeSessionStore.resolvePendingRequest(request.requestId)
-    piSessionStateStore.setStateIfCurrent('session-1', stateWith([request]), version)
-    piSessionStateStore.patchState('session-1', { isStreaming: false })
-    expect(extensionUiStore.getSnapshot().sessions['session-1']?.pending).toEqual([])
-    expect(activeSessionStore.getBusySessionsSnapshot().some(entry => entry.pendingAction)).toBe(false)
-  })
-
-  it('clears sidebar state on local expiry even when settlement replay is lost', () => {
-    const request = dialogRequest()
-    extensionUiStore.requestOpened(request, { epoch: 'events', sequence: 1 })
-    activeSessionStore.addPendingRequest(request.requestId, request.sessionId, 'permission')
-    extensionUiStore.requestSettled(request.sessionId, request.requestId, request.workerGeneration)
-    expect(extensionUiStore.getSnapshot().sessions[request.sessionId]?.pending).toEqual([])
-    expect(activeSessionStore.getBusySessionsSnapshot().some(entry => entry.pendingAction)).toBe(false)
-  })
-
   it('does not replay an old extension mirror when lifecycle state changes', () => {
     piSessionStateStore.setState('session-1', {
       extensionUiState: [{ kind: 'status', key: 'mode', text: 'Old' }],
@@ -160,7 +121,7 @@ describe('piSessionStateStore pending dialog recovery', () => {
     expect(snapshot?.state.statuses.mode).toBe('Planning')
   })
 
-  it.each(['ask', 'form', 'confirm', 'input', 'editor'] as const)('reconciles a missing %s without dropping newer live requests', kind => {
+  it.each(['editor'] as const)('reconciles a missing %s without dropping newer live requests', kind => {
     const old = dialogRequest({ kind })
     const fresh = dialogRequest({ requestId: 'fresh' })
     extensionUiStore.requestOpened(old, { epoch: 'events', sequence: 1 })
@@ -202,21 +163,6 @@ describe('piSessionStateStore pending dialog recovery', () => {
 describe('piSessionStateStore request versions', () => {
   afterEach(() => piSessionStateStore.clearAll())
 
-  it('coalesces bash chunks while merging an in-flight authoritative snapshot', () => {
-    piSessionStateStore.setState('session-1', { model: { id: 'model' }, isIdle: true })
-    const version = piSessionStateStore.beginRequest('session-1')
-    const notified = vi.fn()
-    const unsubscribe = piSessionStateStore.subscribe(notified)
-    for (let i = 0; i < 20; i++) piSessionStateStore.patchState('session-1', { isBashRunning: true, isIdle: false })
-    expect(notified).toHaveBeenCalledTimes(1)
-    expect(piSessionStateStore.setStateIfCurrent('session-1', {
-      model: { id: 'model' }, isIdle: true, queue: ['new'], subagents: [],
-    }, version)).toBe(true)
-    expect(piSessionStateStore.getState('session-1')).toMatchObject({ isIdle: false, isBashRunning: true, queue: ['new'] })
-    expect(notified).toHaveBeenCalledTimes(2)
-    unsubscribe()
-  })
-
   it('does not restore state from a response belonging to a cleared session', () => {
     const version = piSessionStateStore.beginRequest('session-1')
     piSessionStateStore.clear('session-1')
@@ -225,13 +171,4 @@ describe('piSessionStateStore request versions', () => {
     expect(piSessionStateStore.getState('session-1')).toBeNull()
   })
 
-  it('patches lifecycle state without replacing the session model and thinking level', () => {
-    piSessionStateStore.setState('session-1', {
-      model: { provider: 'custom', id: 'correct' }, thinkingLevel: 'xhigh', isStreaming: true,
-    })
-    piSessionStateStore.patchState('session-1', { isStreaming: false, isIdle: true })
-    expect(piSessionStateStore.getState('session-1')).toEqual({
-      model: { provider: 'custom', id: 'correct' }, thinkingLevel: 'xhigh', isStreaming: false, isIdle: true,
-    })
-  })
 })

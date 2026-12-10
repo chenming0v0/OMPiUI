@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import type { PiAssistantMessageItem, PiCustomMessageItem } from '../../../omp/domain/index.js'
 import { buildVisibleTimelineEntries } from '../../chat/chatAreaVisibility'

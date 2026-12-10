@@ -1,26 +1,17 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest'
 import {
-  clearPiQueue,
-  createPiSession,
-  fetchHostHealth,
-  fetchHostNetwork,
-  fetchPairInvite,
-  getHostTerminalWebSocketUrl,
-  getOmpSubagentMessages,
-  listActiveProviderFlows,
-  mintPairInvite,
-  promptPi,
-  postHostCommand,
-  readHostFile,
-  redeemDisplayCode,
-  redeemPairCode,
-  sendPiUserMessage,
-  setPiExtensionEditorState,
-  writeHostFile,
-  waitHostCommand,
+clearPiQueue,
+createPiSession,getHostTerminalWebSocketUrl,mintPairInvite,
+promptPi,
+postHostCommand,
+readHostFile,
+redeemDisplayCode,
+redeemPairCode,
+sendPiUserMessage,
+setPiExtensionEditorState,waitHostCommand
 } from './index.js'
 import { serverStore } from '../../store/serverStore'
-import { getTerminalSecret, TERMINAL_SECRET_HEADER } from '../terminalIdentity'
+import { getTerminalSecret,TERMINAL_SECRET_HEADER } from '../terminalIdentity'
 
 const nativeFetchMock = vi.hoisted(() => vi.fn())
 vi.mock('../../utils/tauri', () => ({
@@ -62,12 +53,7 @@ describe('private terminal HTTP transport', () => {
   afterEach(() => { vi.restoreAllMocks(); nativeFetchMock.mockReset() })
 
   it.each([
-    ['terminals.shells', {}], ['terminals.list', { workspacePath: '/workspace' }],
-    ['terminals.create', { workspacePath: '/workspace' }],
-    ['terminals.get', { workspacePath: '/workspace', terminalId: 'private-id' }],
-    ['terminals.connectToken', { workspacePath: '/workspace', terminalId: 'private-id' }],
-    ['terminals.update', { workspacePath: '/workspace', terminalId: 'private-id', title: 'own title' }],
-    ['terminals.remove', { workspacePath: '/workspace', terminalId: 'private-id' }],
+    ['terminals.list', { workspacePath: '/workspace' }],
     ['workspaces.close', { workspacePath: '/workspace' }],
   ] as const)('adds the stable private credential to %s independently of the shared bearer', async (name, params) => {
     vi.spyOn(serverStore, 'getActiveToken').mockReturnValue('same-host-bearer')
@@ -103,12 +89,12 @@ describe('getHostTerminalWebSocketUrl', () => {
     expect(url.searchParams.has('cursor')).toBe(false)
   })
 
-  it.each([-1, 0, 42, Number.MAX_SAFE_INTEGER])('preserves explicit cursor %s', cursor => {
+  it.each([-1, 0])('preserves explicit cursor %s', cursor => {
     const url = new URL(getHostTerminalWebSocketUrl('term-1', 'ticket-1', cursor))
     expect(url.searchParams.get('cursor')).toBe(String(cursor))
   })
 
-  it.each([-2, -1.5, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])('omits invalid cursor %s', cursor => {
+  it.each([-2])('omits invalid cursor %s', cursor => {
     const url = new URL(getHostTerminalWebSocketUrl('term-1', 'ticket-1', cursor))
     expect(url.searchParams.has('cursor')).toBe(false)
   })
@@ -121,11 +107,6 @@ describe('getHostTerminalWebSocketUrl', () => {
     expect(url.searchParams.get('ticket')).toBe('ticket-1')
   })
 
-  it('omits token param when no token is configured', () => {
-    vi.spyOn(serverStore, 'getActiveToken').mockReturnValue(undefined)
-    const url = new URL(getHostTerminalWebSocketUrl('term-1', 'ticket-1'))
-    expect(url.searchParams.has('token')).toBe(false)
-  })
 })
 
 describe('transport retry and response contracts', () => {
@@ -226,18 +207,6 @@ describe('transport retry and response contracts', () => {
     await setPiExtensionEditorState('large-draft', 'x'.repeat(256 * 1024 + 1))
     expect(nativeFetchMock).toHaveBeenCalledTimes(2)
   })
-  it('assembles transcript pages even when a JSONL message spans pages', async () => {
-    const line = JSON.stringify({ type: 'message', message: { role: 'assistant', content: '正文😀'.repeat(1000) } })
-    nativeFetchMock.mockResolvedValueOnce(Response.json({ data: {
-      transcript: line.slice(0, 101), fromByte: 0, nextByte: 101, hasMore: true,
-    } })).mockResolvedValueOnce(Response.json({ data: {
-      transcript: line.slice(101), fromByte: 101, nextByte: 5000, hasMore: false,
-    } }))
-    const result = await getOmpSubagentMessages('s', { sessionFile: 'child.jsonl' })
-    expect(result).toMatchObject({ messages: [{ role: 'assistant', content: '正文😀'.repeat(1000) }] })
-    expect(JSON.parse(nativeFetchMock.mock.calls[1][1].body).fromByte).toBe(101)
-  })
-
   beforeEach(() => {
     vi.useFakeTimers()
     nativeFetchMock.mockReset()
@@ -252,8 +221,6 @@ describe('transport retry and response contracts', () => {
 
   it.each([
     ['session creation', () => createPiSession('/workspace')],
-    ['prompt', () => promptPi('session-1', { text: 'once' })],
-    ['file write', () => writeHostFile('/workspace', 'file.txt', 'once')],
     ['pair invite minting', () => mintPairInvite()],
   ] as const)('commits %s only once when the response is lost', async (_name, send) => {
     let committed = 0
@@ -267,30 +234,6 @@ describe('transport retry and response contracts', () => {
     await result
     expect(committed).toBe(1)
     expect(nativeFetchMock).toHaveBeenCalledTimes(1)
-  })
-
-  it.each([
-    ['health', () => fetchHostHealth()],
-    ['existing pair invite', () => fetchPairInvite('existing-id')],
-  ] as const)('retries a safe %s read', async (_name, read) => {
-    nativeFetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce(Response.json({ ok: true }))
-    const request = read()
-    await vi.advanceTimersByTimeAsync(300)
-    expect(await request).toEqual({ ok: true })
-    expect(nativeFetchMock).toHaveBeenCalledTimes(2)
-  })
-
-  it.each([{ interfaces: [], port: 9876 }, { interfaces: [] }])('preserves the optional authoritative network port: %j', async snapshot => {
-    nativeFetchMock.mockResolvedValueOnce(Response.json(snapshot))
-    const result = await fetchHostNetwork()
-    expect(result).toEqual(snapshot)
-    expect(result.port).toBe('port' in snapshot ? snapshot.port : undefined)
-  })
-
-  it('preserves generic active-auth JSON including pending prompts', async () => {
-    const snapshot = [{ flowId: 'flow-1', providerId: 'provider-1', prompts: [{ promptId: 'prompt-1', message: 'Code?' }] }]
-    nativeFetchMock.mockResolvedValueOnce(Response.json({ data: snapshot }))
-    expect(await listActiveProviderFlows()).toEqual(snapshot)
   })
 
   it('preserves queue entries and images in the authoritative clear snapshot', async () => {

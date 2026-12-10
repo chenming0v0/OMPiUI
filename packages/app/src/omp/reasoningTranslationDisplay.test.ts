@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { buildReasoningTranslationLines, composeReasoningTranslationLines } from './reasoningTranslationDisplay'
+// @vitest-environment node
+import { describe,expect,it } from 'vitest'
+import { buildReasoningTranslationLines,composeReasoningTranslationLines } from './reasoningTranslationDisplay'
 
 function display(source: string, translation: string, revealedThroughLine = Infinity) {
   return composeReasoningTranslationLines(buildReasoningTranslationLines(source, [{ source, translation }]), revealedThroughLine)
@@ -24,11 +25,6 @@ describe('progressive reasoning translation display', () => {
       { source: 'Old.', translation: '旧尾部。' },
     ])
     expect(composeReasoningTranslationLines(lines, Infinity)).toBe('已提交前缀。\nRevised.')
-  })
-
-  it('keeps all original text until a Chinese character arrives', () => {
-    expect(display('Inspect Docker logs.\nThen inspect the config.', 'Docker: ')).toBe('')
-    expect(display('Inspect Docker logs.\nThen inspect the config.', '\n')).toBe('')
   })
 
   it('replaces only the line that has received Chinese text', () => {

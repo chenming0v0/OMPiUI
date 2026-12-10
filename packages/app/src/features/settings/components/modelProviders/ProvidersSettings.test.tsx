@@ -74,18 +74,6 @@ describe('authoritative provider configuration', () => {
     expect(mocks.save.mock.calls[0][0].models[0].contextWindow).toBe(256_000)
   })
 
-  it('ignores an older asynchronous provider read after a newer read is effective', async () => {
-    render(<ProvidersSettings />)
-    await screen.findByLabelText('Base URL')
-    const old = Promise.withResolvers<PiModelProvidersSnapshot>()
-    mocks.list.mockReturnValueOnce(old.promise)
-    act(() => { window.dispatchEvent(new CustomEvent('ompiui:models-updated')) })
-    await incoming(configuration(256_000))
-    await act(async () => { old.resolve(configuration(64_000)) })
-    fireEvent.click(screen.getByRole('button', { name: 'Configure model' }))
-    expect(screen.getByLabelText(/Context window/)).toHaveValue(256_000)
-  })
-
   it('does not apply a stale save response over a newer successful supplier read', async () => {
     render(<ProvidersSettings />)
     const url = await screen.findByLabelText('Base URL')

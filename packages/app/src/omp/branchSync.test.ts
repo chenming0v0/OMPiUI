@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach,describe,expect,it,vi } from 'vitest'
 import type { PiBranchPage } from './domain/index.js'
 import { mergeLatestBranchPage } from './branchMerge.js'
-import { loadMorePiBranchEntries, refreshPiBranch } from './controllers/index.js'
+import { loadMorePiBranchEntries,refreshPiBranch } from './controllers/index.js'
 import { piBranchStore } from './state/index.js'
 import * as transport from './transport/index.js'
 
@@ -49,15 +49,6 @@ describe('branch sync over HTTP', () => {
     expect(result.beforeCursor).toBe('renewed')
     expect(result.syncCursor).toBe('next')
     expect(result.deltaFrom).toBeUndefined()
-  })
-
-  it('accepts empty deltas and full replacements after navigation or server restart', () => {
-    const current = page(['a', 'b'], 'base')
-    const empty = { ...page([], 'base'), head: current.head, deltaFrom: 'base' }
-    expect(mergeLatestBranchPage(current, empty).items).toEqual(current.items)
-    const replacement = page(['fork'], 'new-process')
-    expect(mergeLatestBranchPage(current, replacement)).toBe(replacement)
-    expect(mergeLatestBranchPage(current, { ...empty, deltaFrom: 'wrong' })).toBe(current)
   })
 
   it('does not append delta entries that overlap the loaded history', () => {

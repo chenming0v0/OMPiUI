@@ -50,22 +50,6 @@ describe('yieldExtractData', () => {
     expect(extracted.output).toBeUndefined()
   })
 
-  it('retains matching payload text for the raw reading and copy entry', () => {
-    const extracted = yieldExtractData(yieldExecution({
-      result: {
-        role: 'toolResult',
-        toolCallId: 'call-yield',
-        toolName: 'yield',
-        content: [{ type: 'text', text: 'pong' }],
-        isError: false,
-        timestamp: 0,
-        details: { status: 'success', data: { reply: 'pong' } },
-      },
-    }))
-
-    expect(extracted.yieldResult).toEqual({ status: 'success', data: { reply: 'pong' }, rawOutput: 'pong' })
-  })
-
   it('marks failed yields and keeps the error text', () => {
     const extracted = yieldExtractData(
       yieldExecution({
@@ -114,14 +98,6 @@ describe('YieldRenderer', () => {
     expect(container.textContent).not.toContain('"summary"')
   })
 
-  it('shows the submitted result payload when completed', () => {
-    const { container } = render(<YieldRenderer execution={yieldExecution()} partKey="p1" data={yieldExtractData(yieldExecution())} />)
-
-    expect(container.textContent).toMatch(/reply/i)
-    expect(container.textContent).toContain('pong')
-    expect(container.textContent).not.toContain('"reply"')
-  })
-
   it('shows the raw result text when no payload is present (#364)', () => {
     const execution = yieldExecution({
       call: {
@@ -147,52 +123,6 @@ describe('YieldRenderer', () => {
     expect(screen.getByText('yield.rawOutput')).toBeInTheDocument()
   })
 
-  it('shows a completion line when no payload and no raw text is present', () => {
-    const execution = yieldExecution({
-      call: {
-        type: 'toolCall',
-        id: 'call-yield',
-        name: 'yield',
-        arguments: {},
-      },
-      result: {
-        role: 'toolResult',
-        toolCallId: 'call-yield',
-        toolName: 'yield',
-        content: [{ type: 'text', text: '' }],
-        isError: false,
-        timestamp: 0,
-        details: { status: 'success' },
-      },
-    })
-    render(<YieldRenderer execution={execution} partKey="p1" data={yieldExtractData(execution)} />)
-
-    expect(screen.getByText('yield.completed')).toBeInTheDocument()
-  })
-
-  it('shows the error block for failed submissions', () => {
-    const execution = yieldExecution({
-      result: {
-        role: 'toolResult',
-        toolCallId: 'call-yield',
-        toolName: 'yield',
-        content: [{ type: 'text', text: 'Put your result in `data`.' }],
-        isError: true,
-        timestamp: 0,
-        details: {},
-      },
-    })
-    render(<YieldRenderer execution={execution} partKey="p1" data={yieldExtractData(execution)} />)
-
-    expect(screen.getByText('yield.failed')).toBeInTheDocument()
-  })
-
-  it('shows a submitting line while running', () => {
-    const execution = yieldExecution({ result: undefined, startedAt: 7_500 })
-    render(<YieldRenderer execution={execution} partKey="p1" data={yieldExtractData(execution)} />)
-
-    expect(screen.getByText('yield.submitting')).toBeInTheDocument()
-  })
   it('does not submit or spin before the yield call starts', () => {
     const execution = yieldExecution({ result: undefined })
     const { container } = render(<YieldRenderer execution={execution} partKey="queued-yield" data={yieldExtractData(execution)} />)

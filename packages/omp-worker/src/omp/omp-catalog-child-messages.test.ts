@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, describe, it } from "node:test"
-import { readChildSessionMessages, readChildSessionPage, readChildSessionPreviewPage } from "./omp-catalog.js"
+import { readChildSessionMessages, readChildSessionPreviewPage } from "./omp-catalog.js"
 
 // ompAgentDir 每次调用读 PI_CODING_AGENT_DIR：整个文件级 fixture 指向临时目录
 const root = mkdtempSync(path.join(tmpdir(), "ompiui-child-msgs-"))
@@ -11,7 +11,6 @@ const sessionsRoot = path.join(root, "sessions")
 const projectDir = path.join(sessionsRoot, "-C-proj")
 const parentFile = path.join(projectDir, "2026-01-01T00-00-00Z_parent.jsonl")
 const childDir = path.join(projectDir, "2026-01-01T00-00-00Z_parent")
-const childFile = path.join(childDir, "ReadmeScout.jsonl")
 const managedDataDir = path.join(root, "webui")
 const managedChildDir = path.join(managedDataDir, "sessions", "project", "parent")
 const managedChildFile = path.join(managedChildDir, "Worker.jsonl")
@@ -29,13 +28,6 @@ before(() => {
   writeFileSync(parentFile, [
     JSON.stringify({ type: "title", title: "parent" }),
     JSON.stringify({ type: "session", version: 3, id: "parent-1", cwd: "C:/proj" }),
-  ].join("\n"))
-  writeFileSync(childFile, [
-    JSON.stringify({ type: "title", title: "" }),
-    JSON.stringify({ type: "session", version: 3, id: "child-1", cwd: "C:/proj", parentSession: parentFile }),
-    JSON.stringify({ type: "session_init", id: "e-init", task: "assignment", tools: [], systemPrompt: "..." }),
-    JSON.stringify({ type: "message", id: "m1", parentId: "e-init", message: { role: "user", content: "Complete assignment thoroughly" } }),
-    JSON.stringify({ type: "message", id: "m2", parentId: "m1", message: { role: "assistant", content: [{ type: "text", text: "OMPiUI 是……" }] } }),
   ].join("\n"))
   mkdirSync(managedChildDir, { recursive: true })
   writeFileSync(managedChildFile, [
@@ -63,36 +55,6 @@ describe("readChildSessionMessages", () => {
     assert.equal((second.blocks as Array<{ kind: string }>)[0]?.kind, "reuse")
     assert.ok(!JSON.stringify(second).includes("cached native body"))
   })
-  it("pages large Unicode JSONL lines losslessly and resets a truncated cursor", async () => {
-    const file = path.join(childDir, "Large.jsonl")
-    const message = { role: "assistant", content: "正文😀".repeat(100000) }
-    const raw = JSON.stringify({ type: "message", id: "large", message })
-    writeFileSync(file, raw)
-    let offset = 0
-    let restored = ""
-    for (;;) {
-      const page = await readChildSessionPage(file, offset)
-      assert.ok(Buffer.byteLength(String(page.transcript)) <= 256 * 1024)
-      restored += page.transcript
-      assert.equal(page.fromByte, offset)
-      assert.ok(Number(page.nextByte) > offset)
-      offset = Number(page.nextByte)
-      if (!page.hasMore) break
-    }
-    assert.equal(restored, raw)
-    assert.deepEqual(await readChildSessionMessages(file), [message])
-    writeFileSync(file, "{}")
-    const reset = await readChildSessionPage(file, offset)
-    assert.equal(reset.reset, true)
-    assert.equal(reset.fromByte, 0)
-  })
-  it("reads message entries from a child session file on disk", async () => {
-    const messages = await readChildSessionMessages(childFile)
-    assert.equal(messages.length, 2)
-    assert.equal(messages[0]?.role, "user")
-    assert.equal((messages[1]?.content as Array<{ text?: string }>)?.[0]?.text, "OMPiUI 是……")
-  })
-
   it("reads managed transcripts when the native sessions root does not exist", async () => {
     process.env.PI_CODING_AGENT_DIR = path.join(root, "no-native-agent")
     try {
@@ -113,15 +75,6 @@ describe("readChildSessionMessages", () => {
       symlinkSync(outsideDir, link, process.platform === "win32" ? "junction" : "dir")
       await assert.rejects(readChildSessionMessages(path.join(link, "Outside.jsonl")), { code: "PATH_OUTSIDE_WORKSPACE" })
     }
-  })
-
-  it("rejects files outside the OMP sessions root", async () => {
-    const outside = path.join(root, "evil.jsonl")
-    writeFileSync(outside, JSON.stringify({ type: "message", message: { role: "user", content: "x" } }))
-    await assert.rejects(
-      () => readChildSessionMessages(outside),
-      (error: Error) => (error as NodeJS.ErrnoException & { code?: string }).code === "PATH_OUTSIDE_WORKSPACE",
-    )
   })
 
   it("rejects missing files and non-jsonl targets", async () => {

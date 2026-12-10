@@ -34,7 +34,7 @@ export type ExtensionUiDialogResponse =
   | { responseId?: string; confirmed: boolean }
   | { responseId?: string; cancelled: true }
   | { responseId?: string; answers: NativeAskAnswer[] }
-  | { responseId?: string; data: Record<string, string | number | string[]> }
+  | { responseId?: string; data: Record<string, string | number | boolean | string[]> }
 
 export type ExtensionUiSettlementReason =
   | "submitted"

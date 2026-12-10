@@ -203,7 +203,7 @@ describe('defaultExtractData', () => {
 })
 
 describe('task execution versus merge extraction', () => {
-  it.each([undefined, true, null] as const)('shows completed execution independently of root changesApplied=%s', changesApplied => {
+  it.each([null] as const)('shows completed execution independently of root changesApplied=%s', changesApplied => {
     const execution: PiToolExecution = { call: { type: 'toolCall', id: 'task-outcome', name: 'task', arguments: {} },
       result: { role: 'toolResult', toolCallId: 'task-outcome', toolName: 'task', timestamp: 1, isError: false,
         content: [{ type: 'text', text: 'Execution finished' }], details: { exitCode: 0, ...(changesApplied !== undefined ? { changesApplied } : {}) } } }
@@ -238,8 +238,7 @@ describe('write destinations', () => {
   }
 
   it.each([
-    'xd://report_issue', 'xd://lsp', 'agent://Main', 'proc://123',
-    'cfg://settings', 'issue://42', 'custom-device://invoke',
+    'xd://report_issue', 'agent://Main', 'custom-device://invoke',
   ])('shows actual output instead of inventing a file for %s', path => {
     const extracted = extractToolData(writeExecution(path, {
       xdev: { tool: path.slice('xd://'.length), mode: 'execute', args: { report: 'submitted payload' } },

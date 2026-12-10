@@ -1,33 +1,14 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, it } from "node:test"
 import {
-  DEFAULT_TUNNEL_ID,
   generateTunnelKey,
-  hashTunnelKey,
-  isValidTunnelKey,
   loadRelayConfig,
   validateRelayConfig,
   writeInitialConfig,
 } from "./config.ts"
-
-describe("tunnel key helpers", () => {
-  it("generates 43-char base64url keys with stable sha256 hashes", () => {
-    const key = generateTunnelKey()
-    assert.equal(key.length, 43)
-    assert.match(key, /^[A-Za-z0-9_-]+$/)
-    assert.ok(isValidTunnelKey(key))
-    assert.equal(hashTunnelKey(key), hashTunnelKey(key))
-    assert.notEqual(hashTunnelKey(key), hashTunnelKey(generateTunnelKey()))
-  })
-
-  it("rejects short or exotic keys", () => {
-    assert.equal(isValidTunnelKey("short"), false)
-    assert.equal(isValidTunnelKey("has spaces and is definitely long enough"), false)
-  })
-})
 
 describe("validateRelayConfig", () => {
   const key = generateTunnelKey()
@@ -58,7 +39,9 @@ describe("validateRelayConfig", () => {
     assert.throws(() => validateRelayConfig({ tunnels: [] }), /non-empty array/)
     assert.throws(() => validateRelayConfig({ port: 70000, tunnels: [{ id: "a", key }] }), /port/)
     assert.throws(() => validateRelayConfig({ port: 8443, tunnels: [{ id: "Bad_Id", key }] }), /tunnels\[0\]\.id/)
-    assert.throws(() => validateRelayConfig({ port: 8443, tunnels: [{ id: "a", key: "tiny" }] }), /tunnels\[0\]\.key/)
+    for (const invalidKey of ["tiny", "has spaces and is definitely long enough"]) {
+      assert.throws(() => validateRelayConfig({ port: 8443, tunnels: [{ id: "a", key: invalidKey }] }), /tunnels\[0\]\.key/)
+    }
     assert.throws(
       () => validateRelayConfig({ port: 8443, tunnels: [{ id: "a", key }, { id: "a", key }] }),
       /duplicate tunnel id "a"/,
@@ -83,20 +66,13 @@ describe("writeInitialConfig / loadRelayConfig", () => {
       assert.equal(config.port, 9443)
       assert.equal(config.tunnels[0]!.id, "mypc")
       assert.equal(config.tunnels[0]!.key.length, 43)
-      assert.ok(existsSync(path))
       const loaded = loadRelayConfig(path)
       assert.equal(loaded.tunnels[0]!.key, config.tunnels[0]!.key)
       assert.throws(() => writeInitialConfig(path), /refusing to overwrite/)
       assert.throws(() => loadRelayConfig(join(dir, "missing.json")), /not found/)
-      // 文件内容是合法 JSON 且密钥为 43 字符
-      const raw = JSON.parse(readFileSync(path, "utf8")) as { tunnels: Array<{ key: string }> }
-      assert.equal(raw.tunnels[0]!.key.length, 43)
+      assert.equal(writeInitialConfig(join(dir, "default.json")).tunnels[0]!.id, "ompiui")
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
-
-  it("keeps the documented default tunnel id", () => {
-    assert.equal(DEFAULT_TUNNEL_ID, "ompiui")
   })
 })

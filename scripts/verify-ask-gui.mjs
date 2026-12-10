@@ -5,15 +5,15 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 
-// CI-only component/browser regression: real ask renderers and application CSS.
-// RPC submission/cancel/reconnect remain covered by HtmlAskDialogCard and native RPC CI.
+// 只在 CI 中运行：使用真实 Ask 渲染器和应用样式验证交互与提交数据。
+// RPC 的取消、重连另由组件和原生 RPC 的 CI 用例覆盖。
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const app = path.join(root, 'packages/app')
 const output = path.join(root, '.slim/ask-gui')
 const require = createRequire(import.meta.url)
 const { chromium } = require(require.resolve('playwright', { paths: [process.env.OMPIUI_PLAYWRIGHT_MODULE_DIR || root] }))
 const fixture = await mkdtemp(path.join(app, 'ask-gui-'))
-let server, browser
+let server, browser, mobileContext, mobilePage
 const errors = []
 try {
   await mkdir(output, { recursive: true })
@@ -65,12 +65,14 @@ const richQuestions = [
   ] },
 ]
 const richHtml = '<form>' + richQuestions.map(q => '<fieldset><legend>' + q.header + '</legend><p>' + q.question + '</p>' + q.options.map((option, i) => '<label><input type="radio" name="' + q.id + '" value="' + i + '">' + option.label + '<small>' + option.description + '</small></label>').join('') + '</fieldset>').join('') + '</form>'
-// Actual reported short ask payload; no descriptions or extra question text added.
+// 现场短问卷保留原始题目与选项结构。
 const realHtml = '<form><p>ask 工具连通性测试。选几个选项并提交即可。</p><fieldset><legend>测试类型</legend><label><input type="radio" name="test_type" value="render" checked> 仅渲染验证</label><label><input type="radio" name="test_type" value="submit"> 完整提交流程</label><label><input type="radio" name="test_type" value="cancel"> 我点了取消</label></fieldset><fieldset><legend>收到的控件类型</legend><label><input type="checkbox" name="controls" value="radio" checked> 单选</label><label><input type="checkbox" name="controls" value="checkbox"> 复选</label><label><input type="checkbox" name="controls" value="number"> 数字输入</label><label><input type="checkbox" name="controls" value="text"> 文本输入</label></fieldset><label>数字字段测试 <input type="number" name="number_test" value="42" min="0" max="100"></label><label>文本字段测试 <input type="text" name="text_test" placeholder="随便写点什么"></label></form>'
+const labelledHtml = '<form><fieldset><legend>移动端选项</legend><label for="default"><input id="default" type="radio" name="channel" value="default" checked>默认选项</label><label for="changed"><input id="changed" type="radio" name="channel" value="changed">改选此项</label></fieldset></form>'
+const cardsHtml = '<form><booldeck yes="修复" no="忽略"><card name="first"><p>第一项问题</p><pre>需要保留的上下文</pre></card><card name="second"><p>第二项问题</p></card><card name="third" yes="保留" no="移除"><p>第三项问题</p></card></booldeck></form>'
 const richMode = new URLSearchParams(location.search).get('rich')
 const requestedStyle = new URLSearchParams(location.search).get('style')
 if (requestedStyle === 'classic' || requestedStyle === 'compact') themeStore.setToolCardStyle(requestedStyle)
-const requestHtml = richMode === 'real' ? realHtml : richHtml
+const requestHtml = richMode === 'real' ? realHtml : richMode === 'labels' ? labelledHtml : richMode === 'cards' ? cardsHtml : richHtml
 const richRequest = { sessionId: 'rich-ask', requestId: 'rich-request', workerGeneration: 'worker-1', title: 'Ask', createdAt: new Date().toISOString(), ...(richMode === 'legacy' ? { kind: 'ask', questions: richQuestions } : { kind: 'form', html: requestHtml }) }
 const richExecution = { call: { type: 'toolCall', id: 'rich-call', name: 'ask', arguments: richMode === 'legacy' ? { questions: richQuestions } : { html: requestHtml } }, isRunning: true }
 const richTimeline = [{ kind: 'tool_result', entryId: 'rich-start', timestamp: Date.now(), execution: richExecution }]
@@ -89,6 +91,7 @@ const dockKind = new URLSearchParams(location.search).get('dock')
 const dockCases = {
   ask: { kind: 'ask', questions: richQuestions.slice(1, 2) },
   form: { kind: 'form', html: realHtml },
+  labels: { kind: 'form', html: labelledHtml },
   select: { kind: 'select', options: ['预览', '稳定'], optionDetails: [{ description: '先给体验用户试用' }], title: '选择发布通道' },
   confirm: { kind: 'confirm', title: '确认发布安排', message: '要将预览版本加入本次发布清单吗？' },
   input: { kind: 'input', title: '填写发布名称', placeholder: '输入本次发布名称' },
@@ -151,8 +154,76 @@ if (dockKind) {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
     await page.screenshot({ path: path.join(output, `basic-mobile-${colorScheme}.png`), fullPage: true })
   }
-  // The acceptance surface is the complete inline tool row, not isolated short chips.
+  // 通过完整的内联工具行验证，覆盖实际滚动、Portal 和展开状态。
   const fixtureUrl = `${server.resolvedUrls.local[0]}${path.basename(fixture)}/index.html`
+  // Android UA 进入实际的移动端展开分支，所有选项都通过触摸激活。
+  mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+    userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36', locale: 'zh-CN', colorScheme: 'dark' })
+  mobilePage = await mobileContext.newPage()
+  mobilePage.on('pageerror', error => errors.push(String(error)))
+  await mobilePage.goto(`${fixtureUrl}?rich=legacy`)
+  const mobileDialog = mobilePage.getByRole('dialog')
+  await mobileDialog.waitFor()
+  const mobileChoice = mobileDialog.getByRole('button', { name: /修一个具体 bug/ })
+  await mobileChoice.tap()
+  assert.equal(await mobileChoice.getAttribute('aria-pressed'), 'true', '移动端触摸应能选中 Ask 选项')
+  const mobileOtherChoice = mobileDialog.getByRole('button', { name: /新功能 \/ 界面改动/ })
+  await mobileOtherChoice.tap()
+  assert.equal(await mobileChoice.getAttribute('aria-pressed'), 'false', '移动端单选切换应取消原选项')
+  assert.equal(await mobileOtherChoice.getAttribute('aria-pressed'), 'true', '移动端触摸应选中新选项')
+  await mobilePage.route('**/api/v1/pi/sessions/**/commands/respondExtensionUi', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"data":null}' }))
+  const submitMobile = async expected => {
+    const [submission] = await Promise.all([
+      mobilePage.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/commands/respondExtensionUi')),
+      mobilePage.getByRole('dialog').getByRole('button', { name: '提交', exact: true }).tap(),
+    ])
+    assert.deepEqual(submission.postDataJSON().response.data, expected)
+  }
+  for (const query of ['rich=labels', 'dock=labels']) {
+    await mobilePage.goto(`${fixtureUrl}?${query}`)
+    const dialog = mobilePage.getByRole('dialog')
+    const first = dialog.getByRole('button', { name: '默认选项', exact: true })
+    const changed = dialog.getByRole('button', { name: '改选此项', exact: true })
+    await changed.tap()
+    assert.equal(await first.getAttribute('aria-pressed'), 'false')
+    assert.equal(await changed.getAttribute('aria-pressed'), 'true')
+    await submitMobile({ channel: 'changed' })
+  }
+  for (const query of ['rich=real', 'dock=form']) {
+    await mobilePage.goto(`${fixtureUrl}?${query}`)
+    const dialog = mobilePage.getByRole('dialog')
+    await dialog.getByRole('button', { name: '完整提交流程', exact: true }).tap()
+    await dialog.getByRole('button', { name: '复选', exact: true }).tap()
+    await submitMobile({ test_type: 'submit', controls: ['radio', 'checkbox'], number_test: 42, text_test: '' })
+  }
+  await mobilePage.goto(`${fixtureUrl}?rich=cards`)
+  const firstCard = mobilePage.getByRole('group', { name: '第一项问题', exact: true })
+  const secondCard = mobilePage.getByRole('group', { name: '第二项问题', exact: true })
+  const thirdCard = mobilePage.getByRole('group', { name: '第三项问题', exact: true })
+  const cdp = await mobileContext.newCDPSession(mobilePage)
+  const swipeCard = async (card, direction) => {
+    const content = card.locator('[data-ask-card-content]')
+    await content.scrollIntoViewIfNeeded()
+    const box = await content.boundingBox()
+    assert.ok(box && box.width > 150)
+    const x = box.x + box.width / 2 - direction * 50
+    const y = box.y + Math.min(box.height / 2, 30)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] })
+    for (const delta of [20, 50, 100]) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + direction * delta, y, id: 1 }] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  }
+  await swipeCard(firstCard, 1)
+  assert.equal(await firstCard.getByRole('button', { name: '修复', exact: true }).getAttribute('aria-pressed'), 'true')
+  await swipeCard(secondCard, -1)
+  assert.equal(await secondCard.getByRole('button', { name: '忽略', exact: true }).getAttribute('aria-pressed'), 'true')
+  await thirdCard.getByRole('button', { name: '保留', exact: true }).tap()
+  await thirdCard.getByRole('button', { name: /跳过/ }).tap()
+  await mobilePage.screenshot({ path: path.join(output, 'booldeck-mobile-touch.png'), fullPage: true })
+  await submitMobile({ first: true, second: false })
+  await cdp.detach()
+  await mobileContext.close()
+  mobileContext = undefined
+  mobilePage = undefined
   for (const mode of ['legacy', 'html']) {
     await page.setViewportSize({ width: 1000, height: 900 })
     await page.emulateMedia({ colorScheme: 'dark' })
@@ -257,6 +328,8 @@ if (dockKind) {
   assert.deepEqual(errors, [])
   console.log('PASS: 六种请求的大字方框、桌面与手机布局、实际短问卷、长说明、默认值、多选和自定义回答')
 } finally {
+  await mobilePage?.close()
+  await mobileContext?.close()
   await browser?.close()
   await server?.close()
   await rm(fixture, { recursive: true, force: true })

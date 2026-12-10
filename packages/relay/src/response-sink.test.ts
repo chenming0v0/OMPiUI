@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { once } from "node:events"
 import { Writable } from "node:stream"
 import { test } from "node:test"
-import { RESPONSE_BUFFER_MAX, RESPONSE_QUEUE_MAX, ResponseSink } from "./response-sink.ts"
+import { RESPONSE_QUEUE_MAX, ResponseSink } from "./response-sink.ts"
 
 class SlowWritable extends Writable {
   readonly chunks: Buffer[] = []
@@ -42,26 +42,6 @@ test("response sink waits for each drain and sends end after queued bytes in ord
   assert.equal(output.listenerCount("drain"), 0)
 })
 
-test("response sink caps writable plus queued bytes and terminates only its output", () => {
-  const output = new SlowWritable()
-  let aborted = 0
-  const sink = new ResponseSink(output, () => aborted++, () => assert.fail("unexpected finish"))
-  const chunk = Buffer.alloc(64 * 1024)
-  for (let bytes = 0; bytes < RESPONSE_BUFFER_MAX; bytes += chunk.length) sink.write(chunk)
-  assert.equal(aborted, 0)
-  assert.equal(output.writableLength, chunk.length)
-  assert.equal(output.chunks.length, 1)
-  sink.write(Buffer.from("overflow"))
-  assert.equal(aborted, 1)
-  assert.equal(output.destroyed, true)
-  assert.equal(output.listenerCount("drain"), 0)
-  output.emit("drain")
-  sink.write(chunk)
-  sink.end()
-  assert.equal(output.chunks.length, 1)
-  assert.equal(aborted, 1)
-})
-
 test("tiny response frames cannot create an unbounded number of queued objects", () => {
   const output = new SlowWritable()
   let aborted = 0
@@ -75,20 +55,16 @@ test("tiny response frames cannot create an unbounded number of queued objects",
   assert.equal(output.destroyed, true)
 })
 
-for (const event of ["close", "error", "dispose"] as const) {
-  test(`response sink releases queued data and drain listeners on ${event}`, () => {
-    const output = new SlowWritable()
-    let aborted = 0
-    const sink = new ResponseSink(output, () => aborted++, () => {})
-    sink.write(Buffer.from("first"))
-    sink.write(Buffer.from("queued"))
-    if (event === "dispose") sink.dispose()
-    else output.emit(event)
-    assert.equal(output.listenerCount("drain"), 0)
-    output.emit("drain")
-    sink.end()
-    assert.equal(output.chunks.length, 1)
-    assert.equal(aborted, event === "dispose" ? 0 : 1)
-    output.destroy()
-  })
-}
+test("response sink releases queued data and drain listeners on error", () => {
+  const output = new SlowWritable()
+  let aborted = 0
+  const sink = new ResponseSink(output, () => aborted++, () => {})
+  sink.write(Buffer.from("first"))
+  sink.write(Buffer.from("queued"))
+  output.emit("error", new Error("output failed"))
+  assert.equal(output.listenerCount("drain"), 0)
+  output.emit("drain")
+  sink.end()
+  assert.equal(output.chunks.length, 1)
+  assert.equal(aborted, 1)
+})

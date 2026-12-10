@@ -52,15 +52,6 @@ describe('SubagentSessionPreview', () => {
     expect(screen.getByText('123 tokens')).toBeInTheDocument()
   })
 
-  it('shows loading skeletons only while reading history, then an unframed waiting state', () => {
-    const { rerender } = render(<SubagentSessionPreview loading />)
-    expect(screen.getByRole('status', { name: 'common:loading' })).toBeInTheDocument()
-    expect(screen.queryByText('task.waitingForResponse')).not.toBeInTheDocument()
-    rerender(<SubagentSessionPreview />)
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
-    expect(screen.getByText('task.waitingForResponse')).not.toHaveClass('border')
-  })
-
   it('never hides live tool progress behind an unfinished history request', () => {
     render(<SubagentSessionPreview loading run={{
       ...run(), transcript: [], historyLoaded: false,

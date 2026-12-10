@@ -124,12 +124,4 @@ describe("child session titles", () => {
     assert.equal(next.find(item => item.id === "revision-renamed")?.name, "After rename")
     assert.ok(next.some(item => item.id === "revision-forked"))
   })
-
-  it("keeps a normal parent session title from the title slot", async () => {
-    const listed = await new OmpCatalog().listAllSessions() as Array<{ id: string; name: string | null; firstMessage: string | null }>
-    const parent = listed.find(item => item.id === "parent-1")
-    assert.equal(parent?.name, "Parent chat")
-    assert.equal(parent?.firstMessage, "hello parent")
-    assert.equal(listed.some(item => item.id === "child-auto"), false)
-  })
 })

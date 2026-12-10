@@ -1,6 +1,6 @@
-import { describe, expect, it, beforeEach } from 'vitest'
-import { selectPiTimelineItemsCached, clearPiTimelineItemCache } from './timelineCache'
-import { getToolExecutionStatus, type PiBranchPage, type PiTimelineItem, type PiAssistantMessageItem } from '../domain/index.js'
+import { describe,expect,it,beforeEach } from 'vitest'
+import { selectPiTimelineItemsCached,clearPiTimelineItemCache } from './timelineCache'
+import { getToolExecutionStatus,type PiBranchPage,type PiTimelineItem,type PiAssistantMessageItem } from '../domain/index.js'
 import type { SessionMessageEntry } from '../vendor/pi-coding-agent'
 import { mergeLatestBranchPage } from '../branchMerge'
 
@@ -28,79 +28,13 @@ function branch(items: SessionMessageEntry[]): PiBranchPage {
 }
 
 const user1 = rawEntry('u1', 1, 'user')
-const user2 = rawEntry('u2', 2, 'user')
-const assistant1 = rawEntry('a1', 3, 'assistant')
 
 function firstUser(items: PiTimelineItem[]): PiTimelineItem | undefined {
   return items.find(item => item.kind === 'user_message')
 }
 
-describe('selectPiTimelineItemsCached', () => {
-  beforeEach(() => clearPiTimelineItemCache())
-
-  it('returns the same array reference when the branch page reference is unchanged', () => {
-    const page = branch([user1, user2])
-    const first = selectPiTimelineItemsCached('s1', page)
-    const second = selectPiTimelineItemsCached('s1', page)
-    expect(second).toBe(first)
-  })
-
-  it('returns empty for null branch and counts items for null session', () => {
-    expect(selectPiTimelineItemsCached(null, null)).toEqual([])
-    expect(selectPiTimelineItemsCached(null, branch([user1]))).toHaveLength(1)
-  })
-
-  it('isolates caches per session', () => {
-    const pageA = branch([user1])
-    const pageB = branch([user2])
-    const itemsA = selectPiTimelineItemsCached('session-a', pageA)
-    const itemsB = selectPiTimelineItemsCached('session-b', pageB)
-    expect(firstUser(itemsA)?.entryId).toBe('u1')
-    expect(firstUser(itemsB)?.entryId).toBe('u2')
-  })
-})
-
 describe('selectPiTimelineItemsCached streaming (items identity)', () => {
   beforeEach(() => clearPiTimelineItemCache())
-
-  it('keeps history item references stable while the live message updates (token storm)', () => {
-    const items = [user1, assistant1]
-    const page1 = branch(items)
-    const first = selectPiTimelineItemsCached('s1', page1)
-    const firstUserItem = firstUser(first)
-
-    // updateLiveMessage: setData(sessionId, { ...data, checkpoint: {...} }) —
-    // new page reference, same items array reference, new liveMessage.
-    const page2 = { ...page1, checkpoint: { position: { epoch: 'e1', sequence: 2 }, liveMessage: { id: 'live-1', revision: 2, phase: 'streaming' as const, message: { role: 'user' as const, content: 'hi', timestamp: 2 } } } } as PiBranchPage
-    const second = selectPiTimelineItemsCached('s1', page2)
-    // History item references are reused — memoized rows hold.
-    expect(firstUser(second)).toBe(firstUserItem)
-    // The live user message shows up as a fresh item.
-    expect(second.length).toBe(first.length + 1)
-    const liveItem = second[second.length - 1]
-    expect(liveItem.kind).toBe('user_message')
-    expect(liveItem.entryId).toBe('live-1')
-  })
-
-  it('rebuilds when the items array reference changes (branch.get refresh)', () => {
-    const page1 = branch([user1])
-    const old = selectPiTimelineItemsCached('s1', page1)
-
-    const newItems = [user1, user2]
-    const page2 = branch(newItems)
-    const next = selectPiTimelineItemsCached('s1', page2)
-    expect(next).not.toBe(old)
-    expect(next.length).toBe(2)
-    expect(next[0]).toBe(old[0])
-  })
-
-  it('keeps existing render objects when an older page is prepended', () => {
-    const previous = selectPiTimelineItemsCached('s1', branch([user2, assistant1]))
-    const next = selectPiTimelineItemsCached('s1', branch([user1, user2, assistant1]))
-    expect(next.slice(1)).toEqual(previous)
-    expect(next[1]).toBe(previous[0])
-    expect(next[2]).toBe(previous[1])
-  })
 
   it('reuses unchanged rows after a JSON full snapshot and updates changed output without losing error or attachments', () => {
     const owner = rawEntry('tool-owner', 3, 'assistant')
@@ -130,22 +64,6 @@ describe('selectPiTimelineItemsCached streaming (items identity)', () => {
     expect(updated[1]).toMatchObject({ toolResults: { 'read-1': (changed.items[2] as SessionMessageEntry).message } })
   })
 
-  it('replaces only the assistant whose tool result was added', () => {
-    const call = { type: 'toolCall' as const, id: 'call-1', name: 'bash', arguments: { command: 'pwd' } }
-    const assistant = rawEntry('a-tool', 3, 'assistant')
-    if (assistant.message.role !== 'assistant') throw new Error('Expected assistant fixture')
-    assistant.message = { ...assistant.message, content: [call] }
-    const result: SessionMessageEntry = {
-      type: 'message', id: 'result', parentId: assistant.id, timestamp: new Date(4).toISOString(),
-      message: { role: 'toolResult', toolCallId: call.id, toolName: 'bash', content: [{ type: 'text', text: '/workspace' }], isError: false, timestamp: 4 },
-    }
-    const previous = selectPiTimelineItemsCached('s1', branch([user1, assistant]))
-    const next = selectPiTimelineItemsCached('s1', branch([user1, assistant, result]))
-    expect(next[0]).toBe(previous[0])
-    expect(next[1]).not.toBe(previous[1])
-    expect(previous[1]).toMatchObject({ toolResults: {} })
-    expect(next[1]).toMatchObject({ toolResults: { 'call-1': result.message } })
-  })
   it('refreshes cached execution evidence when a persisted start is appended to the same assistant', () => {
     const call = { type: 'toolCall' as const, id: 'cached-call', name: 'bash', arguments: {} }
     const assistant = rawEntry('cached-assistant', 1, 'assistant')

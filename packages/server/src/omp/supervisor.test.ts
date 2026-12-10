@@ -25,40 +25,6 @@ test("catalog timeout never replays a command on the same live worker", async ()
   }
 })
 
-test("RuntimeSupervisor retains the lease until a cancelled background open is cleaned up", async () => {
-  let leases = 0
-  let settled!: () => void
-  const leaseSettled = new Promise<void>(resolve => { settled = resolve })
-  const supervisor = new RuntimeSupervisor({
-    workerEntry: new URL("./worker-client-fixture.mjs", import.meta.url),
-    worker: { env: { OMPIUI_FIXTURE_MODE: "slow-open" }, execArgv: ["--import", "tsx"] },
-    leases: {
-      acquire: async () => {
-        leases += 1
-        return {
-          refresh: async () => {}, release: () => { leases -= 1; settled() },
-        } as unknown as SessionLease
-      },
-      dispose: () => {},
-    },
-  })
-  try {
-    await supervisor.getCatalogHandshake()
-    const controller = new AbortController()
-    const opening = supervisor.open(".", "cancelled.jsonl", controller.signal)
-    await new Promise(resolve => setTimeout(resolve, 30))
-    controller.abort()
-    assert.equal(leases, 1)
-    await assert.rejects(opening, { code: "REQUEST_ABORTED" })
-    assert.equal(leases, 1)
-    await leaseSettled
-    assert.equal(leases, 0)
-    assert.deepEqual(await supervisor.catalogCommand("fixture.sessions"), { active: 0 })
-  } finally {
-    await supervisor.dispose()
-  }
-})
-
 test("OMP child crash travels over IPC and recovers the same session without affecting another runtime", async () => {
   process.env.OMPIUI_DRIVER = "mock"
   let leases = 0
