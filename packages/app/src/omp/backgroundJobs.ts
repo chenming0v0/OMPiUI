@@ -94,16 +94,25 @@ export function useBackgroundJobs(sessionId: string | null | undefined, enabled:
     }
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
+    let loading = false
+    const schedule = (delay: number) => {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(load, delay)
+    }
     const load = async () => {
+      if (loading || controller.signal.aborted) return
+      loading = true
       let delay = BACKGROUND_JOB_DISCOVERY_MS
       if (document.visibilityState === 'hidden') {
         // Hidden: skip the request but keep the discovery chain alive; the
         // visibilitychange listener below reloads immediately on return.
-        timer = setTimeout(load, delay)
+        loading = false
+        schedule(delay)
         return
       }
       if (!runtimeActive(sessionId)) {
         setSnapshot(EMPTY)
+        loading = false
         return
       }
       try {
@@ -118,16 +127,20 @@ export function useBackgroundJobs(sessionId: string | null | undefined, enabled:
         if (typeof code === 'string' && RUNTIME_GONE.has(code)) {
           setSnapshot(EMPTY)
           setError(null)
+          loading = false
           return
         }
         setError(err instanceof Error ? err : new Error(String(err)))
+      } finally {
+        loading = false
       }
+      if (controller.signal.aborted) return
       // A live runtime can start jobs without changing its main activity flags.
-      timer = setTimeout(load, delay)
+      schedule(delay)
     }
     void load()
     const onVisibilityChange = () => {
-      if (document.visibilityState !== 'hidden') {
+      if (document.visibilityState !== 'hidden' && !loading) {
         if (timer) clearTimeout(timer)
         void load()
       }
