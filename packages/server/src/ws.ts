@@ -101,7 +101,7 @@ export function attachEventWebSocket(
       threshold: 256,
       serverNoContextTakeover: true,
       clientNoContextTakeover: true,
-      zlibDeflateOptions: { level: 1, memLevel: 7 },
+      zlibDeflateOptions: { level: 3, memLevel: 7 },
       concurrencyLimit: 4,
     },
     // 服务端不主动 ping：保活靠客户端每 25s 的应用层 ping，半开连接由 sendReserved 的
