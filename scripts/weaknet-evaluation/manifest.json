@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "owner": "coordinator-only; optimization agents must not edit any evaluation file",
   "baseline": "426ef7c192f88c2b2090b780b864366b1349391f",
   "dataset": "Declared synthetic coding sessions made from frozen public project source; not user traces",
@@ -18,5 +18,6 @@
   "byteScope": "Observed TCP application stream bytes: HTTP headers, bodies, WS frames and relay framing. Excludes TLS, TCP/IP headers/retransmissions. Direct, relay visitor and relay backend legs reported separately, never summed together.",
   "networkModel": "Bounded TCP proxy with per-direction serialization-rate scheduling and fixed one-way propagation delay. No packet loss/jitter/reordering claimed. Rates are kilobits/s, not bytes/s.",
   "goal": { "candidateToBaselineMax": 0.2, "perScenarioByteRegressionMax": 1.1, "latencyRegressionMax": 1.15 },
+  "diagnosticScenarios": "tool-stream-legacy (old client), tool-stream-no-deflate (modern client without WS compression): separately reported and subject to byte guardrails; not double-counted in aggregate workload totals.",
   "claims": "Per-scenario results mandatory. A successful individual stream workload is not a claim that total application traffic improves 5x. Any parity failure fails evaluation, even if traffic decreases. CPU and RSS reported; no invented resource guarantee."
 }

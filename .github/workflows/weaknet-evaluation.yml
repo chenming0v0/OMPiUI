@@ -47,6 +47,16 @@ jobs:
         run: (cd "$RUNNER_TEMP/weaknet-evaluation" && sha256sum -c "$RUNNER_TEMP/weaknet-evaluation.sha256")
       - name: Run production transport and complete-content evaluation
         run: node --import tsx "$RUNNER_TEMP/weaknet-evaluation/run.mjs"
+      - name: Build actual web frontend
+        run: npm run build -w @ompiui/app
+      - name: Install isolated browser tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/weaknet-browser" --no-save --package-lock=false playwright@1.56.1
+          "$RUNNER_TEMP/weaknet-browser/node_modules/.bin/playwright" install --with-deps --only-shell chromium
+          echo "OMPIUI_PLAYWRIGHT_MODULE_DIR=$RUNNER_TEMP/weaknet-browser" >> "$GITHUB_ENV"
+          echo "WEAKNET_UI_OUTPUT=$RUNNER_TEMP/weaknet-ui-result.json" >> "$GITHUB_ENV"
+      - name: Run real weak-network browser cold and warm opens
+        run: node --import tsx "$RUNNER_TEMP/weaknet-evaluation/ui.mjs"
       - name: Verify evaluation was not modified
         if: always()
         run: (cd "$RUNNER_TEMP/weaknet-evaluation" && sha256sum -c "$RUNNER_TEMP/weaknet-evaluation.sha256")
@@ -56,6 +66,7 @@ jobs:
           name: weaknet-${{ matrix.variant }}
           path: |
             ${{ runner.temp }}/weaknet-result.json
+            ${{ runner.temp }}/weaknet-ui-result.json
             ${{ runner.temp }}/weaknet-evaluation.sha256
           if-no-files-found: error
           retention-days: 14

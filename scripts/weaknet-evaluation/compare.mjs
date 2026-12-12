@@ -41,14 +41,14 @@ for (const [k, before] of left) {
 const totals = []
 for (const transport of ['direct', 'relay']) for (const profile of baseline.manifest.profiles.map(x => x.name)) {
   for (const leg of transport === 'relay' ? ['visitor', 'backend'] : ['visitor']) {
-    const rows = scenarios.filter(x => x.scenario.startsWith(`${transport}/${profile}/`) && x.leg === leg && !x.scenario.endsWith('-legacy'))
+    const rows = scenarios.filter(x => x.scenario.startsWith(`${transport}/${profile}/`) && x.leg === leg && !x.scenario.endsWith('-legacy') && !x.scenario.endsWith('-no-deflate'))
     const b = rows.reduce((n, x) => n + x.baselineBytes, 0), c = rows.reduce((n, x) => n + x.candidateBytes, 0)
     totals.push({ transport, profile, leg, baselineBytes: b, candidateBytes: c, ratio: c / b, reductionFactor: b / c, reachesFivefold: c <= b * .2 })
   }
 }
 const report = { baseline: baseline.productSha, candidate: candidate.productSha, evaluation: candidate.evaluationSha,
   corpusSha256: candidate.corpusSha256, scope: baseline.manifest.byteScope, parity: true, scenarios, totals,
-  aggregateFivefold: totals.every(x => x.reachesFivefold),
+  aggregateFivefold: totals.every(x => x.reachesFivefold) && scenarios.every(x => x.withinByteGuardrail),
   note: 'A green workflow proves identical-content execution and report generation, NOT that the 5x target was achieved. Inspect reachesFivefold, all per-scenario results and costs. Metrics exclude native-mobile/public-DSH/TLS/IP and UI boot unless separately measured.' }
 writeFileSync(outputFile, JSON.stringify(report, null, 2) + '\n')
 const lines = ['# Frozen weak-network comparison', '', `Content parity: PASS. Entire declared workload 5× target: **${report.aggregateFivefold ? 'ACHIEVED' : 'NOT ACHIEVED'}**.`, '', '| Scenario / leg | Baseline bytes | Candidate bytes | Reduction | Baseline ms | Candidate ms |', '|---|---:|---:|---:|---:|---:|', ...scenarios.map(x => `| ${x.scenario} / ${x.leg} | ${x.baselineBytes} | ${x.candidateBytes} | ${x.reductionFactor.toFixed(2)}× | ${x.baselineMedianMs.toFixed(0)} | ${x.candidateMedianMs.toFixed(0)} |`), '', report.note]

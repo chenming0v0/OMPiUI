@@ -170,6 +170,17 @@ async function measured(name, links, run, extra = {}) {
   return details
 }
 
+async function hydrateEntry(item, command) {
+  if (item.type !== 'ompiui.entry_ref') return item
+  let offset = 0, text = ''
+  while (offset < item.contentRef.totalChars) {
+    const chunk = await command('entry.get', { entryId: item.id, offset, etag: item.contentRef.etag })
+    assert.equal(chunk.offset, offset); assert.ok(chunk.nextOffset > offset)
+    text += chunk.content; offset = chunk.nextOffset
+  }
+  return JSON.parse(text)
+}
+
 async function historyScenarios(port, links, extra) {
   const agent = new Agent({ keepAlive: true, maxSockets: 4 })
   const global = (command, body = {}) => request(port, `/api/v1/pi/commands/${command}`, body, agent).then(x => x.data)
@@ -183,25 +194,16 @@ async function historyScenarios(port, links, extra) {
       assert.ok(list.some(x => x.id === sessionId)); assert.equal(list.length, manifest.sessions)
       first = await global('session.preview', { sessionId, ...manifest.page })
       assert.ok(first.branch.items.length > 0)
+      first.hydratedItems = []
+      for (const item of first.branch.items) first.hydratedItems.push(await hydrateEntry(item, command))
       return { itemCount: first.branch.items.length }
     }, extra)
     await measured('history-full-content', links, async () => {
       let page = first.branch
       const all = []
       for (;;) {
-        const hydrated = []
-        for (let item of page.items) {
-          if (item.type === 'ompiui.entry_ref') {
-            let offset = 0, text = ''
-            while (offset < item.contentRef.totalChars) {
-              const chunk = await command('entry.get', { entryId: item.id, offset, etag: item.contentRef.etag })
-              assert.equal(chunk.offset, offset); assert.ok(chunk.nextOffset > offset)
-              text += chunk.content; offset = chunk.nextOffset
-            }
-            item = JSON.parse(text)
-          }
-          hydrated.push(item)
-        }
+        const hydrated = page === first.branch ? first.hydratedItems : []
+        if (page !== first.branch) for (const item of page.items) hydrated.push(await hydrateEntry(item, command))
         all.unshift(...hydrated)
         if (!page.hasMore) break
         assert.ok(page.beforeCursor)
@@ -217,6 +219,7 @@ async function historyScenarios(port, links, extra) {
     await measured('history-warm-page', links, async () => {
       const preview = await global('session.preview', { sessionId, ...manifest.page, syncCursor: first.branch.syncCursor })
       assert.ok(preview.branch)
+      for (const item of preview.branch.items) await hydrateEntry(item, command)
       return { itemCount: preview.branch.items.length }
     }, extra)
   } finally { agent.destroy() }
@@ -232,9 +235,7 @@ async function openEvents(port, hub, stream, cursor, compressed = true, deltaEna
   ws.on('message', data => {
     try {
       const frame = JSON.parse(String(data))
-      const decoded = decoder && (frame.channel === 'event' || frame.kind === 'tool-delta' || frame.type === 'tool_delta')
-        ? { channel: 'event', event: decoder.decode(frame.channel === 'event' ? frame.event : frame) }
-        : frame
+      const decoded = decoder ? decoder.decode(frame) : frame
       if (decoded) {
         frames.push(decoded)
         if (decoded.event?.cursor) arrivals.set(decoded.event.cursor.sequence, performance.now())
@@ -250,12 +251,12 @@ async function openEvents(port, hub, stream, cursor, compressed = true, deltaEna
   await until(() => { if (problem) throw problem; return frames.some(f => f.type === 'pong') }, 'subscription readiness')
   return { ws, frames, arrivals, get problem() { return problem }, async close() { ws.terminate(); await delay(5) } }
 }
-async function streamScenario(port, hub, links, extra, kind, legacy = false) {
+async function streamScenario(port, hub, links, extra, kind, legacy = false, compressed = !legacy) {
   const stream = { kind: 'session', id: `${sessionId}-${kind}-${legacy ? 'legacy' : 'modern'}` }
   const startCursor = hub.getCursor(stream)
   let client
-  await measured(`${kind}${legacy ? '-legacy' : ''}`, links, async () => {
-    client = await openEvents(port, hub, stream, startCursor, !legacy, !legacy)
+  await measured(`${kind}${legacy ? '-legacy' : !compressed ? '-no-deflate' : ''}`, links, async () => {
+    client = await openEvents(port, hub, stream, startCursor, compressed, !legacy)
     const expected = [], sentAt = new Map(), receivedAt = client.arrivals
     const publish = event => {
       const envelope = hub.publish(stream, 'pi.event', { event, meta: { sessionId: stream.id, sequence: expected.length + 1 }, sharedHistory: true })
@@ -291,11 +292,12 @@ async function streamScenario(port, hub, links, extra, kind, legacy = false) {
     assert.deepEqual(actual, expected, 'All live frames must decode to the original complete envelopes')
     assert.ok(!client.frames.some(f => f.type === 'payload_omitted'), 'No omission can count as savings')
     const lag = [...receivedAt].filter(([seq]) => sentAt.has(seq)).map(([seq, at]) => at - sentAt.get(seq)).sort((a, b) => a - b)
+    assert.equal(lag.length, expected.length, 'Every delivered event needs a latency observation')
     const contentSha256 = hash(JSON.stringify(actual.map(x => x.payload)))
     await client.close()
     // Reconnect replay uses a fresh decoder and must start with a complete baseline.
     const replayCursor = expected[Math.max(0, expected.length - 8)].cursor
-    const resumed = await openEvents(port, hub, stream, replayCursor, !legacy, !legacy)
+    const resumed = await openEvents(port, hub, stream, replayCursor, compressed, !legacy)
     try {
       const replayExpected = expected.filter(e => e.cursor.sequence > replayCursor.sequence)
       await until(() => { if (resumed.problem) throw resumed.problem; return resumed.frames.filter(f => f.channel === 'event').length >= replayExpected.length }, 'reconnect replay')
@@ -335,6 +337,7 @@ try {
       await historyScenarios(port, links, extra)
       await streamScenario(port, hub, links, extra, 'tool-stream')
       await streamScenario(port, hub, links, extra, 'assistant-stream')
+      if (profile.name === 'unthrottled') await streamScenario(port, hub, links, extra, 'tool-stream', false, false)
       if (repeat === 0 && profile.name === 'unthrottled') await streamScenario(port, hub, links, extra, 'tool-stream', true)
     } finally {
       closeEventWebSocket(wss)
