@@ -28,7 +28,7 @@ jobs:
       - name: Freeze coordinator evaluation separately from product
         env:
           VARIANT: ${{ matrix.variant }}
-          EVALUATION_SHA: c98c65556acb335f4ff24c882c4bd6dd71fa9ede
+          EVALUATION_SHA: 567fc70cf9f479bc28bba5b66c5d534cb6354288
           CANDIDATE_SHA: ${{ github.sha }}
         run: |
           mkdir -p "$RUNNER_TEMP/weaknet-evaluation"
@@ -47,6 +47,8 @@ jobs:
           version: 19.1.1
       - name: Verify frozen evaluation hashes
         run: (cd "$RUNNER_TEMP/weaknet-evaluation" && sha256sum -c "$RUNNER_TEMP/weaknet-evaluation.sha256")
+      - name: Verify lossless codec invariants
+        run: node --import tsx "$RUNNER_TEMP/weaknet-evaluation/verify-codec.mjs"
       - name: Run production transport and complete-content evaluation
         run: node --import tsx "$RUNNER_TEMP/weaknet-evaluation/run.mjs"
       - name: Build actual web frontend
@@ -80,7 +82,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: c98c65556acb335f4ff24c882c4bd6dd71fa9ede
+          ref: 567fc70cf9f479bc28bba5b66c5d534cb6354288
       - uses: actions/setup-node@v6
         with:
           node-version: 22
