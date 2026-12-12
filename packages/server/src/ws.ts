@@ -98,7 +98,7 @@ export function attachEventWebSocket(
     // 双向逐帧独立字典（noContextTakeover），level 1 轻量压缩优先 CPU/延迟；
     // threshold 只决定服务端发送侧，windowBits 用库默认。原生桥客户端不提议该扩展。
     perMessageDeflate: {
-      threshold: 1024,
+      threshold: 256,
       serverNoContextTakeover: true,
       clientNoContextTakeover: true,
       zlibDeflateOptions: { level: 1, memLevel: 7 },
