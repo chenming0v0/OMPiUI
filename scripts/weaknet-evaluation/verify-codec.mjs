@@ -67,4 +67,20 @@ assert.equal(roundtrip(mixed).channel, 'event')
 const end = full(8, code); end.event.payload.event = { type: 'tool_execution_end', toolCallId: 'tool-1', result: { content: [{ type: 'text', text: code }] } }
 roundtrip(end)
 assert.equal(roundtrip(full(9, code + 'new run')).channel, 'event')
+// End-result deltas must reconstruct the complete final result before clearing state.
+const toolEnd = (sequence, text) => {
+  const message = full(sequence, text)
+  message.event.payload.event = { type: 'tool_execution_end', toolCallId: 'tool-1', toolName: 'bash',
+    result: { content: [{ type: 'text', text }], details: { preserve: true } }, isError: false }
+  return message
+}
+reset(); roundtrip(full(1, code))
+roundtrip(toolEnd(2, code))
+assert.equal(roundtrip(full(3, code + ' fresh')).channel, 'event')
+roundtrip(toolEnd(4, code + ' fresh final suffix'))
+reset(); roundtrip(full(1, code))
+assert.equal(roundtrip(toolEnd(2, 'different final result')).channel, 'event')
+reset(); assert.equal(roundtrip(toolEnd(1, code)).channel, 'event')
+reset(); roundtrip(full(1, code)); enc.prepare(toolEnd(2, code))
+roundtrip(full(3, code + ' end not admitted'))
 console.log(`PASS coordinator-owned lossless codec regressions: ${count} exact envelope roundtrips plus gap/admission assertions`)
