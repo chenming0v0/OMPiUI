@@ -434,6 +434,10 @@ class PiEventStream {
   }
 
   private closeSocket(reason = 'unsubscribe'): void {
+    // Manual close nulls this.ws before onclose fires, so reset here too:
+    // every socket teardown (reconnect/server switch/unsubscribe) clears
+    // decoder bases that the next connection's server encoder will not have.
+    this.toolDeltaDecoder.reset()
     if (reason !== 'protocol_problem') this.lastProblemCode = undefined
     if (!this.hasSubscriptions()) {
       this.resyncGeneration++
@@ -467,6 +471,7 @@ class PiEventStream {
   }
 
   private openSocket(): void {
+    this.toolDeltaDecoder.reset()
     setEventStreamState('connecting', this.reconnectAttempts)
     const url = new URL(wsEventsUrl())
     const token = getPiAuthToken()
