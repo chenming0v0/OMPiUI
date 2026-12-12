@@ -88,6 +88,22 @@ export function attachEventWebSocket(
     // 浏览器业务消息使用单帧，禁止 continuation 重组绕过入站帧率预算。
     maxFragments: 1,
     autoPong: false,
+    // permessage-deflate（coordinator 冻结参数，#434/#446）：同一 WSS 同时承载
+    // events/terminal/tool-interaction 三路，任一路的出站帧都可能被压缩；
+    // 仅浏览器原生 WS 会自动提议该扩展，Tauri 桥（tokio-tungstenite 未启用压缩
+    // feature）永不提议，桌面/移动原生客户端不受益也不改变其行为。
+    // 双向 noContextTakeover：逐帧独立字典，不跨帧/跨路携带上下文；
+    // threshold 只决定服务端发送侧是否压缩（1024 由 coordinator 冻结），
+    // 不控制客户端上传帧（如 subscribe）：其大小测量列为必需 CI 用例（#478），
+    // 不得为假想最大 subscribe 擅自调整 threshold，须回 coordinator。
+    // windowBits 用 ws 库默认（不臆造顶层键）；level 1 优先 CPU/延迟而非最大压缩比。
+    perMessageDeflate: {
+      threshold: 1024,
+      serverNoContextTakeover: true,
+      clientNoContextTakeover: true,
+      zlibDeflateOptions: { level: 1, memLevel: 7 },
+      concurrencyLimit: 4,
+    },
     // 服务端不主动 ping：保活靠客户端每 25s 的应用层 ping，半开连接由 sendReserved 的
     // 5s 停滞看门狗在第一条事件上回收。不要按"没有心跳 ⇒ 连接永不回收"上报。
     // 只协商本服务声明的子协议;未声明子协议的客户端照常握手(不带协议头)
