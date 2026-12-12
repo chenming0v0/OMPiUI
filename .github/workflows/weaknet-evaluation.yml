@@ -15,7 +15,7 @@ concurrency:
 jobs:
   measure:
     name: Measure ${{ matrix.variant }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -28,11 +28,13 @@ jobs:
       - name: Freeze coordinator evaluation separately from product
         env:
           VARIANT: ${{ matrix.variant }}
-          EVALUATION_SHA: ${{ github.sha }}
+          EVALUATION_SHA: c98c65556acb335f4ff24c882c4bd6dd71fa9ede
+          CANDIDATE_SHA: ${{ github.sha }}
         run: |
-          cp -a scripts/weaknet-evaluation "$RUNNER_TEMP/weaknet-evaluation"
+          mkdir -p "$RUNNER_TEMP/weaknet-evaluation"
+          git archive "$EVALUATION_SHA" scripts/weaknet-evaluation | tar -x -C "$RUNNER_TEMP/weaknet-evaluation" --strip-components=2
           (cd "$RUNNER_TEMP/weaknet-evaluation" && sha256sum *.mjs *.json) > "$RUNNER_TEMP/weaknet-evaluation.sha256"
-          product="$EVALUATION_SHA"
+          product="$CANDIDATE_SHA"
           if [ "$VARIANT" = baseline ]; then product=426ef7c192f88c2b2090b780b864366b1349391f; fi
           git checkout --detach "$product"
           echo "WEAKNET_PRODUCT_SHA=$product" >> "$GITHUB_ENV"
@@ -73,10 +75,12 @@ jobs:
   compare:
     name: Compare identical workloads
     needs: measure
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: c98c65556acb335f4ff24c882c4bd6dd71fa9ede
       - uses: actions/setup-node@v6
         with:
           node-version: 22
@@ -86,9 +90,13 @@ jobs:
           path: comparison
       - name: Compare all declared scenarios
         run: node scripts/weaknet-evaluation/compare.mjs comparison/weaknet-baseline/weaknet-result.json comparison/weaknet-candidate/weaknet-result.json comparison/report.json
+      - name: Compare real browser startup
+        run: node scripts/weaknet-evaluation/compare-ui.mjs comparison/weaknet-baseline/weaknet-ui-result.json comparison/weaknet-candidate/weaknet-ui-result.json comparison/ui-report.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: weaknet-comparison
-          path: comparison/report.json
+          path: |
+            comparison/report.json
+            comparison/ui-report.json
           if-no-files-found: error
