@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import 'katex/dist/katex.min.css'
 import './index.css'
 import './i18n'
+import { i18nReady } from './i18n'
 import { initOverlayScrollbars } from './lib/overlayScrollbar'
 import App from './App.tsx'
 import { ErrorBoundary } from './components/ErrorBoundary'
@@ -125,6 +126,9 @@ async function startNativeOmpiUiService(): Promise<void> {
 }
 
 async function startApp() {
+  // First-screen locale namespaces must be in before the first frame;
+  // remaining namespaces load lazily behind the fallback (see i18n.ts).
+  await i18nReady.catch(() => undefined)
   // 手机远程扫码入口：先兑换一次性配对码（失败也不阻塞启动），再渲染，
   // 避免先闪一次未授权状态。兑换成功后地址栏参数已被抹掉。
   const startupParams = new URLSearchParams(window.location.search)
