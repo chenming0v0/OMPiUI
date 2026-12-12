@@ -309,7 +309,10 @@ function attachConnection(
   let diagnosticWindow = Date.now();
   let diagnosticCount = 0;
   // delta 编码器经 toolDeltaEncoders 按连接登记（subscribe 声明 toolUpdateDelta===1
-  // 时创建，canonical API v1 #567）；编码状态只在 send 准入成功后 commit。
+  // 时创建，见 tool-update-delta-codec 说明）；编码状态只在 send 准入成功后 commit。
+  // subscribe 只替换订阅集、不重置编码器：已退订 stream 的状态按编解码器相同的
+  // 有界 LRU 规则自然淘汰（至多 64 keys / 256KiB，随连接释放），重订同 stream 时
+  // 若状态已被淘汰则回退完整帧、由首帧重新播种，两端规则一致、不需每 subscribe 重置。
   let closed = false;
   let pendingSubscription: Map<string, SubscriptionState> | undefined;
   let subscribeTimer: NodeJS.Timeout | undefined;
@@ -555,7 +558,7 @@ function attachConnection(
     }
     terminalOwner = principal;
     terminalOwnerBound = true;
-    // subscribe 是唯一能力门（不经 hello 二次门控）：严格等于数值 1 才启用 delta。
+    // subscribe 是唯一能力门：严格等于数值 1 才启用 delta。
     // 降级为未声明即丢弃编码器：此后帧全部走完整帧路径，状态不跨代残留。
     if (message.toolUpdateDelta === 1) { if (!toolDeltaEncoders.has(ws)) toolDeltaEncoders.set(ws, createToolUpdateDeltaEncoder()); }
     else toolDeltaEncoders.delete(ws);
