@@ -23,6 +23,8 @@ import {
   type ToolInteractionClientFrame,
   type ToolInteractionLease,
   type ToolInteractionRead,
+  createToolUpdateDeltaEncoder,
+  type ToolUpdateDeltaEncoder,
 } from "@ompiui/protocol";
 import type { EventHub } from "./event-hub.ts";
 import { eventWireFrame, omittedEventWireFrame } from "./event-hub.ts";
@@ -56,6 +58,9 @@ const sendBudget = new WebSocketSendBudget<WebSocket>();
 const discardConnectionQueues = new WeakMap<WebSocket, () => void>();
 const connectionCloseReporters = new WeakMap<WebSocket, (code: number, reason: string) => void>();
 const deliveryTimers = new WeakMap<WebSocket, { pending: number; timer: NodeJS.Timeout }>();
+// 每连接一个 delta 编码器（仅 subscribe 声明 toolUpdateDelta===1 时创建）。
+// 弱引用随连接释放；本文件唯一编码点是下方 send()。
+const toolDeltaEncoders = new WeakMap<WebSocket, ToolUpdateDeltaEncoder>();
 const subscribeGlobalBudget = new RateBudget(240, 120);
 const ingressGlobalFrames = new RateBudget(4096, 2048);
 const ingressGlobalBytes = new RateBudget(32 * 1024 * 1024, 16 * 1024 * 1024);
@@ -303,6 +308,8 @@ function attachConnection(
   let sessionIds: string[] = [];
   let diagnosticWindow = Date.now();
   let diagnosticCount = 0;
+  // delta 编码器经 toolDeltaEncoders 按连接登记（subscribe 声明 toolUpdateDelta===1
+  // 时创建，canonical API v1 #567）；编码状态只在 send 准入成功后 commit。
   let closed = false;
   let pendingSubscription: Map<string, SubscriptionState> | undefined;
   let subscribeTimer: NodeJS.Timeout | undefined;
@@ -548,6 +555,10 @@ function attachConnection(
     }
     terminalOwner = principal;
     terminalOwnerBound = true;
+    // subscribe 是唯一能力门（不经 hello 二次门控）：严格等于数值 1 才启用 delta。
+    // 降级为未声明即丢弃编码器：此后帧全部走完整帧路径，状态不跨代残留。
+    if (message.toolUpdateDelta === 1) { if (!toolDeltaEncoders.has(ws)) toolDeltaEncoders.set(ws, createToolUpdateDeltaEncoder()); }
+    else toolDeltaEncoders.delete(ws);
     // subscribe 表示替换后的目标状态，而非可丢弃的通知；
     // 即使共享预算紧张，也要保留最新的已校验目标。
     pendingSubscription = desired;
@@ -621,16 +632,28 @@ function send(ws: WebSocket, message: EventServerMessage, delivered?: () => void
   const wire = "event" in message ? eventWireFrame(message.event) : undefined;
   let data = wire?.data ?? JSON.stringify(message);
   let bytes = wire?.bytes ?? Buffer.byteLength(data);
+  let commitDelta: (() => void) | undefined;
   if ("event" in message && bytes > MAX_OUTBOUND_MESSAGE_BYTES) {
     const omitted = omittedEventWireFrame(message.event);
     data = omitted.data;
     bytes = omitted.bytes;
+  } else if ("event" in message && toolDeltaEncoders.get(ws)) {
+    // 仅未超限完整帧进入编码器；prepare 只读状态，commit 仅在准入成功后执行
+    //（超限帧走 payload_omitted 分支、prepare 不执行、状态不推进）。
+    const prepared = toolDeltaEncoders.get(ws)!.prepare({ channel: "event", event: message.event });
+    if ((prepared.frame as { channel: string }).channel === "tool_delta") {
+      data = JSON.stringify(prepared.frame);
+      bytes = Buffer.byteLength(data);
+    }
+    commitDelta = prepared.commit;
   }
   if (bytes > MAX_OUTBOUND_MESSAGE_BYTES) return "connection_full";
   bytes += 10; // The largest unmasked WS frame header is part of the budget.
   const admission = reserveWire(ws, bytes);
-  if (admission === "accepted")
+  if (admission === "accepted") {
+    commitDelta?.();
     sendReserved(ws, bytes, (done) => ws.send(data, done), delivered);
+  }
   return admission;
 }
 
