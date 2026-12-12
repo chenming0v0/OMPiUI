@@ -95,7 +95,7 @@ export function attachEventWebSocket(
     autoPong: false,
     // permessage-deflate：协商到该扩展的客户端（浏览器原生 WS 自动提议）才压缩；
     // 同一 WSS 承载 events/terminal/tool-interaction 三路，出站帧共用此配置。
-    // 双向逐帧独立字典（noContextTakeover），level 1 轻量压缩优先 CPU/延迟；
+    // 双向逐帧独立字典（noContextTakeover），level 3 压缩（轻量档位换更小输出）；
     // threshold 只决定服务端发送侧，windowBits 用库默认。原生桥客户端不提议该扩展。
     perMessageDeflate: {
       threshold: 256,
