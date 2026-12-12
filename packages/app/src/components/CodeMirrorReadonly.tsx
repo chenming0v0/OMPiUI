@@ -12,7 +12,7 @@ import {
 } from './codeMirrorReadonlyExtensions'
 import { getLineCount, getLineNumberColumnWidth } from '../utils/lineNumberUtils'
 
-interface CodeMirrorReadonlyProps {
+export interface CodeMirrorReadonlyProps {
   code: string
   tokensRef: React.RefObject<HighlightTokens | null>
   tokensVersion: number
