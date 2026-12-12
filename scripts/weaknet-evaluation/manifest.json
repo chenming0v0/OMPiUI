@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "owner": "coordinator-only; optimization agents must not edit any evaluation file",
   "baseline": "426ef7c192f88c2b2090b780b864366b1349391f",
   "dataset": "Declared synthetic coding sessions made from frozen public project source; not user traces",
@@ -19,5 +19,7 @@
   "networkModel": "Bounded TCP proxy with per-direction serialization-rate scheduling and fixed one-way propagation delay. No packet loss/jitter/reordering claimed. Rates are kilobits/s, not bytes/s.",
   "goal": { "candidateToBaselineMax": 0.2, "perScenarioByteRegressionMax": 1.1, "latencyRegressionMax": 1.15 },
   "diagnosticScenarios": "tool-stream-legacy (old client), tool-stream-no-deflate (modern client without WS compression): separately reported and subject to byte guardrails; not double-counted in aggregate workload totals.",
+  "resourceScope": "CPU and RSS measure the coordinator harness/server/relay in one process, including link proxy and decoder. Child OMP worker resource usage is not included; no total application CPU guarantee is claimed.",
+  "scenarioScope": "History first-page includes required immediate entry-ref hydration; full-content is only subsequent page traffic, so summing first+remainder counts one complete history read. Warm-page is a second visit. Streaming is synthetic production transport-path input through tool projection/MainMessageStream and EventHub/WS, not an external LLM or full OMP event-pump timing claim.",
   "claims": "Per-scenario results mandatory. A successful individual stream workload is not a claim that total application traffic improves 5x. Any parity failure fails evaluation, even if traffic decreases. CPU and RSS reported; no invented resource guarantee."
 }

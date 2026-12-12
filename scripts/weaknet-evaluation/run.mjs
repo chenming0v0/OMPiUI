@@ -219,8 +219,14 @@ async function historyScenarios(port, links, extra) {
     await measured('history-warm-page', links, async () => {
       const preview = await global('session.preview', { sessionId, ...manifest.page, syncCursor: first.branch.syncCursor })
       assert.ok(preview.branch)
-      for (const item of preview.branch.items) await hydrateEntry(item, command)
-      return { itemCount: preview.branch.items.length }
+      const hydrated = []
+      for (const item of preview.branch.items) hydrated.push(await hydrateEntry(item, command))
+      // No session mutation occurred: an incremental response must be empty;
+      // a full fallback must match the original latest window exactly.
+      if (preview.branch.delta === true) assert.deepEqual(hydrated, [])
+      else assert.deepEqual(hydrated, first.hydratedItems)
+      assert.equal(readFileSync(sessionFile, 'utf8'), originalSession)
+      return { itemCount: preview.branch.items.length, incremental: preview.branch.delta === true, contentSha256: hash(JSON.stringify(first.hydratedItems)) }
     }, extra)
   } finally { agent.destroy() }
 }
