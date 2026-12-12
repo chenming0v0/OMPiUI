@@ -59,6 +59,10 @@ try {
       cdp.on('Network.requestWillBeSent', started); cdp.on('Network.dataReceived', data); cdp.on('Network.responseReceived', response); cdp.on('Network.loadingFinished', finished); cdp.on('Network.loadingFailed', failed); page.on('pageerror', pageError)
       const start = performance.now()
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 })
+      // The public token-entry flow intentionally clears query and hash. Navigate
+      // normally to the same session after that flow, identically for both refs.
+      await page.locator('textarea[placeholder]').first().waitFor({ state: 'visible', timeout: 120000 })
+      await page.evaluate(route => { window.location.hash = route }, `/session/${id}?dir=${encodeURIComponent(workspace)}`)
       await page.locator('textarea[placeholder]').first().waitFor({ state: 'visible', timeout: 120000 })
       const shellMs = performance.now() - start
       await page.getByText(marker, { exact: false }).first().waitFor({ state: 'visible', timeout: 120000 })
