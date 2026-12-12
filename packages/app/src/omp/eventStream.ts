@@ -12,6 +12,9 @@ import {
   type CommandRecord,
   type JsonObject,
   type PackageProgress,
+  createToolUpdateDeltaDecoder,
+  ToolDeltaGapError,
+  type ToolUpdateDeltaDecoder,
 } from '@ompiui/protocol'
 import type { AgentMessage, AgentSessionEvent, PiLiveMessage, ToolResultMessage } from './domain/index.js'
 import type { ProviderAuthEvent, SessionsActivitySnapshot, SessionActivityStatus } from '@ompiui/protocol'
@@ -152,6 +155,7 @@ class PiEventStream {
   }
 
   private ws: PiSocket | null = null
+  private readonly toolDeltaDecoder: ToolUpdateDeltaDecoder = createToolUpdateDeltaDecoder()
   private readonly diagnostics = new BrowserDiagnostics(message => this.send(message))
   private lastCloseCode: number | undefined
   private lastProblemCode: string | undefined
@@ -511,6 +515,7 @@ class PiEventStream {
     }
     ws.onclose = event => {
       if (this.ws !== ws) return
+      this.toolDeltaDecoder.reset()
       faultSocketClosed(event.code)
       setEventStreamState('disconnected', this.reconnectAttempts)
       if (this.stableTimer) clearTimeout(this.stableTimer)
@@ -577,7 +582,7 @@ class PiEventStream {
       const cursor = this.cursors.get(eventStreamKey(stream))
       if (cursor) cursors[eventStreamKey(stream)] = cursor
     }
-    this.send({ type: 'subscribe', protocolVersion: PROTOCOL_VERSION, streams, cursors, terminalSecret: getOptionalTerminalSecret() })
+    this.send({ type: 'subscribe', protocolVersion: PROTOCOL_VERSION, streams, cursors, terminalSecret: getOptionalTerminalSecret(), toolUpdateDelta: 1 })
 
     // 主动把订阅中 session 的运行时 state 拿回来：页面刷新 / ws 重连后
     // state store 是空的，而它只依赖“新事件到达后被动拉取” —— 活跃中的
@@ -610,6 +615,23 @@ class PiEventStream {
       return
     }
     annotateTraffic?.(message)
+    try {
+      message = this.toolDeltaDecoder.decode(message)
+    } catch (error) {
+      if (!(error instanceof ToolDeltaGapError)) throw error
+      const stream = (message as unknown as { event?: EventEnvelope }).event?.stream
+      this.toolDeltaDecoder.reset()
+      if (stream?.kind === 'session') {
+        this.scheduleBranchRefresh(stream.id)
+        this.scheduleStateRefresh(stream.id)
+      }
+      if (stream) this.queueResync(eventStreamKey(stream), (message as unknown as { event?: EventEnvelope }).event?.cursor)
+      // A decoder-only reset cannot clear the server encoder's base for this
+      // connection; reconnect so both sides restart from a full frame.
+      this.closeSocket('tool_delta_gap')
+      this.scheduleReconnect()
+      return
+    }
     if ('type' in message && message.type === 'hello' && message.protocolVersion === PROTOCOL_VERSION) {
       serverStore.applyServerConnectedTimestamp(serverStore.getActiveServerId(), message.timestamp)
       this.liveHistoryAfter = serverStore.getActiveCalibratedNow() ?? Date.now()

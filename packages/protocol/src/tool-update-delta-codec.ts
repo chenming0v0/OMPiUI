@@ -1,0 +1,268 @@
+import { isJsonObject, type JsonObject } from "./json.js";
+import { jsonByteSize } from "./json-byte-size.js";
+import { LIVE_TOOL_OUTPUT_MAX_BYTES } from "./session-page.js";
+import type { EventEnvelope, EventServerMessage } from "./envelope.js";
+
+/**
+ * Opt-in lossless delta for cumulative `tool_execution_update` live text
+ * (canonical API v1).
+ *
+ * Full frames keep the legacy `{channel:"event",event}` shell untouched.
+ * Delta frames use an independent shell: the current envelope copied
+ * verbatim, with `payload.event.partialResult.content[0].text` replaced by
+ * the appended increment only (single-text-block shape only; every other
+ * shape stays full). No fields are injected into user payloads.
+ *
+ * State is keyed by [stream.kind, stream.id, cursor.epoch, toolCallId] and
+ * stores the last committed cumulative text window plus its cursor sequence.
+ * `baseLength` is that text's JS string length; `baseSequence` is the last
+ * successfully sent sequence for the key. The live text reaching this layer
+ * is already suffix-capped to LIVE_TOOL_OUTPUT_MAX_BYTES, so a sliding
+ * window step simply falls back to full. Bounds: 64 keys and 256 KiB of
+ * retained text (UTF-8 bytes), deterministic LRU eviction on both sides.
+ * `prepare` never mutates state; the caller commits only after send
+ * admission succeeds (reserveWire), and drops the pending frame otherwise.
+ */
+
+const MAX_KEYS = 64;
+const MAX_TOTAL_BYTES = LIVE_TOOL_OUTPUT_MAX_BYTES;
+const utf8Encoder = new TextEncoder();
+
+/** UTF-8 byte length without Node Buffer (browser-safe). */
+function utf8Bytes(text: string): number {
+  return utf8Encoder.encode(text).length;
+}
+
+export class ToolDeltaGapError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ToolDeltaGapError";
+  }
+}
+
+export type ToolDeltaServerMessage = {
+  channel: "tool_delta";
+  event: EventEnvelope;
+  baseLength: number;
+  baseSequence: number;
+};
+
+type ToolTextState = {
+  text: string;
+  sequence: number;
+};
+
+function stateKey(envelope: EventEnvelope, toolCallId: string): string {
+  return JSON.stringify([envelope.stream.kind, envelope.stream.id, envelope.cursor.epoch, toolCallId]);
+}
+
+function toolText(envelope: EventEnvelope): { toolCallId: string; text: string } | undefined {
+  if (envelope.channel !== "pi.event" || !isJsonObject(envelope.payload)) return undefined;
+  const event = envelope.payload.event;
+  if (!isJsonObject(event) || event.type !== "tool_execution_update") return undefined;
+  if (typeof event.toolCallId !== "string" || !event.toolCallId) return undefined;
+  const partialResult = event.partialResult;
+  if (!isJsonObject(partialResult) || !Array.isArray(partialResult.content)) return undefined;
+  if (partialResult.content.length !== 1) return undefined;
+  const block = partialResult.content[0];
+  if (!isJsonObject(block) || block.type !== "text" || typeof block.text !== "string") return undefined;
+  return { toolCallId: event.toolCallId, text: block.text };
+}
+
+function withText(envelope: EventEnvelope, text: string): EventEnvelope {
+  const payload = envelope.payload as JsonObject;
+  const event = payload.event as JsonObject;
+  const partialResult = event.partialResult as JsonObject;
+  const block = (partialResult.content as JsonObject[])[0] as JsonObject;
+  return {
+    ...envelope,
+    payload: {
+      ...payload,
+      event: {
+        ...event,
+        partialResult: { ...partialResult, content: [{ ...block, text }] },
+      },
+    },
+  };
+}
+
+function toolEndId(envelope: EventEnvelope): string | undefined {
+  if (envelope.channel !== "pi.event" || !isJsonObject(envelope.payload)) return undefined;
+  const event = envelope.payload.event;
+  if (!isJsonObject(event)) return undefined;
+  if (event.type === "tool_execution_end") {
+    return typeof event.toolCallId === "string" && event.toolCallId ? event.toolCallId : undefined;
+  }
+  if (event.type === "message_end") {
+    const message = event.message;
+    if (isJsonObject(message) && message.role === "toolResult" && typeof message.toolCallId === "string" && message.toolCallId) {
+      return message.toolCallId;
+    }
+  }
+  return undefined;
+}
+
+class BoundedToolStates {
+  private readonly states = new Map<string, ToolTextState>();
+  private totalBytes = 0;
+
+  get(key: string): ToolTextState | undefined {
+    return this.states.get(key);
+  }
+
+  /** LRU touch on commit; evict least-recently-used until the bounds hold. */
+  commit(key: string, state: ToolTextState): boolean {
+    const bytes = utf8Bytes(state.text);
+    if (bytes > MAX_TOTAL_BYTES) return false;
+    const previous = this.states.get(key);
+    if (previous) this.totalBytes -= utf8Bytes(previous.text);
+    this.states.delete(key);
+    while (this.states.size >= MAX_KEYS || this.totalBytes + bytes > MAX_TOTAL_BYTES) {
+      const oldest = this.states.keys().next().value;
+      if (oldest === undefined) break;
+      const evicted = this.states.get(oldest)!;
+      this.totalBytes -= utf8Bytes(evicted.text);
+      this.states.delete(oldest);
+    }
+    this.states.set(key, state);
+    this.totalBytes += bytes;
+    return true;
+  }
+
+  delete(key: string): void {
+    const previous = this.states.get(key);
+    if (!previous) return;
+    this.totalBytes -= utf8Bytes(previous.text);
+    this.states.delete(key);
+  }
+
+  clear(): void {
+    this.states.clear();
+    this.totalBytes = 0;
+  }
+}
+
+function seed(text: string, sequence: number): ToolTextState {
+  return { text, sequence };
+}
+
+/** Monotonic commit: never roll state backward on replayed older frames. */
+function commitGuarded(states: BoundedToolStates, key: string, state: ToolTextState): void {
+  const existing = states.get(key);
+  if (existing && state.sequence <= existing.sequence) return;
+  if (!states.commit(key, state)) states.delete(key);
+}
+
+export interface ToolUpdateDeltaEncoder {
+  prepare(frame: { channel: "event"; event: EventEnvelope }): { frame: EventServerMessage; commit(): void };
+  reset(): void;
+}
+
+export function createToolUpdateDeltaEncoder(): ToolUpdateDeltaEncoder {
+  const states = new BoundedToolStates();
+  return {
+    prepare({ event: envelope }) {
+      const full: EventServerMessage = { channel: "event", event: envelope };
+      const shape = toolText(envelope);
+      if (!shape) {
+        const ended = toolEndId(envelope);
+        if (!ended) return { frame: full, commit: () => undefined };
+        const key = stateKey(envelope, ended);
+        return { frame: full, commit: () => states.delete(key) };
+      }
+      const key = stateKey(envelope, shape.toolCallId);
+      const previous = states.get(key);
+      const seedCommit = () => { commitGuarded(states, key, seed(shape.text, envelope.cursor.sequence)); };
+      if (!previous || envelope.cursor.sequence <= previous.sequence) {
+        return { frame: full, commit: seedCommit };
+      }
+      if (!shape.text.startsWith(previous.text)) {
+        // Rewrite or sliding window: full frame, reseed on commit.
+        return { frame: full, commit: seedCommit };
+      }
+      const appended = shape.text.slice(previous.text.length);
+      if (!appended) return { frame: full, commit: seedCommit };
+      if (utf8Bytes(shape.text) > MAX_TOTAL_BYTES) {
+        return { frame: full, commit: () => states.delete(key) };
+      }
+      if (utf8Bytes(appended) >= utf8Bytes(shape.text)) {
+        return { frame: full, commit: seedCommit };
+      }
+      const frame: ToolDeltaServerMessage = {
+        channel: "tool_delta",
+        event: withText(envelope, appended),
+        baseLength: previous.text.length,
+        baseSequence: previous.sequence,
+      };
+      // Whole-frame comparison: delta only when the serialized delta frame
+      // is strictly smaller than the full frame (includes envelope + shell).
+      if (jsonByteSize(frame, Number.MAX_SAFE_INTEGER) >= jsonByteSize(full, Number.MAX_SAFE_INTEGER)) {
+        return { frame: full, commit: seedCommit };
+      }
+      const text = shape.text;
+      const sequence = envelope.cursor.sequence;
+      return {
+        frame,
+        commit: () => {
+          if (!states.commit(key, seed(text, sequence))) states.delete(key);
+        },
+      };
+    },
+    reset: () => states.clear(),
+  };
+}
+
+export interface ToolUpdateDeltaDecoder {
+  decode(frame: EventServerMessage): EventServerMessage;
+  reset(): void;
+}
+
+export function createToolUpdateDeltaDecoder(): ToolUpdateDeltaDecoder {
+  const states = new BoundedToolStates();
+  return {
+    decode(frame) {
+      if (!("channel" in frame) || frame.channel !== "tool_delta") {
+        const envelope = "channel" in frame && frame.channel === "event" ? frame.event : undefined;
+        if (isJsonObject(envelope) && envelope.channel === "pi.event") {
+          const ended = toolEndId(envelope);
+          if (ended) states.delete(stateKey(envelope, ended));
+          const shape = toolText(envelope);
+          if (shape && !ended) {
+            const key = stateKey(envelope, shape.toolCallId);
+            const existing = states.get(key);
+            if (!existing || envelope.cursor.sequence > existing.sequence) {
+              if (!states.commit(key, seed(shape.text, envelope.cursor.sequence))) states.delete(key);
+            }
+          }
+        }
+        return frame;
+      }
+      const delta = frame;
+      const envelope = delta.event;
+      const shape = toolText(envelope);
+      if (!shape) throw new ToolDeltaGapError("tool delta frame without single-text update shape");
+      const key = stateKey(envelope, shape.toolCallId);
+      const previous = states.get(key);
+      if (
+        !previous ||
+        previous.text.length !== delta.baseLength ||
+        previous.sequence !== delta.baseSequence ||
+        envelope.cursor.sequence <= previous.sequence
+      ) {
+        throw new ToolDeltaGapError(`tool delta base mismatch for ${shape.toolCallId}`);
+      }
+      const text = previous.text + shape.text;
+      if (utf8Bytes(text) > MAX_TOTAL_BYTES) {
+        states.delete(key);
+        throw new ToolDeltaGapError(`tool delta exceeds retained bound for ${shape.toolCallId}`);
+      }
+      if (!states.commit(key, { text, sequence: envelope.cursor.sequence })) {
+        states.delete(key);
+        throw new ToolDeltaGapError(`tool delta state bound exceeded for ${shape.toolCallId}`);
+      }
+      return { channel: "event", event: withText(envelope, text) };
+    },
+    reset: () => states.clear(),
+  };
+}
+

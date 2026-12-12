@@ -23,6 +23,7 @@ export * from "./utf8.js"
 export * from "./device-discovery.js"
 export * from "./reasoning-translation.js"
 export * from "./ui-history.js"
+export * from "./tool-update-delta-codec.js"
 
 export type OmpRuntimeCandidate = {
   path: string
