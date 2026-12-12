@@ -1,0 +1,83 @@
+name: Weak-network evaluation
+
+on:
+  push:
+    branches: [perf/weaknet-swarm]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weaknet-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    name: Measure ${{ matrix.variant }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, candidate]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Freeze coordinator evaluation separately from product
+        env:
+          VARIANT: ${{ matrix.variant }}
+          EVALUATION_SHA: ${{ github.sha }}
+        run: |
+          cp -a scripts/weaknet-evaluation "$RUNNER_TEMP/weaknet-evaluation"
+          (cd "$RUNNER_TEMP/weaknet-evaluation" && sha256sum *.mjs *.json) > "$RUNNER_TEMP/weaknet-evaluation.sha256"
+          product="$EVALUATION_SHA"
+          if [ "$VARIANT" = baseline ]; then product=426ef7c192f88c2b2090b780b864366b1349391f; fi
+          git checkout --detach "$product"
+          echo "WEAKNET_PRODUCT_SHA=$product" >> "$GITHUB_ENV"
+          echo "WEAKNET_EVALUATION_SHA=$EVALUATION_SHA" >> "$GITHUB_ENV"
+          echo "WEAKNET_PRODUCT_ROOT=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          echo "WEAKNET_OUTPUT=$RUNNER_TEMP/weaknet-result.json" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup-workspace
+      - uses: ./.github/actions/setup-omp-test
+        with:
+          version: 19.1.1
+      - name: Verify frozen evaluation hashes
+        run: (cd "$RUNNER_TEMP/weaknet-evaluation" && sha256sum -c "$RUNNER_TEMP/weaknet-evaluation.sha256")
+      - name: Run production transport and complete-content evaluation
+        run: node --import tsx "$RUNNER_TEMP/weaknet-evaluation/run.mjs"
+      - name: Verify evaluation was not modified
+        if: always()
+        run: (cd "$RUNNER_TEMP/weaknet-evaluation" && sha256sum -c "$RUNNER_TEMP/weaknet-evaluation.sha256")
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: weaknet-${{ matrix.variant }}
+          path: |
+            ${{ runner.temp }}/weaknet-result.json
+            ${{ runner.temp }}/weaknet-evaluation.sha256
+          if-no-files-found: error
+          retention-days: 14
+  compare:
+    name: Compare identical workloads
+    needs: measure
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: weaknet-*
+          path: comparison
+      - name: Compare all declared scenarios
+        run: node scripts/weaknet-evaluation/compare.mjs comparison/weaknet-baseline/weaknet-result.json comparison/weaknet-candidate/weaknet-result.json comparison/report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: weaknet-comparison
+          path: comparison/report.json
+          if-no-files-found: error

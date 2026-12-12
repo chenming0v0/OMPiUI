@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "owner": "coordinator-only; optimization agents must not edit any evaluation file",
+  "baseline": "426ef7c192f88c2b2090b780b864366b1349391f",
+  "dataset": "Declared synthetic coding sessions made from frozen public project source; not user traces",
+  "repeats": 5,
+  "profiles": [
+    { "name": "unthrottled", "downloadKbps": 0, "uploadKbps": 0, "rttMs": 0 },
+    { "name": "weak-512k-200ms", "downloadKbps": 512, "uploadKbps": 128, "rttMs": 200 }
+  ],
+  "page": { "limit": 100, "maxBytes": 131072 },
+  "sessions": 24,
+  "historyEntries": 120,
+  "toolUpdates": 40,
+  "toolChunkChars": 768,
+  "streamIntervalMs": 55,
+  "sourceCorpusBytes": "recorded from corpus.json SHA256, never chosen from candidate source",
+  "byteScope": "Observed TCP application stream bytes: HTTP headers, bodies, WS frames and relay framing. Excludes TLS, TCP/IP headers/retransmissions. Direct, relay visitor and relay backend legs reported separately, never summed together.",
+  "networkModel": "Bounded TCP proxy with per-direction serialization-rate scheduling and fixed one-way propagation delay. No packet loss/jitter/reordering claimed. Rates are kilobits/s, not bytes/s.",
+  "goal": { "candidateToBaselineMax": 0.2, "perScenarioByteRegressionMax": 1.1, "latencyRegressionMax": 1.15 },
+  "claims": "Per-scenario results mandatory. A successful individual stream workload is not a claim that total application traffic improves 5x. Any parity failure fails evaluation, even if traffic decreases. CPU and RSS reported; no invented resource guarantee."
+}
