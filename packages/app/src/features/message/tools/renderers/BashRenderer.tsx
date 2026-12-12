@@ -8,7 +8,7 @@
  * - exit code 内联在输出末尾
  */
 
-import { Component, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { MaximizeIcon, MinimizeIcon } from '../../../../components/Icons'
 import { CopyButton } from '../../../../components/ui'
@@ -24,18 +24,8 @@ import { useSessionNavigation } from '../../../../contexts/SessionNavigationCont
 import { serverStore } from '../../../../store/serverStore'
 import { descriptorFromDetails, listToolInteractions } from '../../../../omp/toolInteraction'
 import { toolInteractionStore, useToolInteractionDescriptor } from '../../../../omp/toolInteractionStore'
+import { ToolInteractionTerminal } from './ToolInteractionTerminal'
 import { FullOutputControl } from './FullOutputControl'
-
-function createToolInteractionTerminal() {
-  return lazy(() =>
-    import('./ToolInteractionTerminal').then((module) => ({ default: module.ToolInteractionTerminal })),
-  )
-}
-
-// Per-instance lazy type: React.lazy caches a rejected load on the type
-// itself, so each retry must build a FRESH per-instance lazy type (useMemo
-// keyed by retryKey below) — never a module-global holder, which would
-// remount every other terminal instance on any single retry.
 
 // ============================================
 // Main
@@ -85,68 +75,13 @@ export function BashRenderer(props: ToolRendererProps) {
   // an effect-driven extra render.
   if (showTerminal && identity && attachedIdentity !== identity) setAttachedIdentity(identity)
   if (showTerminal && descriptor) return <>
-    <LazyToolTerminal
-      key={`${serverId}:${descriptor.executionId}`}
-      descriptor={descriptor}
-      serverId={serverId}
-      readOnly={completed}
-      onFullscreenChange={onFullscreenChange}
-      fallback={<StaticBashRenderer {...props} onFullscreenChange={undefined} />}
-    />
+    <ToolInteractionTerminal descriptor={descriptor} serverId={serverId} readOnly={completed} onFullscreenChange={onFullscreenChange} />
     {completed && <StaticBashRenderer {...props} onFullscreenChange={undefined} />}
   </>
   return <>
     <StaticBashRenderer {...props} />
     {saved && <button type="button" className="mt-1 text-[length:var(--fs-xs)] text-text-500 hover:text-text-100" onClick={() => setReplay(true)}>{t('toolInteraction.replay')}</button>}
   </>
-}
-
-type ToolInteractionTerminalProps = {
-  descriptor: import('@ompiui/protocol').ToolInteractionDescriptor
-  serverId: string
-  readOnly?: boolean
-  onFullscreenChange?: (open: boolean) => void
-}
-
-// Deferred xterm chunk: while it loads (or if it fails) the static bash
-// surface shows the same command/output, so nothing is hidden and a chunk
-// failure never reaches the root error page. The PTY itself keeps running
-// server-side; attaching late replays from the cursor, so no output is lost.
-function LazyToolTerminal(props: ToolInteractionTerminalProps & { fallback: ReactNode }) {
-  const [retryKey, setRetryKey] = useState(0)
-  const ToolInteractionTerminal = useMemo(() => createToolInteractionTerminal(), [retryKey])
-  const { fallback, ...terminalProps } = props
-  const retryFallback = (
-    <>
-      {fallback}
-      <button
-        type="button"
-        className="mt-1 text-[length:var(--fs-xs)] text-text-500 hover:text-text-100"
-        onClick={() => setRetryKey((key) => key + 1)}
-      >
-        Retry loading terminal
-      </button>
-    </>
-  )
-  return (
-    <LazyChunkBoundary key={retryKey} fallback={retryFallback}>
-      <Suspense fallback={fallback}>
-        <ToolInteractionTerminal {...terminalProps} />
-      </Suspense>
-    </LazyChunkBoundary>
-  )
-}
-
-class LazyChunkBoundary extends Component<{ children: ReactNode; fallback: ReactNode }, { failed: boolean }> {
-  state = { failed: false }
-
-  static getDerivedStateFromError(): { failed: boolean } {
-    return { failed: true }
-  }
-
-  render(): ReactNode {
-    return this.state.failed ? this.props.fallback : this.props.children
-  }
 }
 
 function StaticBashRenderer({ execution, partKey, data, onFullscreenChange }: ToolRendererProps) {
