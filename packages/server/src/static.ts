@@ -1,8 +1,10 @@
 import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { createGzip } from "node:zlib";
+import { brotliCompress, constants, createGzip, gzip } from "node:zlib";
 import { pipeline } from "node:stream";
+import { selectHttpEncoding, type HttpContentEncoding } from "./http-output.js";
 
 /**
  * Static hosting for the web client — lets a browser (desktop or phone) hit
@@ -32,6 +34,56 @@ const MIME_TYPES: Record<string, string> = {
 
 function contentType(path: string): string {
   return MIME_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream";
+}
+
+// Bounded compressed-result cache: at most 8 MiB of compressed buffers
+// and at most 64 entries, keyed by path+size+mtime+encoding so a changed
+// file never serves stale bytes. Insertion-order eviction; entries larger
+// than the byte cap are served but never stored. Compression itself is
+// async (single-flight per key, at most 4 flights in total) so a cold
+// cache never blocks the event loop or spawns unbounded concurrent
+// reads/compressions on first-open chunk bursts; excess requests use the
+// streaming finish path. Files above the cacheable size stream.
+const COMPRESSED_CACHE_MAX_BYTES = 8 * 1024 * 1024;
+const COMPRESSED_CACHE_MAX_ENTRIES = 64;
+const COMPRESSED_CACHE_MAX_FILE_BYTES = 8 * 1024 * 1024;
+const compressedCache = new Map<string, Buffer>();
+let compressedCacheBytes = 0;
+const compressedFlights = new Map<string, Promise<Buffer | undefined>>();
+const COMPRESSED_MAX_FLIGHTS = 4;
+
+function cachePutCompressed(key: string, value: Buffer): void {
+  if (value.length > COMPRESSED_CACHE_MAX_BYTES) return;
+  const previous = compressedCache.get(key);
+  if (previous) {
+    compressedCacheBytes -= previous.length;
+    compressedCache.delete(key);
+  }
+  while (
+    compressedCache.size >= COMPRESSED_CACHE_MAX_ENTRIES ||
+    compressedCacheBytes + value.length > COMPRESSED_CACHE_MAX_BYTES
+  ) {
+    const oldest = compressedCache.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    compressedCacheBytes -= compressedCache.get(oldest)!.length;
+    compressedCache.delete(oldest);
+  }
+  compressedCache.set(key, value);
+  compressedCacheBytes += value.length;
+}
+
+function compressBuffer(raw: Buffer, encoding: HttpContentEncoding): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const callback = (error: Error | null, result: Buffer) => {
+      if (error) reject(error);
+      else resolve(result);
+    };
+    if (encoding === "br") {
+      brotliCompress(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }, callback);
+    } else {
+      gzip(raw, callback);
+    }
+  });
 }
 
 /** Resolve a URL path inside root; returns undefined for traversal attempts. */
@@ -81,18 +133,34 @@ export function createStaticServer(root: string): StaticServer | undefined {
     cache: boolean,
   ): boolean => {
     const stat = statSync(path);
-    const compress =
+    const compressible =
       !req.headers.range &&
       /\.(html|[cm]?js|css|json|svg|map|webmanifest)$/.test(path) &&
-      stat.size >= 1024 &&
-      String(req.headers["accept-encoding"] ?? "")
-        .split(",")
-        .some(
-          (value) =>
-            /^gzip(?:\s*;|$)/.test(value.trim()) &&
-            !/q=0(?:\.0*)?(?:\s|$)/.test(value),
-        );
-    const etag = `W/"${stat.size.toString(16)}-${stat.mtimeMs.toString(16)}${compress ? "-gzip" : ""}"`;
+      stat.size >= 1024;
+    const encoding: HttpContentEncoding | undefined = compressible
+      ? selectHttpEncoding(req.headers["accept-encoding"])
+      : undefined;
+    // Files above the cacheable size are never read whole. Oversize files
+    // keep the baseline streaming gzip path (createGzip inside finish)
+    // whenever the client accepts gzip — including br-preferring clients
+    // (streaming brotli is not used, keeping compression CPU bounded);
+    // br-only clients without gzip acceptance serve identity. Gzip
+    // acceptance reuses the selector: appending br;q=0 overrides any
+    // original br, so the result is gzip exactly when gzip is acceptable.
+    let streamGzip =
+      compressible &&
+      stat.size > COMPRESSED_CACHE_MAX_FILE_BYTES &&
+      (encoding === "gzip" ||
+        (encoding === "br" &&
+          selectHttpEncoding((req.headers["accept-encoding"] ?? "") + ", br;q=0") ===
+            "gzip"));
+    const cacheKey =
+      encoding && stat.size <= COMPRESSED_CACHE_MAX_FILE_BYTES
+        ? `${path}|${stat.size}|${stat.mtimeMs}|${encoding}`
+        : undefined;
+    const finish = (compressed: Buffer | undefined, servedEncoding: HttpContentEncoding | undefined): boolean => {
+    if (res.destroyed || res.headersSent) return false;
+    const etag = `W/"${stat.size.toString(16)}-${stat.mtimeMs.toString(16)}${servedEncoding ? `-${servedEncoding === "br" ? "br" : "gzip"}` : ""}${streamGzip ? "-gzip" : ""}"`;
     const headers: Record<string, string | number> = {
       "content-type": contentType(path),
       "cache-control": cache
@@ -207,11 +275,16 @@ export function createStaticServer(root: string): StaticServer | undefined {
       status = 206;
       headers["content-range"] = `bytes ${start}-${end}/${stat.size}`;
     }
-    if (compress) headers["content-encoding"] = "gzip";
+    if (servedEncoding) headers["content-encoding"] = servedEncoding;
+    else if (streamGzip) headers["content-encoding"] = "gzip";
     else headers["content-length"] = Math.max(0, end - start + 1);
     res.writeHead(status, headers);
     if (headOnly) {
       res.end();
+      return true;
+    }
+    if (compressed) {
+      res.end(compressed);
       return true;
     }
     const source = createReadStream(
@@ -221,8 +294,59 @@ export function createStaticServer(root: string): StaticServer | undefined {
     const failed = (error: NodeJS.ErrnoException | null) => {
       if (error) res.destroy(error);
     };
-    if (compress) pipeline(source, createGzip(), res, failed);
+    if (streamGzip && !compressed) pipeline(source, createGzip(), res, failed);
     else pipeline(source, res, failed);
+    return true;
+    };
+    if (!encoding || !cacheKey) {
+      finish(undefined, undefined);
+      return true;
+    }
+    const hit = compressedCache.get(cacheKey);
+    if (hit) {
+      finish(hit, encoding);
+      return true;
+    }
+    let flight = compressedFlights.get(cacheKey);
+    if (!flight && compressedFlights.size >= COMPRESSED_MAX_FLIGHTS) {
+      // Flight budget exhausted (first-open chunk burst): serve via the
+      // streaming finish path instead of queueing more whole-file reads.
+      if (
+        encoding === "gzip" ||
+        (encoding === "br" &&
+          selectHttpEncoding((req.headers["accept-encoding"] ?? "") + ", br;q=0") ===
+            "gzip")
+      ) {
+        streamGzip = true;
+      }
+      finish(undefined, undefined);
+      return true;
+    }
+    if (!flight) {
+      flight = (async (): Promise<Buffer | undefined> => {
+        try {
+          const raw = await readFile(path);
+          const result = await compressBuffer(raw, encoding);
+          if (result.length < stat.size) {
+            cachePutCompressed(cacheKey, result);
+            return result;
+          }
+        } catch {
+          return undefined;
+        }
+        return undefined;
+      })();
+      compressedFlights.set(cacheKey, flight);
+      void flight.finally(() => {
+        if (compressedFlights.get(cacheKey) === flight) compressedFlights.delete(cacheKey);
+      });
+    }
+    void flight
+      .then(
+        (result) => finish(result, result ? encoding : undefined),
+        () => finish(undefined, undefined),
+      )
+      .catch((error: unknown) => res.destroy(error instanceof Error ? error : undefined));
     return true;
   };
 
