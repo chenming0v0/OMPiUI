@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "owner": "coordinator-only; optimization agents must not edit any evaluation file",
   "baseline": "426ef7c192f88c2b2090b780b864366b1349391f",
   "dataset": "Declared synthetic coding sessions made from frozen public project source; not user traces",
