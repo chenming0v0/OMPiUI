@@ -103,7 +103,7 @@ export function useBackgroundJobs(sessionId: string | null | undefined, enabled:
       if (loading || controller.signal.aborted) return
       loading = true
       let delay = BACKGROUND_JOB_DISCOVERY_MS
-      if (document.visibilityState === 'hidden') {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         // Hidden: skip the request but keep the discovery chain alive; the
         // visibilitychange listener below reloads immediately on return.
         loading = false
@@ -140,16 +140,16 @@ export function useBackgroundJobs(sessionId: string | null | undefined, enabled:
     }
     void load()
     const onVisibilityChange = () => {
-      if (document.visibilityState !== 'hidden' && !loading) {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'hidden' && !loading) {
         if (timer) clearTimeout(timer)
         void load()
       }
     }
-    document.addEventListener('visibilitychange', onVisibilityChange)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange)
     return () => {
       controller.abort()
       if (timer) clearTimeout(timer)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }, [sessionId, enabled, refreshToken])
 

@@ -31,18 +31,18 @@ export class SessionActivityWatchdog {
     this.timer = setInterval(() => {
       void this.tick()
     }, this.intervalMs)
-    document.addEventListener('visibilitychange', this.onVisibilityChange)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisibilityChange)
     void this.tick()
   }
 
   private onVisibilityChange = (): void => {
-    if (document.visibilityState !== 'hidden') void this.tick()
+    if (typeof document !== 'undefined' && document.visibilityState !== 'hidden') void this.tick()
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
-    document.removeEventListener('visibilitychange', this.onVisibilityChange)
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibilityChange)
     for (const controller of this.flights.values()) controller.abort()
     this.flights.clear()
   }
@@ -59,7 +59,7 @@ export class SessionActivityWatchdog {
   }
 
   private async checkSessions(sessionIds: Iterable<string>): Promise<void> {
-    if (document.visibilityState === 'hidden') return
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
     for (const sessionId of sessionIds) {
       if (this.flights.has(sessionId)) continue
       const controller = new AbortController()

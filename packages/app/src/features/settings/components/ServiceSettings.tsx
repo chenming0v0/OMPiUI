@@ -273,7 +273,7 @@ export function ServiceSettings() {
     let cancelled = false
     let pending = false
     const load = () => {
-      if (cancelled || pending || document.visibilityState === 'hidden') return
+      if (cancelled || pending || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return
       pending = true
       void fetchHostTunnel()
         .then(next => {
@@ -286,12 +286,12 @@ export function ServiceSettings() {
     }
     load()
     const timer = window.setInterval(load, 5000)
-    const resume = () => { if (document.visibilityState === 'visible') load() }
-    document.addEventListener('visibilitychange', resume)
+    const resume = () => { if (typeof document !== 'undefined' && document.visibilityState === 'visible') load() }
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', resume)
     return () => {
       cancelled = true
       window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', resume)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', resume)
     }
   }, [activeServerGeneration, running])
 
