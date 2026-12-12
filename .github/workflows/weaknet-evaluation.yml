@@ -28,7 +28,7 @@ jobs:
       - name: Freeze coordinator evaluation separately from product
         env:
           VARIANT: ${{ matrix.variant }}
-          EVALUATION_SHA: 567fc70cf9f479bc28bba5b66c5d534cb6354288
+          EVALUATION_SHA: 61d8bab56db42f60b949c9790ce12f6b8c04b7fc
           CANDIDATE_SHA: ${{ github.sha }}
         run: |
           mkdir -p "$RUNNER_TEMP/weaknet-evaluation"
@@ -82,7 +82,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: 567fc70cf9f479bc28bba5b66c5d534cb6354288
+          ref: 61d8bab56db42f60b949c9790ce12f6b8c04b7fc
       - uses: actions/setup-node@v6
         with:
           node-version: 22
