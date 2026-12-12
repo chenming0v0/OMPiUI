@@ -2,7 +2,7 @@ import type { ServerResponse } from "node:http";
 import { brotliCompress, constants, gzip } from "node:zlib";
 
 export type HttpContentEncoding = "br" | "gzip";
-const BROTLI_QUALITY = 5;
+const BROTLI_QUALITY = 6;
 
 function encodingQuality(header: string | undefined, encoding: HttpContentEncoding): number {
   let explicit: number | undefined;
