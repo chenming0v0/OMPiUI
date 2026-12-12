@@ -95,11 +95,17 @@ export function useBackgroundJobs(sessionId: string | null | undefined, enabled:
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     const load = async () => {
+      let delay = BACKGROUND_JOB_DISCOVERY_MS
+      if (document.visibilityState === 'hidden') {
+        // Hidden: skip the request but keep the discovery chain alive; the
+        // visibilitychange listener below reloads immediately on return.
+        timer = setTimeout(load, delay)
+        return
+      }
       if (!runtimeActive(sessionId)) {
         setSnapshot(EMPTY)
         return
       }
-      let delay = BACKGROUND_JOB_DISCOVERY_MS
       try {
         const next = parseAsyncJobSnapshot(await getPiAsyncJobs(sessionId, controller.signal))
         if (controller.signal.aborted) return
@@ -120,9 +126,17 @@ export function useBackgroundJobs(sessionId: string | null | undefined, enabled:
       timer = setTimeout(load, delay)
     }
     void load()
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'hidden') {
+        if (timer) clearTimeout(timer)
+        void load()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
     return () => {
       controller.abort()
       if (timer) clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }, [sessionId, enabled, refreshToken])
 

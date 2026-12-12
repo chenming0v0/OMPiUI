@@ -271,7 +271,10 @@ export function ServiceSettings() {
   // 隧道运行状态轮询：隧道在服务端后台自动重连，状态只存在那里
   useEffect(() => {
     let cancelled = false
+    let pending = false
     const load = () => {
+      if (cancelled || pending || document.visibilityState === 'hidden') return
+      pending = true
       void fetchHostTunnel()
         .then(next => {
           if (!cancelled) setTunnelSnapshot({ generation: activeServerGeneration, status: next })
@@ -279,12 +282,16 @@ export function ServiceSettings() {
         .catch(() => {
           if (!cancelled) setTunnelSnapshot({ generation: activeServerGeneration, status: null })
         })
+        .finally(() => { pending = false })
     }
     load()
     const timer = window.setInterval(load, 5000)
+    const resume = () => { if (document.visibilityState === 'visible') load() }
+    document.addEventListener('visibilitychange', resume)
     return () => {
       cancelled = true
       window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', resume)
     }
   }, [activeServerGeneration, running])
 
