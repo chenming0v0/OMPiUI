@@ -20,6 +20,7 @@ let nextId = 1
 
 const pendingRequests = new Map<number, PendingRequest>()
 const latestRequestByKey = new Map<string, number>()
+const plainLanguages = new Set(['text', 'txt', 'plain', 'plaintext'])
 
 function getWorker(): Worker {
   if (worker) return worker
@@ -130,12 +131,20 @@ async function workerHighlight(params: {
   mode: 'tokens' | 'html'
   complete?: boolean
 }): Promise<Extract<WorkerResponse, { type: 'highlight' }>> {
-  await ensureShikiWorkerReady()
-
+  // 在等待 Worker 前记录顺序，避免初始化期间的新纯文本请求被旧请求覆盖。
   const id = nextId++
-  const w = getWorker()
   latestRequestByKey.set(params.key, id)
+  if (params.mode === 'tokens' && plainLanguages.has(params.language.toLowerCase())) {
+    // 与 Worker 的纯文本分支共用后续分行逻辑；HTML 仍由 Worker 转义。
+    return {
+      type: 'highlight', id, key: params.key, code: params.text, reset: true,
+      stable: [[params.text, '']], unstable: [],
+    }
+  }
 
+  await ensureShikiWorkerReady()
+  if (id !== latestRequestByKey.get(params.key)) throw new Error('superseded')
+  const w = getWorker()
   return new Promise<Extract<WorkerResponse, { type: 'highlight' }>>((resolve, reject) => {
     pendingRequests.set(id, {
       resolve: resolve as (response: WorkerResponse) => void,
@@ -173,8 +182,6 @@ export async function highlightHtmlInWorker(params: {
 }
 
 export function disposeShikiWorkerKey(key: string) {
-  if (!worker) return
-
-  worker.postMessage({ type: 'dispose', key } satisfies WorkerRequest)
   latestRequestByKey.delete(key)
+  worker?.postMessage({ type: 'dispose', key } satisfies WorkerRequest)
 }
