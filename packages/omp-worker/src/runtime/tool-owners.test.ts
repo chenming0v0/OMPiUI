@@ -119,3 +119,59 @@ describe("bounded cross-page tool ownership (#515)", () => {
     assert.equal(rewritten.continuationFrom, undefined);
   });
 });
+
+describe("attachment projection sharing and canonical content encoding", () => {
+  it("reuses unchanged blocks and details while projecting a large image", () => {
+    const small = { type: "image", mimeType: "image/png", data: "a".repeat(100) };
+    const large = { type: "image", mimeType: "image/png", data: "b".repeat(80_000) };
+    const tail = { type: "text", text: "tail" };
+    const details = { keep: { nested: [1, 2, 3] }, image: large };
+    const entry: JsonObject = {
+      id: "img-entry", type: "message",
+      message: { role: "user", content: [small, large, tail], details },
+    };
+    const pageHead = sessionHeadFromParts({
+      sdkVersion: "test", revision: 1, header: { id: "s" }, leafId: "img-entry", entryCount: 1,
+    });
+    const projected = projectEntryAttachments(entry, pageHead);
+    const projectedMessage = projected.message as JsonObject;
+    const projectedContent = projectedMessage.content as JsonObject[];
+    assert.equal(projectedContent[0], small);
+    assert.equal(projectedContent[2], tail);
+    assert.notEqual(projectedContent[1], large);
+    assert.equal((projectedContent[1]!.attachment as JsonObject).blockIndex, 1);
+    const projectedDetails = projectedMessage.details as JsonObject;
+    assert.equal(projectedDetails.keep, details.keep);
+    assert.notEqual(projectedDetails.image, large);
+    assert.equal(((projectedDetails.image as JsonObject).attachment as JsonObject).source, "details");
+    // The source entry is never mutated by projection.
+    assert.equal(large.data.length, 80_000);
+    assert.equal(small.data.length, 100);
+  });
+
+  it("returns the source entry itself when no attachment needs projection", () => {
+    const entry: JsonObject = {
+      id: "plain", type: "message",
+      message: { role: "user", content: [{ type: "text", text: "hi" }], details: { a: [1, { b: 2 }] } },
+    };
+    const pageHead = sessionHeadFromParts({
+      sdkVersion: "test", revision: 1, header: { id: "s" }, leafId: "plain", entryCount: 1,
+    });
+    assert.equal(projectEntryAttachments(entry, pageHead), entry);
+  });
+
+  it("keeps canonical content bytes identical for reordered keys", () => {
+    const first: JsonObject = { id: "canon", z: 1, a: { y: [3, { b: 2, a: 1 }], x: "s" }, m: null };
+    const reordered: JsonObject = { m: null, a: { x: "s", y: [3, { a: 1, b: 2 }] }, id: "canon", z: 1 };
+    const firstRef = entryContentReference(first, first);
+    const secondRef = entryContentReference(reordered, reordered);
+    const firstRefContent = firstRef.contentRef as JsonObject;
+    const secondRefContent = secondRef.contentRef as JsonObject;
+    assert.equal(firstRefContent.etag, secondRefContent.etag);
+    assert.equal(firstRefContent.totalChars, secondRefContent.totalChars);
+    const firstChunk = entryContentChunk(first, first, 0);
+    const secondChunk = entryContentChunk(reordered, reordered, 0, String(firstRefContent.etag));
+    assert.equal(firstChunk.content, secondChunk.content);
+    assert.deepEqual(JSON.parse(String(firstChunk.content)), first);
+  });
+});

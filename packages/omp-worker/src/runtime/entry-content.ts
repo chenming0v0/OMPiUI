@@ -7,6 +7,34 @@ const identities = new WeakMap<JsonObject, string>()
 let retainedBytes = 0
 const MAX_CONTENT_BYTES = 64 * 1024 * 1024
 
+/** Canonical JSON with sorted object keys, byte-identical to the previous
+ * replacer-based sort, but written directly without rebuilding every node. */
+function canonicalJsonText(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) as string;
+  if (Array.isArray(value)) {
+    let text = "[";
+    for (let index = 0; index < value.length; index++) {
+      if (index) text += ",";
+      const item: unknown = value[index];
+      text += item === undefined || typeof item === "function" || typeof item === "symbol"
+        ? "null" : canonicalJsonText(item);
+    }
+    return text + "]";
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  let text = "{";
+  let first = true;
+  for (const key of keys) {
+    const item: unknown = record[key];
+    if (item === undefined || typeof item === "function" || typeof item === "symbol") continue;
+    if (!first) text += ",";
+    first = false;
+    text += JSON.stringify(key) + ":" + canonicalJsonText(item);
+  }
+  return text + "}";
+}
+
 function encoded(entry: JsonObject, projected: JsonObject): EncodedEntry {
   const identity = identities.get(entry)
   const cached = identity ? snapshots.get(identity) : undefined
@@ -15,11 +43,7 @@ function encoded(entry: JsonObject, projected: JsonObject): EncodedEntry {
     snapshots.set(identity!, cached)
     return cached
   }
-  const text = JSON.stringify(projected, (_key, value: unknown) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return value
-    const record = value as Record<string, unknown>
-    return Object.fromEntries(Object.keys(record).sort().map(key => [key, record[key]]))
-  })
+  const text = canonicalJsonText(projected);
   const bytes = Buffer.byteLength(text)
   if (bytes > MAX_CONTENT_BYTES)
     throw Object.assign(new Error("entry content exceeds the read limit"), { code: "FILE_TOO_LARGE" })

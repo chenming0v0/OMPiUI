@@ -117,20 +117,46 @@ function buildEntriesPage<T>(
   const selected: JsonObject[] = [];
   const selectedIds = new Set<string>();
   const ownerSources = pageToolOwnerSources(entries, Math.max(0, before - options.limit), before, serialize);
-  const projectedOwners = new Map<string, JsonObject>();
-  const projectOwner = (source: JsonObject): JsonObject => {
+  const projectedOwners = new Map<string, { owner: JsonObject; bytes: number }>();
+  const projectOwnerEntry = (source: JsonObject): { owner: JsonObject; bytes: number } => {
     const id = String(source.id);
-    let owner = projectedOwners.get(id);
-    if (!owner) {
-      owner = projectEntryAttachments(source, head);
+    let projected = projectedOwners.get(id);
+    if (!projected) {
+      let owner = projectEntryAttachments(source, head);
+      let bytes = Buffer.byteLength(JSON.stringify(owner));
       // Keep room for the result and envelope without dropping the owner's identity.
-      if (Buffer.byteLength(JSON.stringify(owner)) > options.maxBytes / 4)
+      if (bytes > options.maxBytes / 4) {
         owner = entryContentReference(source, owner);
-      projectedOwners.set(id, owner);
+        bytes = Buffer.byteLength(JSON.stringify(owner));
+      }
+      projected = { owner, bytes };
+      projectedOwners.set(id, projected);
     }
-    return owner;
+    return projected;
   };
-  let metadata: PageToolMetadata = {};
+  const projectOwner = (source: JsonObject): JsonObject => projectOwnerEntry(source).owner;
+  // Exact incremental accounting for the JSON size of the page tool metadata.
+  // Associations and aliases only activate while walking backwards; an owner
+  // activates when its selected result needs it and deactivates when the
+  // owner itself enters the page. Final metadata is assembled once below.
+  const TOOL_OWNERS_PREFIX = '"toolOwners":['.length;
+  const TOOL_RESULT_OWNERS_PREFIX = '"toolResultOwners":{'.length;
+  const STABLE_ENTRY_IDS_PREFIX = '"stableEntryIds":{'.length;
+  const metadataPartBytes = (count: number, entryBytes: number, prefixBytes: number): number =>
+    count ? prefixBytes + entryBytes + (count - 1) + 1 : 0;
+  const activeAssociations = new Set<string>();
+  const activeOwners = new Map<string, number>();
+  const activeAliases = new Set<string>();
+  let assocEntryBytes = 0;
+  let ownerJsonBytes = 0;
+  let aliasEntryBytes = 0;
+  const resultsByOwner = new Map<string, string[]>();
+  for (const [resultId, source] of ownerSources) {
+    if (typeof source.id !== "string") continue;
+    const list = resultsByOwner.get(source.id);
+    if (list) list.push(resultId);
+    else resultsByOwner.set(source.id, [resultId]);
+  }
   const fixedBytes = Buffer.byteLength(
     JSON.stringify({
       head,
@@ -179,8 +205,65 @@ function buildEntriesPage<T>(
       itemBytes = Buffer.byteLength(JSON.stringify(item));
     }
     selectedIds.add(String(item.id));
-    const candidateMetadata = pageToolMetadata(selectedIds, ownerSources, projectOwner, options.stableEntryIds);
-    const metadataBytes = Buffer.byteLength(JSON.stringify(candidateMetadata)) - 2;
+    // A new (older) item may match a result whose owner sits at the boundary,
+    // and may itself be the owner of already-selected newer results.
+    let addedAssocBytes = 0;
+    let addedOwnerBytes = 0;
+    let addedAliasBytes = 0;
+    const resultOwnerId = ownerSources.get(String(item.id));
+    if (resultOwnerId !== undefined && typeof resultOwnerId.id === "string"
+      && !activeAssociations.has(String(item.id))) {
+      activeAssociations.add(String(item.id));
+      addedAssocBytes = Buffer.byteLength(JSON.stringify(String(item.id)))
+        + 1 + Buffer.byteLength(JSON.stringify(resultOwnerId.id));
+      assocEntryBytes += addedAssocBytes;
+      if (!item.id || item.id !== resultOwnerId.id) {
+        const ownerKey = resultOwnerId.id;
+        if (!activeOwners.has(ownerKey)) {
+          const ownerBytes = projectOwnerEntry(resultOwnerId).bytes;
+          activeOwners.set(ownerKey, ownerBytes);
+          addedOwnerBytes = ownerBytes;
+          ownerJsonBytes += ownerBytes;
+        }
+      }
+    }
+    for (const resultId of resultsByOwner.get(String(item.id)) ?? []) {
+      if (!selectedIds.has(resultId) || activeAssociations.has(resultId))
+        continue;
+      activeAssociations.add(resultId);
+      const entryBytes = Buffer.byteLength(JSON.stringify(resultId))
+        + 1 + Buffer.byteLength(JSON.stringify(String(item.id)));
+      addedAssocBytes += entryBytes;
+      assocEntryBytes += entryBytes;
+    }
+    const stableTarget = options.stableEntryIds?.[String(item.id)];
+    if (stableTarget !== undefined && !activeAliases.has(String(item.id))) {
+      activeAliases.add(String(item.id));
+      addedAliasBytes = Buffer.byteLength(JSON.stringify(String(item.id)))
+        + 1 + Buffer.byteLength(JSON.stringify(stableTarget));
+      aliasEntryBytes += addedAliasBytes;
+    }
+    // Deactivations: this item may itself be a previously listed owner, and
+    // the alias of a newly activated owner starts counting too.
+    if (activeOwners.has(String(item.id))) {
+      ownerJsonBytes -= activeOwners.get(String(item.id))!;
+      activeOwners.delete(String(item.id));
+    }
+    if (resultOwnerId && typeof resultOwnerId.id === "string") {
+      const ownerAlias = options.stableEntryIds?.[resultOwnerId.id];
+      if (ownerAlias !== undefined && activeOwners.has(resultOwnerId.id)
+        && !activeAliases.has(resultOwnerId.id)) {
+        activeAliases.add(resultOwnerId.id);
+        const ownerAliasBytes = Buffer.byteLength(JSON.stringify(resultOwnerId.id))
+          + 1 + Buffer.byteLength(JSON.stringify(ownerAlias));
+        addedAliasBytes += ownerAliasBytes;
+        aliasEntryBytes += ownerAliasBytes;
+      }
+    }
+    const metadataBytes =
+      metadataPartBytes(activeOwners.size, ownerJsonBytes, TOOL_OWNERS_PREFIX)
+      + metadataPartBytes(activeAssociations.size, assocEntryBytes, TOOL_RESULT_OWNERS_PREFIX)
+      + metadataPartBytes(activeAliases.size, aliasEntryBytes, STABLE_ENTRY_IDS_PREFIX);
     let candidateBytes =
       fixedBytes +
       itemsBytes +
@@ -198,15 +281,19 @@ function buildEntriesPage<T>(
         throw Object.assign(new Error("entry exceeds the page byte limit"), {
           code: "FILE_TOO_LARGE",
         });
+      // Roll back this item's metadata activation; it was never selected.
+      if (addedAssocBytes) assocEntryBytes -= addedAssocBytes;
+      if (addedOwnerBytes) ownerJsonBytes -= addedOwnerBytes;
+      if (addedAliasBytes) aliasEntryBytes -= addedAliasBytes;
       break;
     }
     selected.push(item);
-    metadata = candidateMetadata;
     itemsBytes += itemBytes + (selected.length > 1 ? 1 : 0);
     index -= 1;
     if (referenced) break;
   }
   const start = index + 1;
+  const metadata: PageToolMetadata = pageToolMetadata(selectedIds, ownerSources, projectOwner, options.stableEntryIds);
   selected.reverse();
   return {
     head,
@@ -239,16 +326,44 @@ export function projectEntryAttachments(entry: JsonObject, head: SessionHead): J
     attachmentEpoch ??= sessionHeadFromParts(head, [head.header?.id, entry.id]).epoch;
     return { ...block, data: "", attachment: { sessionId: head.header?.id, entryId: entry.id, blockIndex, source, epoch: attachmentEpoch, etag: hash ? `"${hash}"` : imageEtag(block) } };
   };
-  const content = Array.isArray(message.content)
-    ? message.content.map((value, index) => project(value, index, "content")) : message.content;
+  // Content blocks share structure when nothing in the block changes.
+  let content = message.content;
+  if (Array.isArray(message.content)) {
+    let next: JsonValue[] | undefined;
+    for (let index = 0; index < message.content.length; index++) {
+      const block = message.content[index]!;
+      const projected = project(block, index, "content");
+      if (projected !== block) {
+        next ??= message.content.slice(0, index);
+        next.push(projected);
+      } else if (next) next.push(block);
+    }
+    if (next) content = next;
+  }
   let detailIndex = 0;
   const projectDetails = (value: JsonValue): JsonValue => {
-    if (Array.isArray(value)) return value.map(projectDetails);
+    if (Array.isArray(value)) {
+      let next: JsonValue[] | undefined;
+      for (let index = 0; index < value.length; index++) {
+        const child = projectDetails(value[index]!);
+        if (child !== value[index]) {
+          next ??= value.slice(0, index);
+          next.push(child);
+        } else if (next) next.push(child);
+      }
+      return next ?? value;
+    }
     if (!value || typeof value !== "object") return value;
     if (isImageBlock(value)) return project(value, detailIndex++, "details");
-    const result: JsonObject = {};
-    for (const [key, child] of Object.entries(value)) result[key] = child === undefined ? undefined : projectDetails(child);
-    return result;
+    let next: JsonObject | undefined;
+    for (const [key, child] of Object.entries(value)) {
+      const projected = child === undefined ? undefined : projectDetails(child);
+      if (projected !== child) {
+        next ??= { ...value };
+        next[key] = projected;
+      } else if (next) next[key] = child;
+    }
+    return next ?? value;
   };
   const details = message.details === undefined ? undefined : projectDetails(message.details);
   return changed ? { ...entry, message: { ...message, content, ...(details === undefined ? {} : { details }) } } : entry;
