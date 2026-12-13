@@ -13,6 +13,7 @@ import { sessionErrorHandler } from '../utils'
 import { clearSessionRuntimeState } from '../utils/sessionLifecycle'
 import { serverStore } from '../store/serverStore'
 import { bootCacheScope, readBootCache, trimBootSessions, writeBootCache } from '../omp/bootCache'
+import { afterStartupPreview } from '../omp/startupPreview'
 import { SessionContext, type SessionContextValue } from './SessionContext.shared'
 
 const SESSION_BOOT_CACHE_KIND = 'sessions'
@@ -146,10 +147,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     fetchSessionsRef.current = fetchSessions
   }, [fetchSessions])
 
-  // 初始加载会话
+  // 仅首挂时让目标会话先发出预览；期间手动刷新或切服已发起的新请求优先。
   useEffect(() => {
-    void fetchSessions()
+    const requestId = requestIdRef.current
+    const cancel = afterStartupPreview(() => {
+      if (requestId === requestIdRef.current) void fetchSessions()
+    })
     return () => {
+      cancel()
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
     }
   }, [fetchSessions])
