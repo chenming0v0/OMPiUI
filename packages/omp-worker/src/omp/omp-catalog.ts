@@ -31,7 +31,7 @@ import {
 } from "../runtime/pagination.js";
 import { entryContentChunk } from "../runtime/entry-content.js";
 import { OmpRpcClient, unwrapResponse } from "./rpc-client.js";
-import { detectOmpVersion } from "./omp-version.js";
+import { detectedOmpVersion } from "./omp-version.js";
 import { OMP_SDK_VERSION } from "./constants.js";
 import { sessionTreePage } from "../runtime/session-tree.js";
 import {
@@ -114,7 +114,7 @@ const DROPPED_META_ENTRY_TYPES = new Set([
 /** 父会话标题缓存：mtime 不变就不重读整文件（listChildSessions 的卡死帮凶） */
 const subagentTitleCache = new Map<
   string,
-  { mtime: number; titles: Map<string, string>; position?: JsonlPosition }
+  { mtime: number; changed?: number; inode?: number; device?: number; size?: number; titles: Map<string, string>; position?: JsonlPosition }
 >();
 /** 子会话摘要缓存：文件没变就复用（历史子会话挂载时不再次 JSON.parse） */
 type SessionSummarySnapshot = {
@@ -220,6 +220,10 @@ type DiskBranchCache = {
   reader: BranchPageReader<DiskBranchEntry>;
   allEntries: JsonObject[];
   historyEpoch: string;
+  config: ReturnType<typeof sessionConfigFromBranch>;
+  goalState: ReturnType<typeof sessionGoalFromBranch>;
+  redoPlan: ReturnType<typeof sessionRedoPlanFromBranch>;
+  leafId: string | null;
 };
 
 function sessionSummaryScan(filePath: string, cached?: SessionSummarySnapshot) {
@@ -298,6 +302,11 @@ function sessionSummaryScan(filePath: string, cached?: SessionSummarySnapshot) {
   };
 }
 
+
+/** 摘要只需五类；行首未命中 type 时回退解析（假阴性边界见 catalog-a-check-2）。 */
+function summaryLineClass(hintType: string | undefined): boolean {
+  return hintType === undefined || hintType === 'session' || hintType === 'title' || hintType === 'title_change' || hintType === 'session_init' || hintType === 'message';
+}
 function rememberSummary(snapshot: SessionSummarySnapshot): void {
   const previous = sessionSummaryCache.get(snapshot.summary.path);
   if (previous?.summary.id === snapshot.summary.id) snapshot.childTitle ??= previous.childTitle;
@@ -314,13 +323,14 @@ async function summarizeSessionFileCached(filePath: string): Promise<SessionSumm
     if (!stat.isFile()) return null;
     if (
       cached && cached.position.modified === stat.mtimeMs &&
-      cached.position.size === stat.size && cached.position.inode === stat.ino
+      cached.position.size === stat.size && cached.position.changed === stat.ctimeMs &&
+      cached.position.inode === stat.ino && cached.position.device === stat.dev
     ) {
       rememberSession(cached);
       return cached;
     }
     const scan = sessionSummaryScan(filePath, cached);
-    const position = await scanJsonl(filePath, cached?.position, scan.consume, scan.reset);
+    const position = await scanJsonl(filePath, cached?.position, scan.consume, scan.reset, summaryLineClass);
     const snapshot = scan.finish(position);
     if (snapshot) {
       rememberSummary(snapshot);
@@ -351,15 +361,21 @@ async function readSubagentTitles(
 ): Promise<Map<string, string>> {
   let mtime = 0;
   let size = 0;
+  let changed = 0;
+  let inode = 0;
+  let device = 0;
   try {
     const stat = await fs.stat(parentSessionFile);
     mtime = stat.mtimeMs;
     size = stat.size;
+    changed = stat.ctimeMs;
+    inode = stat.ino;
+    device = stat.dev;
   } catch {
     return new Map();
   }
   const cached = subagentTitleCache.get(parentSessionFile);
-  if (cached && cached.mtime === mtime && cached.position?.size === size)
+  if (cached && cached.mtime === mtime && cached.position?.size === size && cached.position?.changed === changed && cached.position?.inode === inode && cached.position?.device === device)
     return cached.titles;
   const titles = new Map(cached?.titles);
   const position = await scanJsonl(
@@ -413,7 +429,7 @@ async function readSubagentTitles(
     },
     () => titles.clear(),
   );
-  subagentTitleCache.set(parentSessionFile, { mtime, titles, position });
+  subagentTitleCache.set(parentSessionFile, { mtime, changed, inode, device, size, titles, position });
   while (subagentTitleCache.size > 32)
     subagentTitleCache.delete(subagentTitleCache.keys().next().value!);
   return titles;
@@ -612,12 +628,10 @@ export class OmpCatalog implements CatalogProvider {
   ): Promise<JsonValue> {
     const target = resolveUserPath(sessionFile);
     assertOmpSessionFile(target);
-    const cache = await this.diskEntries(target);
-    if (!cache)
-      throw Object.assign(new Error("session file not found"), {
-        code: "SESSION_NOT_FOUND",
-      });
-    return this.previewDisk(cache, params, (await detectOmpVersion()) ?? OMP_SDK_VERSION);
+    const { size } = await file.stat();
+    // 先向调用方交付已知版本：探测是本机进程启动，在磁盘扫描之后串行等待会把整段等待加进每次冷打开；其余路径用标定值且 worker 启动时已同步探测过。
+    const detectedVersion = detectedOmpVersion(OMP_SDK_VERSION);
+    return this.previewDisk(cache, params, detectedVersion);
   }
 
   private diskEntries(filePath: string): Promise<DiskBranchCache | null> {
@@ -676,6 +690,10 @@ export class OmpCatalog implements CatalogProvider {
         snapshot,
         allEntries,
         entries: branchEntries,
+        config: sessionConfigFromBranch(branchEntries),
+        goalState: sessionGoalFromBranch(branchEntries),
+        redoPlan: sessionRedoPlanFromBranch(branchEntries, snapshot.summary.id),
+        leafId: typeof branchEntries.at(-1)?.id === 'string' ? branchEntries.at(-1)!.id : null,
         historyEpoch: extendsBranch ? previous.historyEpoch : randomUUID(),
         reader: extendsBranch ? previous.reader : new BranchPageReader(),
       };
@@ -707,9 +725,9 @@ export class OmpCatalog implements CatalogProvider {
   ): JsonValue {
     const summary = displaySummary(cache.snapshot);
     const entries = cache.allEntries;
-    const branch = [...cache.entries];
-    const config = sessionConfigFromBranch(branch);
-    const goalState = sessionGoalFromBranch(branch);
+    const branch = cache.entries;
+    const config = cache.config;
+    const goalState = cache.goalState;
     const header: JsonObject = {
       version: 3,
       id: summary.id,
@@ -722,10 +740,7 @@ export class OmpCatalog implements CatalogProvider {
         revision: summary.modified,
         sessionFormatVersion: 3,
         header,
-        leafId:
-          typeof branch.at(-1)?.id === "string"
-            ? (branch.at(-1)!.id as string)
-            : null,
+        leafId: cache.leafId,
         entryCount: entries.length,
       },
       [summary.id, summary.path, cache.historyEpoch],
@@ -748,7 +763,7 @@ export class OmpCatalog implements CatalogProvider {
       sessionId: summary.id,
       readOnly: false,
       diskPreview: true,
-      redoPlan: sessionRedoPlanFromBranch(branch, summary.id),
+      redoPlan: cache.redoPlan,
       sessionFile: summary.path,
       sessionName: summary.name,
       cwd: summary.cwd,
@@ -883,7 +898,7 @@ export class OmpCatalog implements CatalogProvider {
           revision: summary.modified,
           header: { id: summary.id, cwd: summary.cwd },
           leafId:
-            String(activeBranchFromEntries(entries).at(-1)?.id ?? "") || null,
+            cache.leafId,
           entryCount: entries.length,
         },
         [summary.id, summary.path],
@@ -949,7 +964,7 @@ export class OmpCatalog implements CatalogProvider {
   ): Promise<JsonValue> {
     const cache = await this.readDiskById(sessionId);
     if (!cache) throw sessionNotFound(sessionId);
-    return this.previewDisk(cache, params, (await detectOmpVersion()) ?? OMP_SDK_VERSION);
+    return this.previewDisk(cache, params, detectedOmpVersion(OMP_SDK_VERSION));
   }
 
   /**
@@ -962,8 +977,10 @@ export class OmpCatalog implements CatalogProvider {
     if (!dir) return [];
     const files = sessionFilesIn(dir).filter(isOmpSessionFile);
     if (!files.length) return [];
-    const titles = await readSubagentTitles(resolveUserPath(parentSessionFile));
-    const results = await mapLimited(files, summarizeSessionFileCached);
+    const [titles, results] = await Promise.all([
+      readSubagentTitles(resolveUserPath(parentSessionFile)),
+      mapLimited(files, summarizeSessionFileCached),
+    ]);
     return results
       .flatMap((snapshot) => snapshot ? [childSessionSummary(snapshot, titles)] : [])
       .sort((a, b) => b.modified - a.modified)
@@ -1024,18 +1041,34 @@ export class OmpCatalog implements CatalogProvider {
       return null;
     };
     // 索引失效才强制刷新；普通无索引查询仍复用两秒的发现快照。
+    // 无索引冷深查先头读定位（只读首块找 session 头），命中才全扫目标；未命中保留
+    // summarizeAll 发现兜底（session 头可能在首块之后）。两路并行启动、任一命中即停。
+    const headFlight = (async () => {
+      const heads = await mapLimited(listSessionFiles(false), async (file) =>
+        await sessionFileId(file) === sessionId ? file : null, 8);
+      for (const file of heads) {
+        if (!file) continue;
+        const result = await tryFile(file);
+        if (result) return result;
+      }
+      return null;
+    })();
     const summaries = await this.summarizeAll(Boolean(indexed));
     const top = await trySummaries(summaries);
     if (top) return top;
+    const headed = await headFlight;
+    if (headed) return headed;
     if (!indexed && summaries.some((item) => item.id === sessionId)) {
       // 快照中的候选路径也可能已经移动，不能因此遗漏原生会话。
       const refreshed = await trySummaries(await this.summarizeAll(true));
       if (refreshed) return refreshed;
     }
     // 顶层列表不展开原生子代理目录；深链仍可从其文件头发现子会话。
-    const candidates = await mapLimited(listSessionFiles(true), async (file) =>
-      await sessionFileId(file) === sessionId ? file : null,
-    );
+    const candidates = await mapLimited(listSessionFiles(true), async (file) => {
+      const id = await sessionFileId(file);
+      if (id) sessionIdIndex.set(id, file);
+      return id === sessionId ? file : null;
+    });
     for (const file of candidates) {
       if (!file) continue;
       const result = await tryFile(file);
