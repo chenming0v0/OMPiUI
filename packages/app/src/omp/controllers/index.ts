@@ -25,7 +25,7 @@ import { composerDraftKey, updateComposerDraft } from '../../features/chat/input
 import { imageInputToAttachment } from '../../features/pi-chat/attachmentToImage'
 import { notificationStore } from '../../store/notificationStore'
 import { commandFeedbackStore } from '../commandFeedbackStore'
-import { loadCachedPiBranch, removeCachedPiBranch } from '../branchCache'
+import { flushPiBranchCache, loadCachedPiBranch, removeCachedPiBranch } from '../branchCache'
 import { liveToolOutputStore } from '../liveToolOutput'
 import i18n from '../../i18n'
 
@@ -392,15 +392,19 @@ async function loadPiSessionDataOnce(sessionId: string, signal?: AbortSignal): P
       )
       if (serverStore.getActiveServerGeneration() !== serverGeneration) return
     }
+    signal?.throwIfAborted()
     const stateCurrent = piSessionStateStore.isRequestCurrent(sessionId, requestVersion)
     const { liveToolOutput, ...state } = preview.state ?? {}
     piSessionStateStore.setStateIfCurrent(sessionId, state, requestVersion)
+    const firstPage = !current && preview.branch.items.length > 0 && piBranchStore.isRequestCurrent(sessionId, branchVersion)
     piBranchStore.setDataIfCurrent(
       sessionId,
       mergeLatestBranchPage(piBranchStore.getData(sessionId), preview.branch),
       branchVersion,
     )
     reconcilePiSessionSnapshot(sessionId, stateCurrent ? liveToolOutput : undefined)
+    // A quick reload can close the page before the delayed IndexedDB write starts.
+    if (firstPage && serverStore.getActiveServerGeneration() === serverGeneration) void flushPiBranchCache(sessionId)
   } catch (error) {
     if (serverStore.getActiveServerGeneration() !== serverGeneration) return
     // 调用者自身 abort 只结束其等待，不写 store 错误，防止末窗断开污染另一个首屏读。
