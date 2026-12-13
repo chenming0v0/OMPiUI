@@ -1,4 +1,4 @@
-import { parseDshBrowserGrant, type DshBrowserGrant } from '@ompiui/protocol/dsh-remote'
+import type { DshBrowserGrant } from '@ompiui/protocol/dsh-remote'
 
 interface TunnelSession {
   cookie: string
@@ -50,11 +50,14 @@ function cancelBody(response: Response | undefined): Promise<void> | undefined {
 }
 
 export async function openDshTunnelTransport(grant: DshBrowserGrant, signal: AbortSignal): Promise<{ url: string; close(): void }> {
+  signal.throwIfAborted()
+  // 普通 HTTP / WS 也会导入本模块，只有兑换隧道票据时才需要 DS 协议及其加密依赖。
+  const [{ parseDshBrowserGrant }, { fetch }] = await Promise.all([
+    import('@ompiui/protocol/dsh-remote'),
+    import('@tauri-apps/plugin-http'),
+  ])
+  signal.throwIfAborted()
   const validated = parseDshBrowserGrant(grant)
-  signal.throwIfAborted()
-  // 直接使用原生 HTTP，避免经 utils/tauri 与请求包装形成循环依赖。
-  const { fetch } = await import('@tauri-apps/plugin-http')
-  signal.throwIfAborted()
   const origin = new URL(validated.url).origin
   const endpoint = `${origin}/__remote/session`
   let response: Response | undefined
