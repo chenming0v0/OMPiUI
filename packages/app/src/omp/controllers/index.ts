@@ -51,8 +51,9 @@ export async function loadPiSessionTools(sessionId: string, signal?: AbortSignal
  */
 export async function loadPiSessions(signal?: AbortSignal): Promise<SessionInfo[]> {
   const serverGeneration = serverStore.getActiveServerGeneration()
+  const revision = sessionListRevision
   const sessions = await sharedSessionList('all', () => transport.listAllPiSessions(signal), signal)
-  if (serverStore.getActiveServerGeneration() !== serverGeneration) return sessions
+  if (serverStore.getActiveServerGeneration() !== serverGeneration || sessionListRevision !== revision) return sessions
   piSessionInfoStore.replaceAll(sessions)
   return sessions
 }
@@ -62,8 +63,9 @@ export async function loadPiSessions(signal?: AbortSignal): Promise<SessionInfo[
  */
 export async function loadPiSessionsForCwd(cwd: string, signal?: AbortSignal): Promise<SessionInfo[]> {
   const serverGeneration = serverStore.getActiveServerGeneration()
+  const revision = sessionListRevision
   const sessions = await sharedSessionList(cwd, () => transport.listPiSessions({ cwd }, signal), signal)
-  if (serverStore.getActiveServerGeneration() !== serverGeneration) return sessions
+  if (serverStore.getActiveServerGeneration() !== serverGeneration || sessionListRevision !== revision) return sessions
   piSessionInfoStore.replaceForCwd(cwd, sessions)
   return sessions
 }

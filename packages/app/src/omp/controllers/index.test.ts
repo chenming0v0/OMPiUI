@@ -3,7 +3,7 @@ import { afterEach,describe,expect,it,vi } from 'vitest'
 import type { JsonObject } from '@ompiui/protocol'
 import type { PiBranchPage } from '../domain/index.js'
 import * as transport from '../transport/index.js'
-import { loadPiSessionTools,loadPiSessionRegistry,loadPiSessionData,refreshPiSessionState,refreshPiBranch,returnToLatestPiBranch,forkPiSession,navigatePiTree,deletePiSession,invalidatePiSessionList,loadPiSessions } from './index.js'
+import { loadPiSessionTools,loadPiSessionRegistry,loadPiSessionData,refreshPiSessionState,refreshPiBranch,returnToLatestPiBranch,forkPiSession,navigatePiTree,deletePiSession,loadPiSessions } from './index.js'
 import { piSessionStateStore,piBranchStore } from '../state/index.js'
 import { piSessionInfoStore } from '../ompSessionInfoStore.js'
 import { ompSubagentStore } from '../ompSubagentStore'
@@ -272,17 +272,18 @@ describe('concurrent read coalescing', () => {
   })
 
   it('keeps a signalled preview on its own cancellable path', async () => {
-    const preview = deferred<Awaited<ReturnType<typeof transport.previewPiSession>>>()
-    const read = vi.spyOn(transport, 'previewPiSession').mockReturnValue(preview.promise)
+    piBranchStore.setData('session-a', { head: { sdkVersion: 'test', revision: 1, header: null, leafId: null, entryCount: 0, epoch: 'test' }, items: [], hasMore: false })
+    const branch = { head: { sdkVersion: 'test', revision: 1, header: null, leafId: null, entryCount: 0, epoch: 'test' }, items: [], hasMore: false } as PiBranchPage
+    const read = vi.spyOn(transport, 'previewPiSession').mockImplementation((_sessionId, _params, signal) => new Promise((resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true })
+      if (signal) return
+      resolve({ state: { model: { provider: 'test', id: 'm' }, thinkingLevel: 'high' }, branch })
+    }))
     const controller = new AbortController()
     const waiter = loadPiSessionData('session-a', controller.signal)
     const shared = loadPiSessionData('session-a')
     controller.abort()
     await expect(waiter).rejects.toMatchObject({ name: 'AbortError' })
-    preview.resolve({
-      state: { model: { provider: 'test', id: 'm' }, thinkingLevel: 'high' },
-      branch: { head: { sdkVersion: 'test', revision: 1, header: null, leafId: null, entryCount: 0, epoch: 'test' }, items: [], hasMore: false },
-    })
     await shared
     expect(read).toHaveBeenCalledTimes(2)
     expect(piBranchStore.getData('session-a')).not.toBeNull()
@@ -290,7 +291,7 @@ describe('concurrent read coalescing', () => {
 
   it('does not write back a deleted session from a stale in-flight list', async () => {
     const listing = deferred<Awaited<ReturnType<typeof transport.listAllPiSessions>>>()
-    const staleSessions = [{ id: 'gone', path: 'C:/work/gone.jsonl', directory: 'C:/work' }] as Awaited<ReturnType<typeof transport.listAllPiSessions>>
+    const staleSessions = [{ id: 'gone', path: 'C:/work/gone.jsonl', cwd: 'C:/work', created: new Date(0), modified: new Date(0), messageCount: 0, firstMessage: '', allMessagesText: '' }] as Awaited<ReturnType<typeof transport.listAllPiSessions>>
     const read = vi.spyOn(transport, 'listAllPiSessions')
       .mockReturnValueOnce(listing.promise)
       .mockResolvedValue([])
