@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { invoke } from '@tauri-apps/api/core'
 import { Sidebar } from './features/chat'
 import { PiChatPane } from './features/pi-chat/PiChatPane'
 import { SplitContainer } from './features/chat/SplitContainer'
@@ -43,13 +42,15 @@ import { useSessionContext } from './contexts/useSessionContext'
 import { useCloseServiceDialog } from './hooks/useCloseServiceDialog'
 import { useDesktopTray } from './hooks/useDesktopTray'
 import { useSessionReplacement } from './hooks/useSessionReplacement'
-import { FaultReportDialog } from './features/diagnostics/FaultReportDialog'
 
 const SettingsDialog = lazy(() =>
   import('./features/settings/SettingsDialog').then(module => ({ default: module.SettingsDialog })),
 )
 const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then(module => ({ default: module.CommandPalette })),
+)
+const FaultReportDialog = lazy(() =>
+  import('./features/diagnostics/FaultReportDialog').then(module => ({ default: module.FaultReportDialog })),
 )
 
 const MOBILE_PAGER_SCROLL_END_MS = 120
@@ -100,9 +101,11 @@ function App() {
   useEffect(() => {
     if (!isTauri() || isTauriMobile()) return
 
-    void invoke('desktop_window_ready').catch(() => {
-      // best effort only
-    })
+    void import('@tauri-apps/api/core')
+      .then(({ invoke }) => invoke('desktop_window_ready'))
+      .catch(() => {
+        // best effort only
+      })
   }, [])
 
   useEffect(() => {
@@ -482,9 +485,11 @@ function App() {
   const focusedDirectory = focusedRouteDirectory || focusedController?.effectiveDirectory || ''
 
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false)
+  const [settingsEverOpened, setSettingsEverOpened] = useState(false)
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('servers')
   const openSettingsTab = useCallback((tab: SettingsTab) => {
     setSettingsInitialTab(tab)
+    setSettingsEverOpened(true)
     setSettingsDialogOpen(true)
   }, [])
   const openSettings = useCallback(() => {
@@ -552,13 +557,17 @@ function App() {
   }, [openProject, openSettings])
 
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
+  const [commandPaletteEverOpened, setCommandPaletteEverOpened] = useState(false)
   const capabilities = usePiCapabilities()
 
   const keybindingHandlers = useMemo<KeybindingHandlers>(
     () => ({
       openSettings,
       openProject,
-      commandPalette: () => setCommandPaletteOpen(true),
+      commandPalette: () => {
+        setCommandPaletteEverOpened(true)
+        setCommandPaletteOpen(true)
+      },
       toggleSidebar: handleToggleSidebar,
       toggleRightPanel: handleToggleRightPanel,
       focusInput: () => {
@@ -1018,17 +1027,23 @@ function App() {
           )}
           <ToastContainer onOpenAbout={openAboutSettings} />
           <ProviderAuthDialogHost />
-          <FaultReportDialog />
+          <Suspense fallback={null}>
+            <FaultReportDialog />
+          </Suspense>
         </div>
 
         <Suspense fallback={null}>
-          <SettingsDialog isOpen={settingsDialogOpen} onClose={closeSettings} initialTab={settingsInitialTab} />
+          {settingsEverOpened ? (
+            <SettingsDialog isOpen={settingsDialogOpen} onClose={closeSettings} initialTab={settingsInitialTab} />
+          ) : null}
           <CloseServiceDialog isOpen={showCloseDialog} closeToTray={closeToTray} onConfirm={confirmClose} onCancel={cancelClose} />
-          <CommandPalette
-            isOpen={commandPaletteOpen}
-            onClose={() => setCommandPaletteOpen(false)}
-            commands={commands}
-          />
+          {commandPaletteEverOpened ? (
+            <CommandPalette
+              isOpen={commandPaletteOpen}
+              onClose={() => setCommandPaletteOpen(false)}
+              commands={commands}
+            />
+          ) : null}
         </Suspense>
       </ChatViewportProvider>
     </div>

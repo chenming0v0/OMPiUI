@@ -26,7 +26,7 @@ import {
   FolderIcon,
   TrashIcon,
 } from './Icons'
-import { CodePreview } from './CodePreview'
+import { CodePreview } from './CodePreviewLazy'
 import { HtmlFilePreviewFrame } from './HtmlFilePreviewFrame'
 import { PreviewTabsBar, type PreviewTabsBarItem } from './PreviewTabsBar'
 import { MarkdownRenderer } from './MarkdownRenderer'
@@ -1689,6 +1689,7 @@ function ImagePreview({ dataUrl, fileName }: ImagePreviewProps) {
         <img
           src={dataUrl}
           alt={fileName}
+          decoding="async"
           draggable={false}
           className="absolute left-1/2 top-1/2 select-none"
           style={{

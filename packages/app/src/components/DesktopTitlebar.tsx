@@ -19,7 +19,6 @@ import { useTranslation } from 'react-i18next'
 import { useTheme } from '../hooks/useTheme'
 import { getDesktopPlatform, isTauri, usesCustomDesktopTitlebar } from '../utils/tauri'
 import { useUpdateStore, hasUpdateAvailable } from '../store/updateStore'
-import { getCurrentWindow } from '@tauri-apps/api/window'
 import { DesktopServiceStatus } from './DesktopServiceStatus'
 import { serverStore } from '../store/serverStore'
 
@@ -45,30 +44,35 @@ const WindowsControls = memo(function WindowsControls() {
   useEffect(() => {
     let cancelled = false
     let unlistenResize: (() => void) | undefined
+    let win: Awaited<ReturnType<typeof import('@tauri-apps/api/window').getCurrentWindow>> | undefined
 
-    const win = getCurrentWindow()
-    win
-      .isMaximized()
-      .then(m => {
-        if (!cancelled) setMaximized(m)
-      })
-      .catch(() => {
-        // best effort
-      })
+    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
+      if (cancelled) return
+      win = getCurrentWindow()
+      const current = win
+      void current
+        .isMaximized()
+        .then(m => {
+          if (!cancelled) setMaximized(m)
+        })
+        .catch(() => {
+          // best effort
+        })
 
-    win
-      .onResized(() => {
-        void win
-          .isMaximized()
-          .then(m => {
-            if (!cancelled) setMaximized(m)
-          })
-          .catch(() => {})
-      })
-      .then(fn => {
-        unlistenResize = fn
-      })
-      .catch(() => {})
+      void current
+        .onResized(() => {
+          void current
+            .isMaximized()
+            .then(m => {
+              if (!cancelled) setMaximized(m)
+            })
+            .catch(() => {})
+        })
+        .then(fn => {
+          unlistenResize = fn
+        })
+        .catch(() => {})
+    }).catch(() => {})
 
     return () => {
       cancelled = true
@@ -77,16 +81,16 @@ const WindowsControls = memo(function WindowsControls() {
   }, [])
 
   const handleMinimize = useCallback(() => {
-    getCurrentWindow().minimize()
+    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().minimize()).catch(() => {})
   }, [])
 
   const handleToggleMaximize = useCallback(() => {
-    getCurrentWindow().toggleMaximize()
+    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().toggleMaximize()).catch(() => {})
   }, [])
 
   const handleClose = useCallback(() => {
     // 走 close-requested 流程：Rust 端拦截并 emit 事件，前端确认框处理后再真正关闭
-    getCurrentWindow().close()
+    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().close()).catch(() => {})
   }, [])
 
   return (

@@ -5,10 +5,16 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { bundledLanguagesInfo } from 'shiki/langs'
+import { bundledThemesInfo } from 'shiki/themes'
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8')) as { version: string }
 
 const shikiSupportedLangs = bundledLanguagesInfo.flatMap(info => [info.id, ...(info.aliases ?? [])])
+const shikiBundledThemes = bundledThemesInfo.map(info => ({
+  id: info.id,
+  displayName: info.displayName,
+  type: info.type,
+}))
 const tauriDevHost = process.env.TAURI_DEV_HOST?.trim()
 
 function katexWoff2Only() {
@@ -64,6 +70,7 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
     __SHIKI_SUPPORTED_LANGS__: JSON.stringify(shikiSupportedLangs),
+    __SHIKI_BUNDLED_THEMES__: JSON.stringify(shikiBundledThemes),
   },
   plugins: [katexWoff2Only(), react(), tailwindcss()],
   build: {

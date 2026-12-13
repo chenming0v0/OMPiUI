@@ -273,6 +273,8 @@ export function ProviderAvatar({
                     <img
                       src={`${import.meta.env.BASE_URL}provider-icons/${builtin}`}
                       alt=""
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-contain"
                     />
                   </button>

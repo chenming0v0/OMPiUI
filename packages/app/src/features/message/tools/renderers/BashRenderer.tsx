@@ -8,7 +8,7 @@
  * - exit code 内联在输出末尾
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { MaximizeIcon, MinimizeIcon } from '../../../../components/Icons'
 import { CopyButton } from '../../../../components/ui'
@@ -24,8 +24,11 @@ import { useSessionNavigation } from '../../../../contexts/SessionNavigationCont
 import { serverStore } from '../../../../store/serverStore'
 import { descriptorFromDetails, listToolInteractions } from '../../../../omp/toolInteraction'
 import { toolInteractionStore, useToolInteractionDescriptor } from '../../../../omp/toolInteractionStore'
-import { ToolInteractionTerminal } from './ToolInteractionTerminal'
 import { FullOutputControl } from './FullOutputControl'
+
+const ToolInteractionTerminal = lazy(() =>
+  import('./ToolInteractionTerminal').then(module => ({ default: module.ToolInteractionTerminal })),
+)
 
 // ============================================
 // Main
@@ -75,7 +78,9 @@ export function BashRenderer(props: ToolRendererProps) {
   // an effect-driven extra render.
   if (showTerminal && identity && attachedIdentity !== identity) setAttachedIdentity(identity)
   if (showTerminal && descriptor) return <>
-    <ToolInteractionTerminal descriptor={descriptor} serverId={serverId} readOnly={completed} onFullscreenChange={onFullscreenChange} />
+    <Suspense fallback={<StaticBashRenderer {...props} onFullscreenChange={undefined} />}>
+      <ToolInteractionTerminal descriptor={descriptor} serverId={serverId} readOnly={completed} onFullscreenChange={onFullscreenChange} />
+    </Suspense>
     {completed && <StaticBashRenderer {...props} onFullscreenChange={undefined} />}
   </>
   return <>

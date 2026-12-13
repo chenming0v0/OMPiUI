@@ -1,13 +1,15 @@
 /**
  * Code block (Shiki) theme catalog + helpers.
  *
- * `bundledThemesInfo` 来自 `shiki/themes`，包含全部 65 个内置 Shiki 主题的
- * `{ id, displayName, type }` 元数据。Worker 端使用同源的 lazy `import` 字段
- * 按需加载，主线程只读元数据用于下拉菜单。
+ * 主题元数据由构建时 define 注入（`__SHIKI_BUNDLED_THEMES__`，Vite 与
+ * Vitest 同口径，见 vite.config.ts），主线程不再 import `shiki/themes`。
+ * Worker 端仍使用 `shiki/themes` 的 lazy `import` 字段按需加载真主题（
+ * workers/shikiWorker.ts）。类型 `BundledTheme` 为纯类型导入，不产生运行时代码。
  */
 
-import { bundledThemesInfo } from 'shiki/themes'
 import type { BundledTheme } from 'shiki/themes'
+
+declare const __SHIKI_BUNDLED_THEMES__: { id: string; displayName: string; type: string }[]
 
 export type ShikiThemeType = 'light' | 'dark'
 
@@ -18,7 +20,7 @@ export interface CodeBlockThemeInfo {
 }
 
 /** 全部 Shiki 内置主题元数据，按 displayName 字母序排序 */
-export const AVAILABLE_CODE_BLOCK_THEMES: readonly CodeBlockThemeInfo[] = bundledThemesInfo
+export const AVAILABLE_CODE_BLOCK_THEMES: readonly CodeBlockThemeInfo[] = __SHIKI_BUNDLED_THEMES__
   .map(t => ({ id: t.id as BundledTheme, displayName: t.displayName, type: t.type as ShikiThemeType }))
   .sort((a, b) => a.displayName.localeCompare(b.displayName))
 
