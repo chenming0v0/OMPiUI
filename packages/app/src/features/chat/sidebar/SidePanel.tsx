@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState, useEffect, useRef, useSyncExternalStore, type ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SessionList } from '../../sessions'
-import { WorktreeManager } from '../../sessions/WorktreeManager'
 import { getProjectGroupIdentity } from './projectGrouping'
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog'
 import { ActiveSessionItem } from './ActiveSessionItem'
@@ -50,6 +49,20 @@ function RecentsLoading() {
     <div role="status" aria-label={t('loading')} className="flex h-full items-center justify-center text-text-400/70">
       <SpinnerIcon size={14} className="animate-spin" />
     </div>
+  )
+}
+
+const loadWorktreeManager = () => import('../../sessions/WorktreeManager')
+
+function SidebarWorktrees({ directory }: { directory: string }) {
+  const { t } = useTranslation(['components', 'common'])
+  const { view, failed, retry } = useDeferredModule(loadWorktreeManager, 'load worktree manager')
+  if (view) return <view.WorktreeManager directory={directory} variant="sidebar" />
+  return (
+    <button type="button" className="flex h-8 w-full items-center gap-2 px-1.5 text-[length:var(--fs-base)] text-text-300" disabled={!failed} onClick={retry}>
+      {failed ? <RetryIcon size={16} /> : <SpinnerIcon size={16} className="animate-spin" />}
+      {t('worktrees.title')}{failed && ` · ${t('common:retry')}`}
+    </button>
   )
 }
 
@@ -1077,7 +1090,7 @@ export function SidePanel({
           />
         </button>
         {!selectedSessionId && currentDirectory && showLabels && (
-          <WorktreeManager directory={currentDirectory} variant="sidebar" />
+          <SidebarWorktrees directory={currentDirectory} />
         )}
 
         {/* Projects Dropdown */}
