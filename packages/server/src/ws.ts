@@ -1258,7 +1258,7 @@ function attachToolInteractionConnection(
         if (!closed && await sendFrame({ type: "exit", descriptor: read.descriptor })) close(1000, "tool execution exited");
         return;
       }
-      await pause(read.data ? 40 : 100);
+      await pause(read.data ? 80 : 250);
     }
   })().catch(async error => {
     if (closed) return;
