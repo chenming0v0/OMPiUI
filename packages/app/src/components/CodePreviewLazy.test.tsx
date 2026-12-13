@@ -2,7 +2,10 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { CodePreviewFallback, LazyCodePreview } from './CodePreviewLazy'
 
-vi.mock('../store/themeStore', () => ({ themeStore: { subscribe: () => () => {}, getSnapshot: () => ({ codeWordWrap: false, codeFontScale: 0 }) } }))
+vi.mock('../store/themeStore', () => {
+  const snapshot = { codeWordWrap: false, codeFontScale: 0 }
+  return { themeStore: { subscribe: () => () => {}, getSnapshot: () => snapshot } }
+})
 import {
   AVAILABLE_CODE_BLOCK_THEMES,
   DEFAULT_CODE_BLOCK_THEME_DARK,
@@ -20,7 +23,7 @@ vi.mock('./CodePreview', () => ({
 }))
 
 describe('LazyCodePreview', () => {
-  it('falls back to full text with a retry when the editor chunk fails, then recovers', async () => {
+  it('falls back to full text with a retry when the editor component throws on render, then recovers', async () => {
     editorLoad.fail = true
     render(<LazyCodePreview code="hello lazy world" language="text" />)
 
