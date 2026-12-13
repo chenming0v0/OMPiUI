@@ -164,7 +164,7 @@ export async function scanJsonl(
         while (readAt < stat.size) {
           const read = await file.read(tailBuffer, 0, Math.min(tailBuffer.length, stat.size - readAt), readAt);
           if (!read.bytesRead) break;
-          const chunk = Buffer.from(tailBuffer.subarray(0, read.bytesRead));
+          const chunk = tailBuffer.subarray(0, read.bytesRead);
           tailHash.update(chunk);
           readAt += read.bytesRead;
           let at = 0;
@@ -172,6 +172,7 @@ export async function scanJsonl(
             const newlineAt = chunk.indexOf(0x0a, at);
             if (newlineAt < 0) {
               if (at < chunk.length) {
+                // 完整行同步消费，只有跨块残片需要在复用读缓冲区前复制。
                 fragments.push(Buffer.from(chunk.subarray(at)));
                 lineBytesCount += chunk.length - at;
             if (lineBytesCount > 64 * 1024 * 1024) throw Object.assign(new Error('session line exceeds 64 MiB'), { code: 'FILE_TOO_LARGE' });
@@ -179,7 +180,7 @@ export async function scanJsonl(
               break;
             }
             const segment = chunk.subarray(at, newlineAt);
-            fragments.push(segment.length ? Buffer.from(segment) : Buffer.alloc(0));
+            fragments.push(segment);
             lineBytesCount += segment.length;
           if (lineBytesCount > 64 * 1024 * 1024) throw Object.assign(new Error('session line exceeds 64 MiB'), { code: 'FILE_TOO_LARGE' });
             flushTail(true);
@@ -252,7 +253,7 @@ async function finishFullScan(
   while (readAt < stat.size) {
     const read = await file.read(buffer, 0, Math.min(buffer.length, stat.size - readAt), readAt);
     if (!read.bytesRead) break;
-    const chunk = Buffer.from(buffer.subarray(0, read.bytesRead));
+    const chunk = buffer.subarray(0, read.bytesRead);
     hash.update(chunk);
     readAt += read.bytesRead;
     let at = 0;
@@ -260,6 +261,7 @@ async function finishFullScan(
       const newlineAt = chunk.indexOf(0x0a, at);
       if (newlineAt < 0) {
         if (at < chunk.length) {
+          // 完整行同步消费，只有跨块残片需要在复用读缓冲区前复制。
           fragments.push(Buffer.from(chunk.subarray(at)));
           lineBytesCount += chunk.length - at;
             if (lineBytesCount > 64 * 1024 * 1024) throw Object.assign(new Error('session line exceeds 64 MiB'), { code: 'FILE_TOO_LARGE' });
@@ -267,7 +269,7 @@ async function finishFullScan(
         break;
       }
       const segment = chunk.subarray(at, newlineAt);
-      fragments.push(segment.length ? Buffer.from(segment) : Buffer.alloc(0));
+      fragments.push(segment);
       lineBytesCount += segment.length;
           if (lineBytesCount > 64 * 1024 * 1024) throw Object.assign(new Error('session line exceeds 64 MiB'), { code: 'FILE_TOO_LARGE' });
       flush(true);
