@@ -13,6 +13,8 @@ import {
   encodeFrameMessages,
 } from "./protocol.ts";
 
+const BATCH_DELAY_MS = 2;
+
 export type BodySource = { pause(): void; resume(): void };
 
 export class BodySink {
@@ -20,6 +22,8 @@ export class BodySink {
   private paused = new Set<BodySource>();
   private timer?: NodeJS.Timeout;
   private flushTimer?: NodeJS.Timeout;
+  private idleFlush?: NodeJS.Immediate;
+  private lastWriteAt = -Infinity;
   private pending = new Map<
     number,
     { chunks: Buffer[]; bytes: number; sources: Set<BodySource> }
@@ -59,6 +63,9 @@ export class BodySink {
   write(connId: number, chunk: Buffer, source: BodySource | null): void {
     if (this.disposed || this.ws.readyState !== WebSocket.OPEN) return;
     if (chunk.length === 0) return;
+    const now = Date.now();
+    const idle = this.pending.size === 0 && now - this.lastWriteAt >= BATCH_DELAY_MS;
+    this.lastWriteAt = now;
     const pending = this.pending.get(connId) ?? {
       chunks: [],
       bytes: 0,
@@ -75,13 +82,23 @@ export class BodySink {
       }
       return;
     }
-    if (pending.bytes >= 32 * 1024 || pending.chunks.length >= 256)
+    if (pending.bytes >= 32 * 1024 || pending.chunks.length >= 256) {
       this.flush(connId);
-    else
-      this.flushTimer ??= setTimeout(() => {
-        this.flushTimer = undefined;
-        this.flush();
-      }, 2);
+    } else if (!this.flushTimer && !this.idleFlush) {
+      // 空闲后的首批只合并本轮 I/O，避免每次 WebSocket 往返都等待合批窗口。
+      if (idle && this.ws.bufferedAmount <= BACKPRESSURE_LOW_WATER) {
+        this.idleFlush = setImmediate(() => {
+          this.idleFlush = undefined;
+          // finish 或大块写入可能已经触发限流重试。
+          if (!this.flushTimer) this.flush();
+        });
+      } else {
+        this.flushTimer = setTimeout(() => {
+          this.flushTimer = undefined;
+          this.flush();
+        }, BATCH_DELAY_MS);
+      }
+    }
     if (!source) return;
     if (
       this.ws.bufferedAmount + pending.bytes > BACKPRESSURE_HIGH_WATER &&
@@ -148,6 +165,8 @@ export class BodySink {
     if (this.disposed) return;
     this.disposed = true;
     this.held = false;
+    clearImmediate(this.idleFlush);
+    this.idleFlush = undefined;
     clearTimeout(this.flushTimer);
     this.flushTimer = undefined;
     this.pending.clear();
