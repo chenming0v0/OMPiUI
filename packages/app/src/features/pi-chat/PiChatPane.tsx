@@ -22,6 +22,7 @@ import { selectPiTimelineItemsCached } from '../../omp/selectors/timelineCache.j
 import type { HistoryPrefetchMode } from '../../omp/historyPagePrefetch'
 import { appendSubmittedUserMessages, selectSubmittedQueueEntryIds } from '../../omp/selectors/submittedMessages.js'
 import { piEventStream } from '../../omp/eventStream.js'
+import { afterStartupPreview } from '../../omp/startupPreview'
 import { bashPendingStore } from '../../omp/bashPendingStore'
 import {
   abortPiOperation,
@@ -281,17 +282,6 @@ export function PiChatPane({
   // Pi data layer: event stream + keyed stores
   // ============================================
   const { models, isLoading: modelsLoading } = usePiModels()
-  useEffect(() => {
-    void loadPiModels().catch(() => undefined)
-  }, [
-    activeServerGeneration,
-    activeServer?.id,
-    activeServer?.url,
-    activeServer?.token,
-    currentDirectory,
-    providerRevision,
-  ])
-
   const branch = usePiBranchData(sessionId)
   const branchError = usePiBranchError(sessionId)
   const state = usePiSessionRuntimeState(sessionId)
@@ -373,6 +363,17 @@ export function PiChatPane({
     sessionUnavailable,
   ])
 
+  // 模型目录与目标预览共用 worker；只让预览先发，不等它返回。
+  useEffect(() => afterStartupPreview(() => {
+    void loadPiModels().catch(() => undefined)
+  }), [
+    activeServerGeneration,
+    activeServer?.id,
+    activeServer?.url,
+    activeServer?.token,
+    currentDirectory,
+    providerRevision,
+  ])
 
   // 树导航的编辑器草稿（undo 语义：回到用户消息前，文本进输入框）。
   // 树面板写 draft store，这里消费并同步到 worker 编辑器状态
