@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it, type TestContext } from "node:test";
@@ -96,8 +96,21 @@ describe("catalog single-pass scan", () => {
     const first: JsonObject[] = [];
     const p1 = await scanJsonl(f.file, undefined, (e) => first.push(e), () => {});
     writeFileSync(f.file, `${JSON.stringify(header("s-swap", "C:\\proj"))}\n${JSON.stringify({ type: "message", id: "m1", parentId: "s-swap", message: { role: "user", content: "bbbb" } })}\n`);
+    utimesSync(f.file, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000));
     const second: JsonObject[] = [];
     let resets = 0;
     await scanJsonl(f.file, p1, (e) => second.push(e), () => { resets += 1; });
     assert.ok(resets >= 1 || second.some((e) => (e.message as JsonObject)?.content === "bbbb"), "same-size replacement must not serve stale content");
+  });
+  it("falls back to full parse when a nested type precedes the top-level message type", async (t) => {
+    const nestedFirst = '{"message":{"role":"user","content":[{"type":"text","text":"hi"}]},"type":"message","id":"m1"}';
+    const f = fixture(t, [header("s-nested", "C:\\proj")]);
+    appendFileSync(f.file, nestedFirst + "\n");
+    const catalog = new OmpCatalog();
+    t.after(() => catalog.dispose());
+    const list = (await catalog.listAllSessions()) as JsonObject[];
+    const found = list.find((item) => item.id === "s-nested");
+    assert.ok(found);
+    assert.equal(found.messageCount, 1);
+    assert.equal(found.firstMessage, "hi");
   });});

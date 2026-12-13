@@ -286,15 +286,19 @@ async function finishFullScan(
     device: stat.dev,
   };
 }
-/** 行首 256B 内定位 "type":"..."（键序不限）：找到返回类型串，未找到返回 undefined。
- * 引号在 JSON 字符串内必转义，故字面 `"type"` 不可伪造；未找到不等于非目标，
- * 调用方必须回退全 parse，不得仅凭未命中跳过（假阴性边界见 catalog-a-check-2 #107）。 */
+/** 仅顶层对象首字段为明文 "type":"..." 时返回类型串；其余（含嵌套 type、键序非首）
+ * 返回 undefined，调用方必须回退全 parse。引号在 JSON 字符串内必转义，故字面
+ * `"type"` 不可伪造；但首个命中可能是嵌套对象的 type（#259），故只认首字段。 */
 function classifiedType(line: Buffer): string | undefined {
   const head = line.length <= 256 ? line : line.subarray(0, 256);
   const text = head.toString("utf8");
-  const at = text.indexOf('"type"');
-  if (at < 0) return undefined;
-  let i = at + 6;
+  let i = 0;
+  while (i < text.length && (text.charCodeAt(i) === 0x20 || text.charCodeAt(i) === 0x09)) i++;
+  if (text.charCodeAt(i) !== 0x7b) return undefined;
+  i++;
+  while (i < text.length && (text.charCodeAt(i) === 0x20 || text.charCodeAt(i) === 0x09)) i++;
+  if (!text.startsWith('"type"', i)) return undefined;
+  i += 6;
   while (i < text.length && (text.charCodeAt(i) === 0x20 || text.charCodeAt(i) === 0x09)) i++;
   if (text.charCodeAt(i) !== 0x3a) return undefined;
   i++;
