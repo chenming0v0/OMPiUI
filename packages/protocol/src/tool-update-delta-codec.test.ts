@@ -29,14 +29,18 @@ describe("tool update delta codec", () => {
     const encoder = createToolUpdateDeltaEncoder();
     const decoder = createToolUpdateDeltaDecoder();
     const texts = ["he", "hello", "hello 🙂", "hello 🙂 world", "hello 🙂 world!"];
+    const channels: string[] = [];
     texts.forEach((text, index) => {
       const prepared = encoder.prepare({ channel: "event", event: envelope(index + 1, text) });
       prepared.commit();
+      channels.push(prepared.frame.channel);
       const restored = decoder.decode(prepared.frame);
       const restoredText =
         (restored as { event: EventEnvelope }).event.payload.event.partialResult.content[0].text;
       assert.equal(restoredText, text);
     });
+    // 长尾增量必须走 tool_delta 而非全帧回退。
+    assert.ok(channels.slice(2).every((channel) => channel === "tool_delta"));
   });
 
   it("round-trips when a surrogate pair is appended after a lone high surrogate", () => {
@@ -44,9 +48,11 @@ describe("tool update delta codec", () => {
     const decoder = createToolUpdateDeltaDecoder();
     // 基线含孤高代理（3B），追加低代理后合并字形为 4B 而非 3+3B。
     const texts = ["a\uD83D", "a🙂b", "a🙂b!"];
+    const channels: string[] = [];
     texts.forEach((text, index) => {
       const prepared = encoder.prepare({ channel: "event", event: envelope(index + 1, text) });
       prepared.commit();
+      channels.push(prepared.frame.channel);
       const restored = decoder.decode(prepared.frame);
       assert.equal(
         (restored as { event: EventEnvelope }).event.payload.event.partialResult.content[0].text,

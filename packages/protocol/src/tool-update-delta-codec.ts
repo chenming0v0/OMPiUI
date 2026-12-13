@@ -249,7 +249,7 @@ export function createToolUpdateDeltaEncoder(): ToolUpdateDeltaEncoder {
         commit: isEnd
           ? clearCommit
           : () => {
-              if (!states.commit(key, seed(text, sequence))) states.delete(key);
+              if (!states.commit(key, { text, sequence, bytes: shapeBytes })) states.delete(key);
             },
       };
     },

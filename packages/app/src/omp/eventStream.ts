@@ -770,24 +770,21 @@ class PiEventStream {
     })
   }
 
-  private advanceCursor(key: string, cursor: EventCursor): boolean {
+  private advanceCursor(key: string, cursor: EventCursor): void {
     const previous = this.cursors.get(key)
-    if (previous?.epoch === cursor.epoch && previous.sequence >= cursor.sequence) return false
+    if (previous?.epoch === cursor.epoch && previous.sequence >= cursor.sequence) return
     this.cursors.set(key, cursor)
-    if (!previous || previous.epoch === cursor.epoch) return true
+    if (!previous || previous.epoch === cursor.epoch) return
     for (const [commandId, recovery] of this.commandRecoveries) {
       if (recovery.key !== key) continue
       this.commandRecoveries.delete(commandId)
       recovery.controller?.abort()
     }
-    return true
   }
 
   private handleEvent(envelope: EventEnvelope): void {
     const sessionId = envelope.stream.kind === 'session' ? envelope.stream.id : null
-    // 重播/重复帧（同 epoch 且序号不前进）已应用过，不再走任何应用路径；
-    // 游标本身不变，omitted/resync 仍走各自独立控制路径。
-    if (!this.advanceCursor(eventStreamKey(envelope.stream), envelope.cursor)) return
+    this.advanceCursor(eventStreamKey(envelope.stream), envelope.cursor)
     switch (envelope.channel) {
       case 'payload.omitted':
         recordClientDiagnostic('worker_payload_omitted', { sessionId, errorCode: 'WORKER_EVENT_TOO_LARGE' })
