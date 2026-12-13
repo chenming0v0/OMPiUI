@@ -18,6 +18,7 @@ const MIME_TYPES: Record<string, string> = {
   ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".wasm": "application/wasm",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -121,7 +122,7 @@ export function createStaticServer(root: string): StaticServer | undefined {
     const stat = statSync(path);
     const compressible =
       !req.headers.range &&
-      /\.(html|[cm]?js|css|json|svg|map|webmanifest)$/.test(path) &&
+      /\.(html|[cm]?js|css|json|svg|map|webmanifest|wasm)$/.test(path) &&
       stat.size >= 1024;
     const encoding: HttpContentEncoding | undefined = compressible
       ? selectHttpEncoding(req.headers["accept-encoding"])
@@ -437,7 +438,7 @@ export function createStaticServer(root: string): StaticServer | undefined {
           const fingerprinted =
             /[.-][0-9a-zA-Z_-]{8,}\.(js|css|woff2?|png|jpg|svg|webp|mjs|jpeg|gif|ico)$/.test(
               physicalPath,
-            );
+            ) || /[\\/]assets[\\/][^\\/]+-[0-9a-zA-Z_-]{8}\.wasm$/.test(physicalPath);
           return sendFile(req, res, physicalPath, headOnly, fingerprinted);
         }
       }
