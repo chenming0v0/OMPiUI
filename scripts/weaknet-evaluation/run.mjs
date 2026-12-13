@@ -1,39 +1,25 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
 import { createServer as tcpServer, connect } from 'node:net'
 import { request as httpRequest, Agent } from 'node:http'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 import { performance } from 'node:perf_hooks'
 import { setTimeout as delay } from 'node:timers/promises'
+import { isDeepStrictEqual } from 'node:util'
+import { checkHistory, corpus, hash, loadFixture, manifest, profile, repeat, selected, transport } from './fixture.mjs'
 
-// Coordinator-owned evaluation. Never run on a developer machine.
-if (process.env.CI !== 'true' || process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only')
-const here = path.dirname(fileURLToPath(import.meta.url))
-const root = path.resolve(process.env.WEAKNET_PRODUCT_ROOT || process.cwd())
-const output = process.env.WEAKNET_OUTPUT || path.join(root, 'weaknet-result.json')
-const manifest = JSON.parse(readFileSync(path.join(here, 'manifest.json'), 'utf8').replace(/^\uFEFF/, ''))
-const corpusBytes = readFileSync(path.join(here, 'corpus.json'))
-const corpus = JSON.parse(corpusBytes.toString('utf8').replace(/^\uFEFF/, ''))
-const hash = value => createHash('sha256').update(value).digest('hex')
+const root = process.cwd()
+const encoding = process.env.WEAKNET_ENCODING
+assert.ok(manifest.encodings.includes(encoding))
+const responseCodings = new Set()
+const { root: fixtureRoot, sessionId, entries, assertReadOnly } = loadFixture()
 const load = relative => import(pathToFileURL(path.join(root, relative)).href)
-const requireProduct = createRequire(path.join(root, 'packages/server/package.json'))
-const { WebSocket } = requireProduct('ws')
+const { WebSocket } = createRequire(path.join(root, 'packages/server/package.json'))('ws')
 const protocol = await load('packages/protocol/dist/index.js')
-const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'ompiui-weaknet-coordinator-'))
-for (const name of ['agent', 'sessions', 'data', 'workspace', 'leases']) mkdirSync(path.join(fixtureRoot, name), { recursive: true })
-Object.assign(process.env, {
-  OMPIUI_DRIVER: 'omp', PI_CODING_AGENT_DIR: path.join(fixtureRoot, 'agent'),
-  PI_CODING_AGENT_SESSION_DIR: path.join(fixtureRoot, 'sessions'),
-  OMPIUI_OMP_SESSION_DIRS: path.join(fixtureRoot, 'sessions'),
-  OMPIUI_DATA_DIR: path.join(fixtureRoot, 'data'), OMPIUI_SESSION_LEASE_DIR: path.join(fixtureRoot, 'leases'),
-  OMPIUI_WORKER_HANDSHAKE_TIMEOUT_MS: '60000', OMPIUI_DIAGNOSTICS: '0',
-})
-delete process.env.OMP_PROFILE; delete process.env.PI_PROFILE; delete process.env.OMP_AGENT_DIR
+const { hydrateEntryContent } = await load('packages/app/src/omp/entryContent.ts')
 const { createAppServer } = await load('packages/server/src/http.ts')
 const { EventHub } = await load('packages/server/src/event-hub.ts')
 const { attachEventWebSocket, closeEventWebSocket } = await load('packages/server/src/ws.ts')
@@ -43,37 +29,6 @@ const { projectToolUpdate } = await load('packages/omp-worker/src/omp/event-payl
 const { MainMessageStream } = await load('packages/omp-worker/src/omp/main-message-stream.ts')
 
 const TOKEN = 'weaknet-isolated-public-fixture-not-a-user-secret'
-const workspace = path.join(fixtureRoot, 'workspace')
-const sessionId = '6a89b3c0-3853-4000-8000-000000000001'
-const timestamp = index => new Date(Date.UTC(2026, 10, 1, 12, 0, index)).toISOString()
-const source = (index, chars = 2400) => {
-  const file = corpus.files[index % corpus.files.length]
-  const span = Math.max(1, file.text.length - chars)
-  const offset = (index * 977) % span
-  return `Source ${file.path}, excerpt ${offset}:\n${file.text.slice(offset, offset + chars)}`
-}
-const entries = Array.from({ length: manifest.historyEntries }, (_, i) => {
-  const role = ['user', 'assistant', 'toolResult'][i % 3]
-  const text = role === 'user'
-    ? `请检查下面的实际代码，保留所有行为，说明原因和必要改动。 Task ${i}\n${source(i, 450)}`
-    : source(i, role === 'toolResult' ? 5800 : 2200)
-  return { type: 'message', id: `entry-${String(i).padStart(4, '0')}`, parentId: i ? `entry-${String(i - 1).padStart(4, '0')}` : null,
-    timestamp: timestamp(i), message: { role, content: [{ type: 'text', text }], timestamp: Date.parse(timestamp(i)),
-      ...(role === 'toolResult' ? { toolCallId: `read-${i}`, toolName: 'read', isError: false } : {}) } }
-})
-// One realistically sized source review result exercises reference hydration, not repeated filler.
-entries[45].message.content[0].text = corpus.files.slice(0, 6).map(f => `${f.path}\n${f.text}`).join('\n\n')
-const sessionFile = path.join(fixtureRoot, 'sessions', `${sessionId}.jsonl`)
-const originalSession = [{ type: 'session', version: 3, id: sessionId, cwd: workspace, timestamp: timestamp(0), name: 'Frozen public-source review' }, ...entries].map(x => JSON.stringify(x)).join('\n') + '\n'
-writeFileSync(sessionFile, originalSession)
-const originalMtime = statSync(sessionFile).mtimeMs
-for (let i = 1; i < manifest.sessions; i++) {
-  const id = `6a89b3c0-3853-4000-8000-${String(i + 1).padStart(12, '0')}`
-  writeFileSync(path.join(fixtureRoot, 'sessions', `${id}.jsonl`), [
-    { type: 'session', version: 3, id, cwd: workspace, timestamp: timestamp(i), name: `Review ${corpus.files[i % corpus.files.length].path}` },
-    { ...entries[i], parentId: null },
-  ].map(x => JSON.stringify(x)).join('\n') + '\n')
-}
 
 async function listen(server) {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
@@ -90,6 +45,8 @@ async function until(check, label, timeout = 30000) {
 function createLink(destination, profile) {
   const sockets = new Set()
   const stats = { uploadBytes: 0, downloadBytes: 0 }
+  // All sockets on this leg share the same two serialization clocks.
+  const next = { uploadBytes: 0, downloadBytes: 0 }
   const server = tcpServer(client => {
     const upstream = connect(destination, '127.0.0.1')
     sockets.add(client); sockets.add(upstream)
@@ -99,12 +56,13 @@ function createLink(destination, profile) {
     client.on('error', close); upstream.on('error', close); client.on('close', close); upstream.on('close', close)
     const pipe = (from, to, key, kbps) => {
       const queue = []
-      let pending = 0, next = 0, timer, blocked = false, ended = false
+      let pending = 0, timer, blocked = false, ended = false
       const flush = () => {
         clearTimeout(timer); timer = undefined
         if (dead || blocked) return
         while (queue.length && queue[0].due <= performance.now() + 0.5) {
           const item = queue.shift(); pending -= item.chunk.length
+          stats[key] += item.chunk.length
           if (!to.write(item.chunk)) { blocked = true; to.once('drain', () => { blocked = false; flush() }); break }
         }
         if (pending < 64 * 1024 && !blocked && !ended) from.resume()
@@ -112,10 +70,15 @@ function createLink(destination, profile) {
         else if (ended && !queue.length && !blocked) to.end()
       }
       from.on('data', chunk => {
-        stats[key] += chunk.length
         const now = performance.now()
-        next = Math.max(now, next) + (kbps ? chunk.length * 8 / kbps : 0)
-        queue.push({ chunk, due: next + profile.rttMs / 2 }); pending += chunk.length
+        // Small slices allow delivery to overlap propagation even for a 64 KiB TCP read.
+        const sliceSize = kbps ? 4096 : chunk.length
+        for (let offset = 0; offset < chunk.length; offset += sliceSize) {
+          const slice = chunk.subarray(offset, offset + sliceSize)
+          next[key] = Math.max(now, next[key]) + (kbps ? slice.length * 8 / kbps : 0)
+          queue.push({ chunk: slice, due: next[key] + profile.rttMs / 2 })
+          pending += slice.length
+        }
         if (pending >= 64 * 1024) from.pause()
         if (!timer) flush()
       })
@@ -138,15 +101,16 @@ async function request(port, route, body, agent) {
   const bytes = body === undefined ? undefined : Buffer.from(JSON.stringify(body))
   return new Promise((resolve, reject) => {
     const req = httpRequest({ hostname: '127.0.0.1', port, path: route, method: bytes ? 'POST' : 'GET', agent,
-      headers: { authorization: `Bearer ${TOKEN}`, 'accept-encoding': 'br, gzip', ...(bytes ? { 'content-type': 'application/json', 'content-length': bytes.length } : {}) }, timeout: 45000 }, res => {
+      headers: { authorization: `Bearer ${TOKEN}`, 'accept-encoding': encoding === 'gzip' ? 'gzip' : 'br, gzip', ...(bytes ? { 'content-type': 'application/json', 'content-length': bytes.length } : {}) }, timeout: 45000 }, res => {
       const chunks = []; res.on('data', chunk => chunks.push(chunk)); res.on('error', reject)
       res.on('end', () => {
         try {
+          responseCodings.add(res.headers['content-encoding'] ?? 'identity')
           let raw = Buffer.concat(chunks)
           if (res.headers['content-encoding'] === 'br') raw = brotliDecompressSync(raw)
           if (res.headers['content-encoding'] === 'gzip') raw = gunzipSync(raw)
           const json = JSON.parse(raw.toString())
-          assert.equal(res.statusCode, 200, `${route}: ${JSON.stringify(json)}`)
+          if (res.statusCode !== 200) throw Object.assign(new Error(`HTTP ${res.statusCode} for ${route}`), { code: json.code })
           resolve(json)
         } catch (error) { reject(error) }
       })
@@ -155,14 +119,30 @@ async function request(port, route, body, agent) {
     req.end(bytes)
   })
 }
+// Match the GUI's page budget fallback. Failed attempts stay inside the measured window.
+async function readPage(read) {
+  for (let maxBytes = manifest.page.maxBytes; ; maxBytes *= 2) {
+    try { return await read({ limit: manifest.page.limit, maxBytes }) }
+    catch (error) {
+      if (error.code !== 'FILE_TOO_LARGE' || maxBytes >= 4 * 1024 * 1024) throw error
+    }
+  }
+}
 const results = []
-let activeApp
 async function measured(name, links, run, extra = {}) {
+  responseCodings.clear()
   const before = snapshot(links), cpu = process.cpuUsage(), start = performance.now()
   const rssBefore = process.memoryUsage().rss
   const details = await run()
-  const durationMs = performance.now() - start
+  const durationMs = (details.finishedAt ?? performance.now()) - start
+  delete details.finishedAt
   const used = process.cpuUsage(cpu)
+  if (name.startsWith('history-')) {
+    details.encodings = [...responseCodings].sort()
+    if (encoding === 'gzip') assert.ok(!responseCodings.has('br'))
+    if (name === 'history-remainder') assert.ok(responseCodings.has(encoding === 'gzip' ? 'gzip' : 'br'))
+    name += `-${encoding}`
+  }
   const row = { ...extra, name, durationMs, cpuMs: (used.user + used.system) / 1000, rssBefore, rssAfter: process.memoryUsage().rss,
     legs: difference(before, snapshot(links)), ...details, parity: true }
   results.push(row)
@@ -170,71 +150,69 @@ async function measured(name, links, run, extra = {}) {
   return details
 }
 
-async function hydrateEntry(item, command) {
-  if (item.type !== 'ompiui.entry_ref') return item
-  let offset = 0, text = ''
-  while (offset < item.contentRef.totalChars) {
-    const chunk = await command('entry.get', { entryId: item.id, offset, etag: item.contentRef.etag })
-    assert.equal(chunk.offset, offset); assert.ok(chunk.nextOffset > offset)
-    text += chunk.content; offset = chunk.nextOffset
-  }
-  return JSON.parse(text)
-}
-
 async function historyScenarios(port, links, extra) {
   const agent = new Agent({ keepAlive: true, maxSockets: 4 })
   const global = (command, body = {}) => request(port, `/api/v1/pi/commands/${command}`, body, agent).then(x => x.data)
-  const command = (name, body = {}) => request(port, `/api/v1/pi/sessions/${sessionId}/commands/${name}`, body, agent).then(x => x.data)
-  let first
+  const command = (name, body) => request(port, `/api/v1/pi/sessions/${sessionId}/commands/${name}`, body, agent).then(x => x.data)
+  const hydrate = (page, disk = false) => hydrateEntryContent(page, (entryId, offset, etag) => {
+    const params = { entryId, offset, etag }
+    return disk ? global('session.read', { sessionId, query: 'entry.get', params }) : command('entry.get', params)
+  })
+  const byId = new Map(entries.map(item => [item.id, item]))
+  const pages = []
+  let first, warm
   try {
     await measured('history-first-page', links, async () => {
       const [health, registry] = await Promise.all([request(port, '/api/v1/host/health', undefined, agent), request(port, '/api/v1/pi/registry', undefined, agent)])
       assert.equal(health.service, 'ompiui-server'); assert.equal(registry.protocolVersion, protocol.PROTOCOL_VERSION)
       const list = await global('session.listAll')
-      assert.ok(list.some(x => x.id === sessionId)); assert.equal(list.length, manifest.sessions)
-      first = await global('session.preview', { sessionId, ...manifest.page })
-      assert.ok(first.branch.items.length > 0)
-      first.hydratedItems = []
-      for (const item of first.branch.items) first.hydratedItems.push(await hydrateEntry(item, command))
-      return { itemCount: first.branch.items.length }
+      assert.equal(list.length, corpus.cases.length)
+      assert.ok(list.some(x => x.id === sessionId && x.messageCount === selected.messages))
+      const preview = await readPage(params => global('session.preview', { sessionId, ...params }))
+      first = await hydrate(preview.branch, true)
+      assert.ok(first.items.length && first.syncCursor)
+      pages.push(first)
+      return { itemCount: first.items.length }
     }, extra)
-    await measured('history-full-content', links, async () => {
-      let page = first.branch
-      const all = []
-      for (;;) {
-        const hydrated = page === first.branch ? first.hydratedItems : []
-        if (page !== first.branch) for (const item of page.items) hydrated.push(await hydrateEntry(item, command))
-        all.unshift(...hydrated)
-        if (!page.hasMore) break
-        assert.ok(page.beforeCursor)
-        page = await command('branch.get', { ...manifest.page, cursor: page.beforeCursor })
+    await measured('history-remainder', links, async () => {
+      let page = first, count = first.items.length
+      while (page.hasMore) {
+        const beforeId = page.items[0].id
+        page = await hydrate(await readPage(params => command('branch.get', { ...params, beforeId })))
+        count += page.items.length
+        assert.ok(page.items.length && count <= entries.length, 'History pagination did not progress')
+        pages.push(page)
       }
-      assert.deepEqual(all, entries, 'Every original entry, body, Unicode character, tool result and order must survive')
-      assert.equal(readFileSync(sessionFile, 'utf8'), originalSession, 'Read-only browsing changed native history')
-      assert.equal(statSync(sessionFile).mtimeMs, originalMtime, 'Read-only browsing wrote native history')
-      const attached = await global('session.attached')
-      assert.deepEqual(attached, [], 'Browsing started an Agent runtime')
-      return { contentSha256: hash(JSON.stringify(all)), itemCount: all.length }
+      return { pageCount: pages.length - 1, itemCount: count - first.items.length }
     }, extra)
-    await measured('history-warm-page', links, async () => {
-      const preview = await global('session.preview', { sessionId, ...manifest.page, syncCursor: first.branch.syncCursor })
-      assert.ok(preview.branch)
-      const hydrated = []
-      for (const item of preview.branch.items) hydrated.push(await hydrateEntry(item, command))
-      // No session mutation occurred: an incremental response must be empty;
-      // a full fallback must match the original latest window exactly.
-      if (preview.branch.delta === true) assert.deepEqual(hydrated, [])
-      else assert.deepEqual(hydrated, first.hydratedItems)
-      assert.equal(readFileSync(sessionFile, 'utf8'), originalSession)
-      return { itemCount: preview.branch.items.length, incremental: preview.branch.delta === true, contentSha256: hash(JSON.stringify(first.hydratedItems)) }
+    await measured('history-refresh', links, async () => {
+      const response = await readPage(params => global('session.preview', { sessionId, ...params,
+        syncCursor: first.syncCursor, beforeId: pages.at(-1).items[0].id }))
+      warm = await hydrate(response.branch, true)
+      return { itemCount: warm.items.length, incremental: Boolean(warm.deltaFrom) }
     }, extra)
+    // Keep oracle and disk integrity work out of the latency/CPU samples.
+    checkHistory(pages.reverse().flatMap(page => page.items), entries, sessionId)
+    for (const page of [...pages, warm]) {
+      const owners = page.toolOwners ?? []
+      checkHistory(owners, owners.map(item => byId.get(item.id)), sessionId)
+    }
+    if (warm.deltaFrom) {
+      assert.equal(warm.deltaFrom, first.syncCursor)
+      assert.equal(warm.items.length, 0)
+    } else {
+      assert.ok(warm.items.length > 0, 'Empty full refresh')
+      checkHistory(warm.items, entries.slice(-first.items.length), sessionId)
+    }
+    assert.deepEqual(await global('session.attached'), [], 'Browsing started an Agent runtime')
+    assertReadOnly()
   } finally { agent.destroy() }
 }
 
 // Decoder is the production implementation. Expectations are the original publish()
 // envelopes and immutable corpus, never candidate-generated expected values.
 const decoderFactory = protocol.createToolUpdateDeltaDecoder ? () => protocol.createToolUpdateDeltaDecoder() : null
-async function openEvents(port, hub, stream, cursor, compressed = true, deltaEnabled = true) {
+async function openEvents(port, stream, cursor, compressed, deltaEnabled) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/api/v1/events?token=${TOKEN}`, protocol.EVENT_WS_SUBPROTOCOL, { perMessageDeflate: compressed })
   const frames = [], arrivals = new Map(), decoder = deltaEnabled ? decoderFactory?.() : null
   let problem
@@ -250,6 +228,8 @@ async function openEvents(port, hub, stream, cursor, compressed = true, deltaEna
   })
   ws.on('error', error => { problem = error })
   await until(() => { if (problem) throw problem; return frames.some(f => f.type === 'hello') }, 'event hello')
+  const expectCompression = compressed && process.env.WEAKNET_VARIANT === 'candidate'
+  assert.equal(ws.extensions.includes('permessage-deflate'), expectCompression, 'Unexpected WS negotiation')
   ws.send(JSON.stringify({ type: 'subscribe', protocolVersion: protocol.PROTOCOL_VERSION, streams: [stream],
     cursors: { [protocol.eventStreamKey(stream)]: cursor }, ...(deltaEnabled ? { toolUpdateDelta: 1 } : {}) }))
   // Application ping follows subscribe on the ordered socket, making subscription readiness explicit.
@@ -257,103 +237,122 @@ async function openEvents(port, hub, stream, cursor, compressed = true, deltaEna
   await until(() => { if (problem) throw problem; return frames.some(f => f.type === 'pong') }, 'subscription readiness')
   return { ws, frames, arrivals, get problem() { return problem }, async close() { ws.terminate(); await delay(5) } }
 }
-async function streamScenario(port, hub, links, extra, kind, legacy = false, compressed = !legacy) {
-  const stream = { kind: 'session', id: `${sessionId}-${kind}-${legacy ? 'legacy' : 'modern'}` }
-  const startCursor = hub.getCursor(stream)
-  let client
-  await measured(`${kind}${legacy ? '-legacy' : !compressed ? '-no-deflate' : ''}`, links, async () => {
-    client = await openEvents(port, hub, stream, startCursor, compressed, !legacy)
-    const expected = [], sentAt = new Map(), receivedAt = client.arrivals
-    const publish = event => {
-      const envelope = hub.publish(stream, 'pi.event', { event, meta: { sessionId: stream.id, sequence: expected.length + 1 }, sharedHistory: true })
-      expected.push(envelope); sentAt.set(envelope.cursor.sequence, performance.now())
-    }
-    if (kind === 'tool-stream') {
-      publish({ type: 'tool_execution_start', toolCallId: 'read-source', toolName: 'read', args: { path: corpus.files[0].path } })
-      let text = ''
-      for (let i = 0; i < manifest.toolUpdates; i++) {
-        text += source(i + 500, manifest.toolChunkChars) + '\n'
-        publish(projectToolUpdate({ type: 'tool_execution_update', toolCallId: 'read-source', toolName: 'read', partialResult: { content: [{ type: 'text', text }] } }))
-        await delay(manifest.streamIntervalMs)
-      }
-      // Non-append rewrite must be preserved, not silently dropped or treated as an append.
-      text = `纠正后的完整输出\n${text.slice(400)}`
-      publish(projectToolUpdate({ type: 'tool_execution_update', toolCallId: 'read-source', toolName: 'read', partialResult: { content: [{ type: 'text', text }] } }))
-      publish({ type: 'tool_execution_end', toolCallId: 'read-source', toolName: 'read', result: { content: [{ type: 'text', text }] }, isError: false })
-    } else {
+
+// Select whole recorded blocks before timing. The JSONL contains final results, not live frames.
+function samples() {
+  const tools = [], replies = []
+  for (const { message } of entries) {
+    if (!Array.isArray(message?.content)) continue
+    const blocks = message.content.filter(b => b.type === 'text' && b.text?.trim())
+    if (message.role === 'toolResult' && message.toolName === 'bash' && !message.isError && message.content.length === 1 && blocks.length) tools.push(blocks[0].text)
+    if (message.role === 'assistant') for (const b of blocks) if (b.text.trim().length > 20) replies.push(b.text)
+  }
+  function percentile(values, q) {
+    assert.ok(values.length, 'Missing recorded replay input')
+    values.sort((a, b) => Buffer.byteLength(a) - Buffer.byteLength(b))
+    return values[Math.ceil(values.length * q) - 1]
+  }
+  return [
+    { name: 'tool-once-p50', text: percentile(tools, .5), once: true },
+    { name: 'tool-stream-p95', text: percentile(tools, .95) },
+    { name: 'assistant-stream-p90', text: percentile(replies, .9), assistant: true },
+  ]
+}
+
+async function streamScenario(port, hub, links, extra, sample, mode) {
+  const name = `derived-${sample.name}-${mode}`
+  const stream = { kind: 'session', id: `${sessionId}-${name}` }
+  const connectClient = cursor => openEvents(port, stream, cursor, mode === 'deflate', mode !== 'legacy')
+  const source = Array.from(sample.text)
+  const { intervalMs, toolChunkChars, assistantChunkChars, replayEvents } = manifest.replay
+  const chunkChars = sample.assistant ? assistantChunkChars : toolChunkChars
+  const prefixes = []
+  if (!sample.once) for (let i = 0; i < source.length; i += chunkChars) prefixes.push(source.slice(0, i + chunkChars).join(''))
+  const expected = [], sentAt = new Map()
+  const publish = event => {
+    const start = performance.now()
+    const envelope = hub.publish(stream, 'pi.event', { event, meta: { sessionId: stream.id, sequence: expected.length + 1 }, sharedHistory: true })
+    expected.push(envelope); sentAt.set(envelope.cursor.sequence, start)
+  }
+  const client = await connectClient(hub.getCursor(stream))
+  try {
+    await measured(name, links, async () => {
+      const tool = { toolCallId: 'recorded-bash', toolName: 'bash' }
+      const content = text => [{ type: 'text', text }]
       const producer = new MainMessageStream(publish)
-      let text = ''
-      const message = () => ({ role: 'assistant', id: 'assistant-source-review', content: [{ type: 'text', text }], timestamp: Date.parse(timestamp(1)) })
-      producer.push({ type: 'message_start', message: message() })
-      for (let i = 0; i < 40; i++) {
-        text += source(i + 100, 100) + '\n'
-        producer.push({ type: 'message_update', message: message() })
-        await delay(manifest.streamIntervalMs)
+      const message = text => ({ id: 'recorded-reply', role: 'assistant', content: content(text), timestamp: 1793534402000 })
+      if (sample.assistant) producer.push({ type: 'message_start', message: message('') })
+      else publish({ type: 'tool_execution_start', ...tool, args: {} })
+      const start = performance.now()
+      for (const [i, text] of prefixes.entries()) {
+        const wait = start + i * intervalMs - performance.now()
+        if (wait > 0) await delay(wait)
+        if (sample.assistant) producer.push({ type: 'message_update', message: message(text) })
+        else publish(projectToolUpdate({ type: 'tool_execution_update', ...tool, partialResult: { content: content(text) } }))
       }
-      producer.push({ type: 'message_end', message: message() })
+      if (sample.assistant) producer.push({ type: 'message_end', message: message(sample.text) })
+      else publish({ type: 'tool_execution_end', ...tool, result: { content: content(sample.text) }, isError: false })
       producer.clear()
-    }
-    await until(() => { if (client.problem) throw client.problem; return client.frames.filter(f => f.channel === 'event').length >= expected.length }, 'complete live content', 60000)
-    const actual = client.frames.filter(f => f.channel === 'event').map(f => f.event)
-    assert.deepEqual(actual, expected, 'All live frames must decode to the original complete envelopes')
-    assert.ok(!client.frames.some(f => f.type === 'payload_omitted'), 'No omission can count as savings')
-    const lag = [...receivedAt].filter(([seq]) => sentAt.has(seq)).map(([seq, at]) => at - sentAt.get(seq)).sort((a, b) => a - b)
-    assert.equal(lag.length, expected.length, 'Every delivered event needs a latency observation')
-    const contentSha256 = hash(JSON.stringify(actual.map(x => x.payload)))
-    await client.close()
-    // Reconnect replay uses a fresh decoder and must start with a complete baseline.
-    const replayCursor = expected[Math.max(0, expected.length - 8)].cursor
-    const resumed = await openEvents(port, hub, stream, replayCursor, compressed, !legacy)
+      await until(() => { if (client.problem) throw client.problem; return client.arrivals.size >= expected.length }, 'live events', 60000)
+      const lag = expected.map(e => client.arrivals.get(e.cursor.sequence) - sentAt.get(e.cursor.sequence)).sort((a, b) => a - b)
+      assert.ok(lag.every(Number.isFinite))
+      return { finishedAt: client.arrivals.get(expected.at(-1).cursor.sequence),
+        liveP95Ms: lag[Math.ceil(lag.length * .95) - 1], frameCount: expected.length,
+        sourceBytes: Buffer.byteLength(sample.text), contentSha256: hash(JSON.stringify(expected.map(e => e.payload))), extensions: client.ws.extensions }
+    }, extra)
+    const events = client.frames.filter(f => f.channel === 'event').map(f => f.event)
+    assert.ok(isDeepStrictEqual(events, expected), 'Live frame parity failure')
+    assert.ok(!client.frames.some(f => f.type === 'payload_omitted'))
+    const last = events.at(-1).payload.event
+    assert.ok((last.message ?? last.result).content[0].text === sample.text, 'Final text differs from recorded block')
+  } finally { await client.close() }
+  if (sample.once || mode === 'legacy') return
+  const cursor = expected[Math.max(0, expected.length - replayEvents - 1)].cursor
+  const tail = expected.filter(e => e.cursor.sequence > cursor.sequence)
+  await measured(`reconnect-${sample.name}-${mode}`, links, async () => {
+    const resumed = await connectClient(cursor)
     try {
-      const replayExpected = expected.filter(e => e.cursor.sequence > replayCursor.sequence)
-      await until(() => { if (resumed.problem) throw resumed.problem; return resumed.frames.filter(f => f.channel === 'event').length >= replayExpected.length }, 'reconnect replay')
-      assert.deepEqual(resumed.frames.filter(f => f.channel === 'event').map(f => f.event), replayExpected)
+      await until(() => { if (resumed.problem) throw resumed.problem; return resumed.arrivals.size >= tail.length }, 'replay')
+      assert.ok(isDeepStrictEqual(resumed.frames.filter(f => f.channel === 'event').map(f => f.event), tail), 'Replay parity failure')
+      return { finishedAt: resumed.arrivals.get(tail.at(-1).cursor.sequence), frameCount: tail.length,
+        contentSha256: hash(JSON.stringify(tail.map(e => e.payload))) }
     } finally { await resumed.close() }
-    return { contentSha256, frameCount: expected.length, liveP95Ms: lag.length ? lag[Math.floor((lag.length - 1) * .95)] : null,
-      extensions: client.ws.extensions, note: 'Synthetic event producer; production MainMessageStream/tool projection, EventHub, WebSocket and relay. Not an external LLM timing measurement.' }
   }, extra)
 }
 
+const hub = new EventHub()
+const app = createAppServer({ authToken: TOKEN, eventHub: hub, notificationsFile: path.join(fixtureRoot, 'data', 'notifications.json') })
+const wss = attachEventWebSocket(app.server, { authToken: TOKEN, eventHub: hub })
+const links = {}, cleanup = []
 try {
-  for (const profile of manifest.profiles) for (const transport of ['direct', 'relay']) for (let repeat = 0; repeat < manifest.repeats; repeat++) {
-    const hub = new EventHub()
-    const app = createAppServer({ authToken: TOKEN, eventHub: hub, notificationsFile: path.join(fixtureRoot, 'data', 'notifications.json') })
-    activeApp = app
-    const wss = attachEventWebSocket(app.server, { authToken: TOKEN, eventHub: hub })
-    const appPort = await listen(app.server)
-    const links = {}, cleanup = []
-    let port
-    try {
-      if (transport === 'relay') {
-        const relay = await startRelay({ config: { port: 0, tunnels: [{ id: 'ompiui', key: TOKEN }] }, log() {} })
-        cleanup.push(() => relay.close())
-        // Backend uplink is separately counted, left unthrottled to isolate the visitor weak link.
-        links.backend = createLink(relay.port, manifest.profiles[0])
-        const backendPort = await links.backend.start(); cleanup.push(() => links.backend.close())
-        let ready
-        const connected = new Promise(resolve => { ready = resolve })
-        const tunnel = new TunnelClient({ relayUrl: `ws://127.0.0.1:${backendPort}`, key: TOKEN, localPort: appPort,
-          onStatus: status => { if (status.state === 'connected') ready() } }).start()
-        cleanup.push(() => tunnel.stop())
-        await Promise.race([connected, delay(15000).then(() => { if (tunnel.getStatus().state !== 'connected') throw new Error('relay handshake timeout') })])
-        links.visitor = createLink(relay.port, profile)
-      } else links.visitor = createLink(appPort, profile)
-      port = await links.visitor.start(); cleanup.push(() => links.visitor.close())
-      const extra = { profile: profile.name, transport, repeat }
-      await historyScenarios(port, links, extra)
-      await streamScenario(port, hub, links, extra, 'tool-stream')
-      await streamScenario(port, hub, links, extra, 'assistant-stream')
-      if (profile.name === 'unthrottled') await streamScenario(port, hub, links, extra, 'tool-stream', false, false)
-      if (repeat === 0 && profile.name === 'unthrottled') await streamScenario(port, hub, links, extra, 'tool-stream', true)
-    } finally {
-      closeEventWebSocket(wss)
-      for (const fn of cleanup.reverse()) await fn()
-      await app.dispose(); activeApp = undefined
+  const appPort = await listen(app.server)
+  if (transport === 'relay') {
+    const relay = await startRelay({ config: { port: 0, tunnels: [{ id: 'ompiui', key: TOKEN }] }, log() {} })
+    cleanup.push(() => relay.close())
+    links.backend = createLink(relay.port, manifest.profiles.find(p => p.name === 'unthrottled'))
+    const backendPort = await links.backend.start(); cleanup.push(() => links.backend.close())
+    let ready = false
+    const tunnel = new TunnelClient({ relayUrl: `ws://127.0.0.1:${backendPort}`, key: TOKEN, localPort: appPort,
+      onStatus: status => { ready = status.state === 'connected' } }).start()
+    cleanup.push(() => tunnel.stop())
+    await until(() => ready, 'relay handshake', 15000)
+    links.visitor = createLink(relay.port, profile)
+  } else links.visitor = createLink(appPort, profile)
+  const port = await links.visitor.start(); cleanup.push(() => links.visitor.close())
+  const extra = { profile: profile.name, caseId: selected.id, repeat, transport }
+  await historyScenarios(port, links, extra)
+  // WS negotiation is independent of the HTTP encoding. Run each WS mode once per repeat.
+  if (encoding === manifest.encodings[0]) {
+    const inputs = samples()
+    for (const mode of ['deflate', 'no-deflate']) {
+      for (const sample of inputs) await streamScenario(port, hub, links, extra, sample, mode)
     }
+    if (profile.name === 'unthrottled') await streamScenario(port, hub, links, extra, inputs[1], 'legacy')
   }
-  writeFileSync(output, JSON.stringify({ manifest, corpusSha256: hash(corpusBytes), productSha: process.env.WEAKNET_PRODUCT_SHA,
-    evaluationSha: process.env.WEAKNET_EVALUATION_SHA, rows: results, parity: true }, null, 2) + '\n')
+  writeFileSync(process.env.WEAKNET_OUTPUT, JSON.stringify(results))
 } finally {
-  if (activeApp) await activeApp.dispose()
+  closeEventWebSocket(wss)
+  for (const fn of cleanup.reverse()) await fn()
+  await app.dispose()
   rmSync(fixtureRoot, { recursive: true, force: true })
 }
