@@ -231,6 +231,65 @@ test("conditional requests short-circuit before reading or compressing a cold ca
   });
 });
 
+test("conditional 304 covers gzip-stream variant and HEAD skips compression flight", async () => {
+  await withWebRootAsync(async (root) => {
+    // >8MiB 可压缩文本走流式 gzip 变体：其 ETag 含双 -gzip 后缀，
+    // 暖开条件请求必须在读盘前命中预检返回 304（V6/V7 warm-byte 回归根因）。
+    const large = "console.log(1);\n".repeat(600_000);
+    writeFileSync(join(root, "assets", "big-a1b2c3d4.js"), large);
+    const server = createStaticServer(root)!;
+    const first = await collect((res) =>
+      server.serve(
+        { method: "GET", headers: { "accept-encoding": "gzip" } } as never,
+        res as never,
+        "/assets/big-a1b2c3d4.js",
+      ),
+    );
+    assert.equal(first.status, 200);
+    assert.equal(first.headers["content-encoding"], "gzip");
+    const etag = first.headers.etag!;
+    assert.ok(etag.includes("-gzip-gzip"), etag);
+    const second = await collect((res) =>
+      server.serve(
+        { method: "GET", headers: { "accept-encoding": "gzip", "if-none-match": etag } } as never,
+        res as never,
+        "/assets/big-a1b2c3d4.js",
+      ),
+    );
+    assert.equal(second.status, 304);
+    assert.equal(second.body, "");
+    assert.equal(second.headers.etag, etag);
+    // HEAD 不启动压缩飞行但协商头与 GET 一致。
+    writeFileSync(join(root, "assets", "head-a1b2c3d4.js"), "console.log(1);\n".repeat(200));
+    const head = await collect((res) =>
+      server.serve(
+        { method: "HEAD", headers: { "accept-encoding": "br" } } as never,
+        res as never,
+        "/assets/head-a1b2c3d4.js",
+      ),
+    );
+    assert.equal(head.status, 200);
+    assert.equal(head.body, "");
+    const headGet = await collect((res) =>
+      server.serve(
+        { method: "GET", headers: { "accept-encoding": "br" } } as never,
+        res as never,
+        "/assets/head-a1b2c3d4.js",
+      ),
+    );
+    assert.equal(headGet.headers.etag, head.headers.etag);
+    assert.equal(headGet.headers["content-encoding"], "br");
+    // 指纹正则放宽：.jpeg/.mjs/.gif/.ico 同样 immutable。
+    writeFileSync(join(root, "assets", "photo-a1b2c3d4.jpeg"), "x");
+    writeFileSync(join(root, "assets", "mod-a1b2c3d4.mjs"), "x");
+    for (const p of ["/assets/photo-a1b2c3d4.jpeg", "/assets/mod-a1b2c3d4.mjs"]) {
+      const r = await collect((res) => server.serve(fakeRequest("GET"), res as never, p));
+      assert.equal(r.status, 200);
+      assert.match(r.headers["cache-control"]!, /immutable/);
+    }
+  });
+});
+
 test("redundant ranges transfer each byte once and ignore unsatisfiable members", async () => {
   await withWebRootAsync(async root => {
     const server = createStaticServer(root)!

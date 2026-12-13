@@ -126,6 +126,60 @@ export function createStaticServer(root: string): StaticServer | undefined {
     const encoding: HttpContentEncoding | undefined = compressible
       ? selectHttpEncoding(req.headers["accept-encoding"])
       : undefined;
+    // 304 预检（读盘/压缩前）：ETag 只由 size+mtime+变体确定，条件命中就
+    // 直接跳过整文件读盘与压缩飞行。与 finish 内 304 判断同源，覆盖：首选
+    // 编码（br/gzip 缓存变体）、gzip 流式变体（>8MiB 或航班溢出降级）与
+    // identity。之前只在可缓存编码路径预检且航班溢出会把 br 降级成 gzip
+    // 流式（ETag 多 -gzip 后缀），暖开条件请求永远对不上而全量重下（warm
+    // bytes +37%）；预检前移到任何读盘/压缩之前并遍历全部变体，杜绝回归。
+    const etagFor = (variant: HttpContentEncoding | "gzip-stream" | undefined): string =>
+      `W/"${stat.size.toString(16)}-${stat.mtimeMs.toString(16)}${variant === "gzip-stream" ? "-gzip-gzip" : variant ? `-${variant}` : ""}"`;
+    {
+      const lastModified = stat.mtime.toUTCString();
+      const ifNoneMatch = String(req.headers["if-none-match"] ?? "")
+        .split(",")
+        .map((value) => value.trim())
+        .filter(Boolean);
+      const ims = req.headers["if-modified-since"];
+      const acceptsGzip =
+        compressible &&
+        (encoding === "gzip" ||
+          (encoding === "br" &&
+            selectHttpEncoding((req.headers["accept-encoding"] ?? "") + ", br;q=0") === "gzip"));
+      const candidateEtags = [
+        encoding ? etagFor(encoding) : undefined,
+        compressible && stat.size > COMPRESSED_CACHE_MAX_FILE_BYTES && acceptsGzip
+          ? etagFor("gzip-stream")
+          : undefined,
+        etagFor(undefined),
+      ];
+      const notModified =
+        ifNoneMatch.some((value) => value === "*" || candidateEtags.includes(value)) ||
+        (!req.headers["if-none-match"] &&
+          ims &&
+          stat.mtimeMs < Date.parse(ims) + 1000);
+      if (notModified) {
+        // 保留请求的 Content-Encoding 变体头（与 200 同名义），避免缓存把
+        // 压缩变体的 validators 配到 identity 上。identity 命中则不带编码头。
+        const matchEncoding = ifNoneMatch.includes(etagFor(encoding as HttpContentEncoding)) && encoding
+          ? encoding
+          : candidateEtags[1] === ifNoneMatch.find((v) => v === candidateEtags[1]) && candidateEtags[1]
+            ? ("gzip" as const)
+            : undefined;
+        const headers304: Record<string, string | number> = {
+          "content-type": contentType(path),
+          "cache-control": cache ? "public, max-age=31536000, immutable" : "no-cache",
+          etag: candidateEtags.find((e) => e && ifNoneMatch.includes(e)) ?? candidateEtags[0] ?? etagFor(undefined),
+          "last-modified": lastModified,
+          vary: "Accept-Encoding",
+          "accept-ranges": "bytes",
+        };
+        if (matchEncoding) headers304["content-encoding"] = matchEncoding;
+        res.writeHead(304, headers304);
+        res.end();
+        return true;
+      }
+    }
     // Files above the cacheable size are never read whole. Oversize files
     // keep the baseline streaming gzip path (createGzip inside finish)
     // whenever the client accepts gzip — including br-preferring clients
@@ -289,31 +343,25 @@ export function createStaticServer(root: string): StaticServer | undefined {
       finish(undefined, undefined);
       return true;
     }
-    // 条件请求先行短路：压缩变体的 ETag 只由 size+mtime+encoding 确定，
-    // 与 finish 内的 304 判断同源。命中时跳过整文件读盘与压缩飞行。
-    // 仅当将要服务的正是该编码变体时短路；flight 溢出降级 gzip 的情形
-    // 仍走 finish 的流式路径核对真实变体，不在此误判。
-    {
-      const expectedEtag = `W/"${stat.size.toString(16)}-${stat.mtimeMs.toString(16)}-${encoding === "br" ? "br" : "gzip"}"`;
-      const ifNoneMatch = String(req.headers["if-none-match"] ?? "")
-        .split(",")
-        .map((value) => value.trim());
-      const notModified =
-        ifNoneMatch.some((value) => value === "*" || value === expectedEtag) ||
-        (!req.headers["if-none-match"] &&
-          req.headers["if-modified-since"] &&
-          stat.mtimeMs < Date.parse(req.headers["if-modified-since"]) + 1000);
-      if (notModified) {
-        finish(undefined, encoding);
-        return true;
-      }
-    }
     const hit = compressedCache.get(cacheKey);
     if (hit) {
       // FIFO 命中刷新序：热点条目不因插入序淘汰而被误逐（键/字节预算不变）。
       compressedCache.delete(cacheKey);
       compressedCache.set(cacheKey, hit);
       finish(hit, encoding);
+      return true;
+    }
+    // HEAD 未命中缓存：不启动整文件压缩飞行（只回头不回体）。可协商 gzip
+    // 时走既有流式路径，其余 identity；304 已由上方预检处理。
+    if (headOnly) {
+      if (
+        encoding === "gzip" ||
+        (encoding === "br" &&
+          selectHttpEncoding((req.headers["accept-encoding"] ?? "") + ", br;q=0") === "gzip")
+      ) {
+        streamGzip = true;
+      }
+      finish(undefined, undefined);
       return true;
     }
     let flight = compressedFlights.get(cacheKey);
@@ -335,7 +383,7 @@ export function createStaticServer(root: string): StaticServer | undefined {
       flight = (async (): Promise<Buffer | undefined> => {
         try {
           const raw = await readFile(path);
-          const result = await compressHttpJson(raw, encoding, 5);
+          const result = await compressHttpJson(raw, encoding, 4);
           if (result.length < stat.size) {
             cachePutCompressed(cacheKey, result);
             return result;
@@ -379,7 +427,7 @@ export function createStaticServer(root: string): StaticServer | undefined {
           }
           if (!isInsideRoot(physicalPath)) return false;
           const fingerprinted =
-            /[.-][0-9a-zA-Z_-]{8,}\.(js|css|woff2?|png|jpg|svg|webp)$/.test(
+            /[.-][0-9a-zA-Z_-]{8,}\.(js|css|woff2?|png|jpg|svg|webp|mjs|jpeg|gif|ico)$/.test(
               physicalPath,
             );
           return sendFile(req, res, physicalPath, headOnly, fingerprinted);
