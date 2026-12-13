@@ -28,20 +28,15 @@ const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
 
 interface BootCacheEnvelope<T> {
   version: number
-  /** [serverId, savedUrl, tokenDigest] — see `bootCacheScope`. */
+  /** [serverId, activeUrl, tokenDigest] — see `bootCacheScope`. */
   scope: string
   savedAt: number
   value: T
 }
 
 /**
- * Namespace for the active server: id + saved endpoint + token digest.
- *
- * The saved URL is used (not a runtime-overridden one), so a Tauri
- * local-runtime port change does not invalidate the snapshot, while a
- * remote URL edit or a token change misses the cache instead of serving
- * rows from the old backend. DSH servers are keyed by their runtime id
- * (`dsh:{hostId}`), which changes with the host.
+ * Use the active snapshot's endpoint, including runtime overrides. DSH
+ * uses its host-specific runtime id and does not send a bearer token.
  */
 export function bootCacheScope(): string {
   const active = serverStore.getActiveServer()
@@ -57,30 +52,64 @@ function storageKey(kind: string): string {
   return `${STORAGE_PREFIX}${kind}`
 }
 
-export function readBootCache<T>(kind: string, scope: string = bootCacheScope()): T | undefined {
+// Keep one previous server in this page only. The persisted slot must still
+// match exactly: a clear or a write by another window invalidates the pair.
+interface BootSnapshot {
+  serverId: string
+  scope: string
+  savedAt: number
+  raw: string
+}
+const snapshots = new Map<string, { current: BootSnapshot; previous?: BootSnapshot }>()
+
+export function readBootCache<T>(kind: string, scope?: string): T | undefined {
   try {
     const raw = localStorage.getItem(storageKey(kind))
+    let pair = snapshots.get(kind)
+    if (pair && (pair.current.raw !== raw || Date.now() - pair.current.savedAt > MAX_AGE_MS)) {
+      snapshots.delete(kind)
+      pair = undefined
+    }
     if (!raw || raw.length > MAX_BYTES) return undefined
-    const parsed = JSON.parse(raw) as Partial<BootCacheEnvelope<T>>
-    if (parsed.version !== VERSION || parsed.scope !== scope || typeof parsed.savedAt !== 'number') return undefined
+    const target = scope ?? bootCacheScope()
+    const match = pair?.current.scope === target ? pair.current : pair?.previous
+    if (pair && match?.scope !== target) return undefined
+    const parsed = JSON.parse(match?.raw ?? raw) as Partial<BootCacheEnvelope<T>>
+    if (parsed.version !== VERSION || parsed.scope !== target || typeof parsed.savedAt !== 'number') return undefined
     if (Date.now() - parsed.savedAt > MAX_AGE_MS) return undefined
+    if (!pair) {
+      const current = { raw, scope: target, savedAt: parsed.savedAt, serverId: serverStore.getActiveServerId() }
+      snapshots.set(kind, { current })
+    }
     return parsed.value
   } catch {
     return undefined
   }
 }
 
-export function writeBootCache<T>(kind: string, value: T, scope: string = bootCacheScope()): void {
+export function writeBootCache<T>(kind: string, value: T, scope?: string): void {
   try {
-    const raw = JSON.stringify({ version: VERSION, scope, savedAt: Date.now(), value } satisfies BootCacheEnvelope<T>)
+    const target = scope ?? bootCacheScope()
+    const savedAt = Date.now()
+    const raw = JSON.stringify({ version: VERSION, scope: target, savedAt, value } satisfies BootCacheEnvelope<T>)
     if (raw.length > MAX_BYTES) return
-    localStorage.setItem(storageKey(kind), raw)
+    const key = storageKey(kind)
+    const serverId = serverStore.getActiveServerId()
+    const pair = snapshots.get(kind)
+    // Never keep two endpoints or credentials for the same server id.
+    let previous = pair?.current.serverId === serverId ? pair.previous : pair?.current
+    if (previous && (savedAt - previous.savedAt > MAX_AGE_MS || localStorage.getItem(key) !== pair?.current.raw)) {
+      previous = undefined
+    }
+    localStorage.setItem(key, raw)
+    snapshots.set(kind, { current: { raw, scope: target, savedAt, serverId }, previous })
   } catch {
     // Quota / private mode: the live UI keeps working from the network.
   }
 }
 
 export function clearBootCache(kind: string): void {
+  snapshots.delete(kind)
   try {
     localStorage.removeItem(storageKey(kind))
   } catch {
