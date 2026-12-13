@@ -198,7 +198,7 @@ describe("canonical content bytes match the legacy sorted replacer", () => {
 
   it("keeps an out-of-page owner reference when the owner body itself exceeds the page", () => {
     const owner: JsonObject = { id: "owner-ref", type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "c-ref", name: "bash", arguments: { command: "x".repeat(40_000) } }] } };
-    const result: JsonObject = { id: "result-ref", type: "message", parentId: "owner-ref", message: { role: "toolResult", toolCallId: "c-ref", content: [{ type: "text", text: "y".repeat(100) }] } };
+    const result: JsonObject = { id: "result-ref", type: "message", parentId: "owner-ref", message: { role: "toolResult", toolCallId: "c-ref", content: [{ type: "text", text: "y".repeat(100_000) }] } };
     const pageHead = head([owner, result]);
     const page = entriesPageFromEntries(pageHead, [owner, result], { limit: 100, maxBytes: 128 * 1024 }, identity);
     assert.deepEqual(page.items.map(item => item.id), ["result-ref"]);
