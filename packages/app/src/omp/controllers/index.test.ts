@@ -5,6 +5,7 @@ import type { PiBranchPage } from '../domain/index.js'
 import * as transport from '../transport/index.js'
 import { loadPiSessionTools,loadPiSessionRegistry,loadPiSessionData,refreshPiSessionState,refreshPiBranch,returnToLatestPiBranch,forkPiSession,navigatePiTree,deletePiSession,invalidatePiSessionList,loadPiSessions } from './index.js'
 import { piSessionStateStore,piBranchStore } from '../state/index.js'
+import { piSessionInfoStore } from '../ompSessionInfoStore.js'
 import { ompSubagentStore } from '../ompSubagentStore'
 import { liveToolOutputStore } from '../liveToolOutput'
 import { composerDraftKey,getComposerDraft,updateComposerDraft } from '../../features/chat/input/composerDraftStore'
@@ -270,7 +271,7 @@ describe('concurrent read coalescing', () => {
     expect(read).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps a signalled preview waiter independent from the shared flight', async () => {
+  it('keeps a signalled preview on its own cancellable path', async () => {
     const preview = deferred<Awaited<ReturnType<typeof transport.previewPiSession>>>()
     const read = vi.spyOn(transport, 'previewPiSession').mockReturnValue(preview.promise)
     const controller = new AbortController()
@@ -283,19 +284,23 @@ describe('concurrent read coalescing', () => {
       branch: { head: { sdkVersion: 'test', revision: 1, header: null, leafId: null, entryCount: 0, epoch: 'test' }, items: [], hasMore: false },
     })
     await shared
-    expect(read).toHaveBeenCalledTimes(1)
-    expect(piBranchStore.getError('session-a')).toBeNull()
+    expect(read).toHaveBeenCalledTimes(2)
     expect(piBranchStore.getData('session-a')).not.toBeNull()
   })
 
-  it('invalidates the session list before a deleted session can be written back', async () => {
-    const sessions = [{ id: 'gone', path: 'C:/work/gone.jsonl', directory: 'C:/work' }] as Awaited<ReturnType<typeof transport.listAllPiSessions>>
-    const read = vi.spyOn(transport, 'listAllPiSessions').mockResolvedValue(sessions)
+  it('does not write back a deleted session from a stale in-flight list', async () => {
+    const listing = deferred<Awaited<ReturnType<typeof transport.listAllPiSessions>>>()
+    const staleSessions = [{ id: 'gone', path: 'C:/work/gone.jsonl', directory: 'C:/work' }] as Awaited<ReturnType<typeof transport.listAllPiSessions>>
+    const read = vi.spyOn(transport, 'listAllPiSessions')
+      .mockReturnValueOnce(listing.promise)
+      .mockResolvedValue([])
+    const infoStore = piSessionInfoStore
     vi.spyOn(transport, 'deletePiSession').mockResolvedValue(null)
-    await loadPiSessions()
-    expect(read).toHaveBeenCalledTimes(1)
-    invalidatePiSessionList()
+    const firstList = loadPiSessions()
     await deletePiSession('C:/work', 'C:\\work\\gone.jsonl')
+    listing.resolve(staleSessions)
+    await firstList
+    expect(infoStore.getAll().some(item => item.id === 'gone')).toBe(false)
     await loadPiSessions()
     expect(read).toHaveBeenCalledTimes(2)
   })

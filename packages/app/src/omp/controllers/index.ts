@@ -311,12 +311,13 @@ async function readHistoryPage<T>(
 }
 
 export async function loadPiSessionData(sessionId: string, signal?: AbortSignal): Promise<void> {
+  if (signal) return loadPiSessionDataOnce(sessionId, signal)
   const generation = serverStore.getActiveServerGeneration()
   const flightKey = `${generation}:${sessionId}`
   const existing = sessionRefreshFlights.get(flightKey)
   if (existing) {
     // 同类预览合流只等在途轮，不置 dirty 强制追读；事件驱动的追读由其自身入口发起。
-    return signal ? raceWithSignal(existing.promise, signal) : existing.promise
+    return existing.promise
   }
   const entry = { promise: Promise.resolve(), dirty: false, includeLive: false }
   const flight = (async () => {
@@ -329,7 +330,7 @@ export async function loadPiSessionData(sessionId: string, signal?: AbortSignal)
   })
   entry.promise = flight
   sessionRefreshFlights.set(flightKey, entry)
-  return signal ? raceWithSignal(flight, signal) : flight
+  return flight
 }
 
 export function markPiSessionUnavailable(sessionId: string, error: Error): void {
@@ -1061,7 +1062,6 @@ export async function forkPiSession(
   }
   if (generation === serverStore.getActiveServerGeneration() && result.cancelled === false && !result.aborted && result.targetSessionId) {
     restoreNativeDraft(result.targetSessionId, result.selectedText ?? '', result.selectedImages ?? [])
-    void refreshPiBranch(result.targetSessionId).catch(() => undefined)
     if (result.projectionError) notificationStore.push('error', i18n.t('chat:chatArea.nativeChangeRefreshFailed'), result.projectionError, result.targetSessionId)
   }
   return result
@@ -1090,8 +1090,6 @@ export async function navigatePiTree(
   }
   if (generation === serverStore.getActiveServerGeneration() && result.cancelled === false && !result.aborted && !result.noOp) {
     restoreNativeDraft(sessionId, result.editorText ?? '', result.editorImages ?? [])
-    // 分支已切换：立即刷新分支（在途航班 dirty 收敛），新页落地前不让旧缓存冒充当前分支。
-    void refreshPiBranch(sessionId).catch(() => undefined)
     if (params.trackRedo || params.redoPlanId) void refreshPiSessionState(sessionId).catch(() => undefined)
     if (result.projectionError) notificationStore.push('error', i18n.t('chat:chatArea.nativeChangeRefreshFailed'), result.projectionError, sessionId)
   }
