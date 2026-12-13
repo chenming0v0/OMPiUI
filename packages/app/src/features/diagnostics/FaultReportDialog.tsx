@@ -4,7 +4,7 @@ import { AlertTriangle, Copy, Download, FileWarning, RefreshCw, Upload } from 'l
 import { Dialog } from '../../components/ui/Dialog'
 import { Button } from '../../components/ui/Button'
 import { faultAuditStore } from '../../omp/faultAudit/store'
-import { collectFaultReport, startFaultAudit } from '../../omp/faultAudit/controller'
+import { collectFaultReport } from '../../omp/faultAudit/controller'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { saveData } from '../../utils/downloadUtils'
 import { serverStore } from '../../store/serverStore'
@@ -18,7 +18,6 @@ export function FaultReportDialog() {
   const [copied, setCopied] = useState(false)
   const saved = snapshot.saved
   const id = saved?.notice.id
-  useEffect(() => startFaultAudit(), [])
   useEffect(() => {
     const timer = setTimeout(() => { setConsent(false); setCopied(false) }, 0)
     return () => clearTimeout(timer)

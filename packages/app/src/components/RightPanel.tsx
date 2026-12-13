@@ -1,12 +1,13 @@
-import { lazy, memo, Suspense, useCallback, useState, useEffect } from 'react'
+import { lazy, memo, Suspense, useCallback, useState, useEffect, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ErrorBoundary } from './ErrorBoundary'
 import { useLayoutStore, layoutStore, type PanelTab } from '../store/layoutStore'
 import { notificationStore } from '../store/notificationStore'
 import { PanelContainer } from './PanelContainer'
 import { ResizablePanel } from './ui/ResizablePanel'
 import { useChatViewport } from '../features/chat/chatViewport'
 import { createHostTerminal, listHostTerminals, removeHostTerminal, updateHostTerminal } from '../omp/transport/index.js'
-import { useTerminalSessionRestore } from '../hooks/useTerminalSessionRestore'
+import { usePanelTerminals } from '../hooks/usePanelTerminals'
 import { resolveWorkspacePath } from '../omp/workspaces'
 import { uiErrorHandler } from '../utils'
 
@@ -37,8 +38,11 @@ function PanelFallback() {
   )
 }
 
+function PanelSection({ children }: { children: ReactNode }) {
+  return <ErrorBoundary><Suspense fallback={<PanelFallback />}>{children}</Suspense></ErrorBoundary>
+}
+
 interface RightPanelProps {
-  directory?: string
   sessionId?: string | null
   inline?: boolean
   renderPanelContent?: boolean
@@ -47,7 +51,6 @@ interface RightPanelProps {
 }
 
 export const RightPanel = memo(function RightPanel({
-  directory,
   sessionId,
   inline = false,
   renderPanelContent = true,
@@ -56,7 +59,7 @@ export const RightPanel = memo(function RightPanel({
   const { t } = useTranslation(['components', 'common'])
   const { rightPanelOpen, rightPanelWidth } = useLayoutStore()
   const { interaction, layout } = useChatViewport()
-  const { isRestoring, normalizedDirectory, workspacePath } = useTerminalSessionRestore(directory)
+  const { isRestoring, normalizedDirectory, workspacePath } = usePanelTerminals()
 
   const handleNewTerminal = useCallback(async () => {
     try {
@@ -153,21 +156,21 @@ export const RightPanel = memo(function RightPanel({
         <>
           {/* Keep files mounted so expanded folders and previews survive tab switches. */}
           <div className={activeTab.type === 'files' ? 'h-full' : 'hidden'}>
-            <Suspense fallback={<PanelFallback />}>
+            <PanelSection>
               <FilesContent activeTab={activeTab} directory={normalizedDirectory} isPanelResizing={isPanelResizing} sessionId={sessionId} />
-            </Suspense>
+            </PanelSection>
           </div>
 
           {sessionId ? (
             <div className={activeTab.type === 'changes' ? 'h-full' : 'hidden'}>
-              <Suspense fallback={<PanelFallback />}>
+              <PanelSection>
                 <ChangesContent
                   activeTab={activeTab}
                   directory={normalizedDirectory}
                   sessionId={sessionId}
                   isPanelResizing={isPanelResizing}
                 />
-              </Suspense>
+              </PanelSection>
             </div>
           ) : activeTab.type === 'changes' ? (
             <div className="flex items-center justify-center h-full text-text-400 text-[length:var(--fs-sm)]">
@@ -176,24 +179,24 @@ export const RightPanel = memo(function RightPanel({
           ) : null}
 
           {activeTab.type === 'extensions' ? (
-            <Suspense fallback={<PanelFallback />}>
+            <PanelSection>
               <ExtensionsPanel sessionId={sessionId ?? null} />
-            </Suspense>
+            </PanelSection>
           ) : null}
 
-          {activeTab.type === 'subagents' && <Suspense fallback={<PanelFallback />}><SubagentPanel key={activeTab.id} sessionId={activeTab.subagent?.sessionId ?? sessionId} target={activeTab.subagent} position="right" /></Suspense>}
+          {activeTab.type === 'subagents' && <PanelSection><SubagentPanel key={activeTab.id} sessionId={activeTab.subagent?.sessionId ?? sessionId} target={activeTab.subagent} position="right" /></PanelSection>}
 
           {activeTab.type === 'skill' ? (
-            <Suspense fallback={<PanelFallback />}>
+            <PanelSection>
               <SkillPanel isResizing={isPanelResizing} sessionId={sessionId} workspacePath={workspacePath} />
-            </Suspense>
+            </PanelSection>
           ) : null}
 
           {activeTab.type === 'session-tree' ? (
             sessionId ? (
-              <Suspense fallback={<PanelFallback />}>
+              <PanelSection>
                 <SessionTreePanel sessionId={sessionId} onNavigateSession={onNavigateSession} />
-              </Suspense>
+              </PanelSection>
             ) : (
               <div className="flex items-center justify-center h-full text-text-400 text-[length:var(--fs-sm)] px-4 text-center">
                 {t('rightPanel.noActiveSession')}
@@ -203,9 +206,9 @@ export const RightPanel = memo(function RightPanel({
 
           {activeTab.type === 'session-controls' ? (
             sessionId ? (
-              <Suspense fallback={<PanelFallback />}>
+              <PanelSection>
                 <SessionTreePanel sessionId={sessionId} mode="controls" onNavigateSession={onNavigateSession} />
-              </Suspense>
+              </PanelSection>
             ) : (
               <div className="flex items-center justify-center h-full text-text-400 text-[length:var(--fs-sm)] px-4 text-center">
                 {t('rightPanel.noActiveSession')}
@@ -214,9 +217,9 @@ export const RightPanel = memo(function RightPanel({
           ) : null}
 
           {activeTab.type === 'terminal' ? (
-            <Suspense fallback={<PanelFallback />}>
+            <PanelSection>
               <TerminalContent activeTab={activeTab} workspacePath={workspacePath} />
-            </Suspense>
+            </PanelSection>
           ) : null}
         </>
       )

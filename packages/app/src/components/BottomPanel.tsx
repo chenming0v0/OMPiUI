@@ -1,15 +1,15 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ErrorBoundary } from './ErrorBoundary'
 import { PanelContainer } from './PanelContainer'
 import { layoutStore, useLayoutStore, type PanelTab } from '../store/layoutStore'
-import { notificationStore } from '../store/notificationStore'
 import { useFocusedSessionId } from '../omp/hooks/index.js'
 import { ResizablePanel } from './ui/ResizablePanel'
 import { useChatViewport } from '../features/chat/chatViewport'
-import { createHostTerminal, listHostTerminals, removeHostTerminal, updateHostTerminal } from '../omp/transport/index.js'
-import { useTerminalSessionRestore } from '../hooks/useTerminalSessionRestore'
+import { listHostTerminals, removeHostTerminal, updateHostTerminal } from '../omp/transport/index.js'
+import { usePanelTerminals } from '../hooks/usePanelTerminals'
 import { resolveWorkspacePath } from '../omp/workspaces'
-import { serverStorage, uiErrorHandler } from '../utils'
+import { uiErrorHandler } from '../utils'
 import { TerminalIcon } from './Icons'
 
 const SessionChangesPanel = lazy(() =>
@@ -45,12 +45,16 @@ function PanelFallback() {
   )
 }
 
+function PanelSection({ children }: { children: ReactNode }) {
+  return <ErrorBoundary><Suspense fallback={<PanelFallback />}>{children}</Suspense></ErrorBoundary>
+}
+
 export const BottomPanel = memo(function BottomPanel({ directory, onNavigateSession }: BottomPanelProps) {
   const { t } = useTranslation(['components', 'common'])
   const { bottomPanelOpen, bottomPanelHeight } = useLayoutStore()
   const sessionId = useFocusedSessionId()
   const { interaction, layout } = useChatViewport()
-  const { isRestoring, normalizedDirectory, workspacePath } = useTerminalSessionRestore(directory)
+  const { isRestoring, normalizedDirectory, workspacePath, newBottomTerminal: handleNewTerminal } = usePanelTerminals()
 
   // 追踪面板 resize 状态
   const [isPanelResizing, setIsPanelResizing] = useState(false)
@@ -64,36 +68,6 @@ export const BottomPanel = memo(function BottomPanel({ directory, onNavigateSess
       window.removeEventListener('panel-resize-end', onEnd)
     }
   }, [])
-
-  const handleNewTerminal = useCallback(async () => {
-    try {
-      const workspacePath = await resolveWorkspacePath(normalizedDirectory)
-      if (!workspacePath) throw new Error('no workspace available')
-      const shell = serverStorage.get('ompiui-terminal-shell') || undefined
-      const terminal = await createHostTerminal(workspacePath, { shell })
-      layoutStore.addTerminalTab({
-        id: terminal.id,
-        title: terminal.title,
-        shell: terminal.shell,
-        cwd: terminal.cwd,
-        status: 'connecting'
-      })
-    } catch (error) {
-      uiErrorHandler('create terminal', error)
-      notificationStore.push(
-        'error',
-        t('terminal.createTerminalFailed'),
-        error instanceof Error ? error.message : String(error),
-        ''
-      )
-    }
-  }, [normalizedDirectory, t])
-
-  useEffect(() => {
-    const handler = () => void handleNewTerminal()
-    window.addEventListener('ompiui:new-terminal', handler)
-    return () => window.removeEventListener('ompiui:new-terminal', handler)
-  }, [handleNewTerminal])
 
   const handleCloseTerminal = useCallback(
     async (terminalId: string) => {
@@ -160,16 +134,16 @@ export const BottomPanel = memo(function BottomPanel({ directory, onNavigateSess
         <>
           {/* Keep files mounted so expanded folders and previews survive tab switches. */}
           <div className={activeTab.type === 'files' ? 'h-full' : 'hidden'}>
-            <Suspense fallback={<PanelFallback />}>
+            <PanelSection>
               <FilesContent activeTab={activeTab} directory={directory ?? ''} isPanelResizing={isPanelResizing} sessionId={sessionId} />
-            </Suspense>
+            </PanelSection>
           </div>
 
           {sessionId ? (
             <div className={activeTab.type === 'changes' ? 'h-full' : 'hidden'}>
-              <Suspense fallback={<PanelFallback />}>
+              <PanelSection>
                 <ChangesContent activeTab={activeTab} directory={directory} sessionId={sessionId} isPanelResizing={isPanelResizing} />
-              </Suspense>
+              </PanelSection>
             </div>
           ) : activeTab.type === 'changes' ? (
             <div className="flex items-center justify-center h-full text-text-400 text-[length:var(--fs-sm)]">
@@ -178,34 +152,34 @@ export const BottomPanel = memo(function BottomPanel({ directory, onNavigateSess
           ) : null}
 
           {activeTab.type === 'extensions' ? (
-            <Suspense fallback={<PanelFallback />}>
+            <PanelSection>
               <ExtensionsPanel sessionId={sessionId} />
-            </Suspense>
+            </PanelSection>
           ) : null}
 
-          {activeTab.type === 'subagents' && <Suspense fallback={<PanelFallback />}><SubagentPanel key={activeTab.id} sessionId={activeTab.subagent?.sessionId ?? sessionId} target={activeTab.subagent} position="bottom" /></Suspense>}
+          {activeTab.type === 'subagents' && <PanelSection><SubagentPanel key={activeTab.id} sessionId={activeTab.subagent?.sessionId ?? sessionId} target={activeTab.subagent} position="bottom" /></PanelSection>}
 
           {activeTab.type === 'terminal' ? (
-            <Suspense fallback={<PanelFallback />}>
+            <PanelSection>
               <TerminalContent activeTab={activeTab} workspacePath={workspacePath} position="bottom" />
-            </Suspense>
+            </PanelSection>
           ) : null}
 
           {activeTab.type === 'skill' ? (
-            <Suspense fallback={<PanelFallback />}>
+            <PanelSection>
               <SkillPanel isResizing={isPanelResizing} sessionId={sessionId} workspacePath={workspacePath} />
-            </Suspense>
+            </PanelSection>
           ) : null}
 
           {activeTab.type === 'session-tree' || activeTab.type === 'session-controls' ? (
             sessionId ? (
-              <Suspense fallback={<PanelFallback />}>
+              <PanelSection>
                 <SessionTreePanel
                   sessionId={sessionId}
                   mode={activeTab.type === 'session-controls' ? 'controls' : undefined}
                   onNavigateSession={onNavigateSession}
                 />
-              </Suspense>
+              </PanelSection>
             ) : (
               <div className="flex items-center justify-center h-full text-text-400 text-[length:var(--fs-sm)] px-4 text-center">
                 {t('rightPanel.noActiveSession')}

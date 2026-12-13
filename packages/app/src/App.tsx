@@ -1,12 +1,13 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { RefreshCw } from 'lucide-react'
 import { Sidebar } from './features/chat'
 import { PiChatPane } from './features/pi-chat/PiChatPane'
 import { SplitContainer } from './features/chat/SplitContainer'
 import type { CommandItem } from './components/CommandPalette'
 import { ToastContainer } from './components/ToastContainer'
-import { RightPanel } from './components/RightPanel'
-import { BottomPanel } from './components/BottomPanel'
+import { ErrorBoundary } from './components/ErrorBoundary'
+import { PanelTerminalsProvider } from './hooks/usePanelTerminals'
 import { DesktopTitlebar } from './components/DesktopTitlebar'
 import { useDirectory, useGlobalEvents, useGlobalKeybindings, useRouter } from './hooks'
 import { useViewportHeight } from './hooks/useViewportHeight'
@@ -42,6 +43,9 @@ import { useSessionContext } from './contexts/useSessionContext'
 import { useCloseServiceDialog } from './hooks/useCloseServiceDialog'
 import { useDesktopTray } from './hooks/useDesktopTray'
 import { useSessionReplacement } from './hooks/useSessionReplacement'
+import { startFaultAudit } from './omp/faultAudit/controller'
+import { faultAuditStore } from './omp/faultAudit/store'
+import { uiErrorHandler } from './utils/errorHandling'
 
 const SettingsDialog = lazy(() =>
   import('./features/settings/SettingsDialog').then(module => ({ default: module.SettingsDialog })),
@@ -49,9 +53,62 @@ const SettingsDialog = lazy(() =>
 const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then(module => ({ default: module.CommandPalette })),
 )
-const FaultReportDialog = lazy(() =>
-  import('./features/diagnostics/FaultReportDialog').then(module => ({ default: module.FaultReportDialog })),
-)
+const loadRightPanel = () => import('./components/RightPanel')
+const loadBottomPanel = () => import('./components/BottomPanel')
+const loadFaultReport = () => import('./features/diagnostics/FaultReportDialog')
+
+// Keep the loaded shell mounted for panel close transitions. Unlike a rejected
+// React.lazy promise, a failed import here can be retried without reloading chat.
+function DeferredView<T extends object>({ active, load, fallbackClassName = '', children }: {
+  active: boolean
+  load: () => Promise<T>
+  fallbackClassName?: string
+  children: (view: T) => ReactNode
+}) {
+  const { t } = useTranslation('common')
+  const [view, setView] = useState<T>()
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (!active || view || failed) return
+    let disposed = false
+    void load().then(result => {
+      if (!disposed) setView(result)
+    }).catch(error => {
+      if (disposed) return
+      uiErrorHandler('load view', error)
+      setFailed(true)
+    })
+    return () => { disposed = true }
+  }, [active, load, view, failed])
+
+  if (view) return <Suspense fallback={null}>{children(view)}</Suspense>
+  if (!active) return null
+  return (
+    <div role="status" className={`flex shrink-0 items-center justify-center bg-bg-100 p-3 text-[length:var(--fs-sm)] text-text-400 ${fallbackClassName}`}>
+      {failed ? (
+        <button type="button" title={t('retry')} aria-label={t('retry')} onClick={() => setFailed(false)} className="p-2 hover:text-text-100">
+          <RefreshCw size={16} aria-hidden="true" />
+        </button>
+      ) : t('loading')}
+    </div>
+  )
+}
+
+function hasFaultReport() {
+  const { saved, promptsDisabled } = faultAuditStore.getSnapshot()
+  return Boolean(saved && !promptsDisabled)
+}
+
+function FaultReportHost() {
+  useEffect(startFaultAudit, [])
+  const visible = useSyncExternalStore(faultAuditStore.subscribe, hasFaultReport)
+  if (!visible) return null
+  return (
+    <DeferredView active load={loadFaultReport} fallbackClassName="fixed bottom-4 right-4 z-[200] rounded-md shadow-lg">
+      {({ FaultReportDialog }) => <ErrorBoundary><FaultReportDialog /></ErrorBoundary>}
+    </DeferredView>
+  )
+}
 
 const MOBILE_PAGER_SCROLL_END_MS = 120
 const MOBILE_RIGHT_PANEL_UNMOUNT_MS = 420
@@ -72,7 +129,7 @@ function App() {
   } = router
   const { currentDirectory, savedDirectories, sidebarExpanded, setSidebarExpanded } = useDirectory()
   const { sessions } = useSessionContext()
-  const { rightPanelOpen, rightPanelWidth, wakeLock } = useLayoutStore()
+  const { rightPanelOpen, rightPanelWidth, bottomPanelOpen, wakeLock } = useLayoutStore()
   const { surfaceRef, value: chatViewport } = useChatViewportController({
     sidebarExpanded,
     rightPanelOpen,
@@ -864,7 +921,33 @@ function App() {
   ])
 
 
-  return (
+  const showRightPanel = rightPanelOpen || (isMobilePanelLayout && shouldRenderMobileRightPanel)
+  const rightPanel = (
+    <DeferredView active={showRightPanel} load={loadRightPanel} fallbackClassName="h-full">
+      {({ RightPanel }) => (
+        <RightPanel
+          sessionId={paneLayout.focusedSessionId}
+          inline={isMobilePanelLayout}
+          renderPanelContent={showRightPanel}
+          onNavigateSession={handleSelectSession}
+          onNewChat={handleNewSession}
+        />
+      )}
+    </DeferredView>
+  )
+  const bottomPanel = (
+    <DeferredView
+      active={bottomPanelOpen}
+      load={loadBottomPanel}
+      fallbackClassName={isMobilePanelLayout ? 'fixed inset-x-0 bottom-0 z-[100] pb-[var(--safe-area-inset-bottom)]' : ''}
+    >
+      {({ BottomPanel }) => (
+        <BottomPanel directory={focusedDirectory} onNavigateSession={handleSelectSession} onNewChat={handleNewSession} />
+      )}
+    </DeferredView>
+  )
+
+  const content = (
     <div className="relative flex h-full flex-col bg-bg-100 overflow-hidden">
       <DesktopTitlebar directory={currentDirectory} />
       <InternalDragLayer />
@@ -971,18 +1054,11 @@ function App() {
                     scrollSnapStop: 'always',
                   }}
                 >
-                  <RightPanel
-                    directory={focusedDirectory}
-                    sessionId={paneLayout.focusedSessionId}
-                    inline
-                    renderPanelContent={rightPanelOpen || shouldRenderMobileRightPanel}
-                    onNavigateSession={handleSelectSession}
-                    onNewChat={handleNewSession}
-                  />
+                  {rightPanel}
                 </section>
               </div>
 
-              <BottomPanel directory={focusedDirectory} onNavigateSession={handleSelectSession} onNewChat={handleNewSession} />
+              {bottomPanel}
             </>
           ) : (
             <>
@@ -1013,23 +1089,16 @@ function App() {
                     />
                   </div>
 
-                  <BottomPanel directory={focusedDirectory} onNavigateSession={handleSelectSession} onNewChat={handleNewSession} />
+                  {bottomPanel}
                 </div>
 
-                <RightPanel
-                  directory={focusedDirectory}
-                  sessionId={paneLayout.focusedSessionId}
-                  onNavigateSession={handleSelectSession}
-                  onNewChat={handleNewSession}
-                />
+                {rightPanel}
               </div>
             </>
           )}
           <ToastContainer onOpenAbout={openAboutSettings} />
           <ProviderAuthDialogHost />
-          <Suspense fallback={null}>
-            <FaultReportDialog />
-          </Suspense>
+          <FaultReportHost />
         </div>
 
         <Suspense fallback={null}>
@@ -1050,6 +1119,7 @@ function App() {
       </ChatViewportProvider>
     </div>
   )
+  return <PanelTerminalsProvider directory={focusedDirectory}>{content}</PanelTerminalsProvider>
 }
 
 export default App
