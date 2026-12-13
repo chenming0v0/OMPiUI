@@ -175,8 +175,6 @@ class PiEventStream {
   private pingTimer: ReturnType<typeof setInterval> | null = null
   private pongTimer: ReturnType<typeof setTimeout> | null = null
   private pongDeadline: number | null = null
-  private pingInboundSequence = 0
-  private inboundSequence = 0
   private pongGeneration = 0
   /** Time of the last protocol-valid inbound frame (also drives the hard stale deadline). */
   private lastInboundAt = 0
@@ -416,10 +414,11 @@ class PiEventStream {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
     this.reconnectTimer = null
     const stale = this.ws && (
-      this.isPongExpiredWithoutInbound() ||
+      this.isPongExpired() ||
       Date.now() - this.lastInboundAt >= SOCKET_STALE_MS
     )
-    this.clearPing()
+    // Resuming the same socket must not restart an outstanding ping's deadline.
+    this.clearPing(this.ws?.readyState === PI_SOCKET_OPEN)
     if (stale) this.reconnectSocket('heartbeat_timeout')
     else {
       this.ensureSocket()
@@ -495,6 +494,8 @@ class PiEventStream {
   }
 
   private openSocket(): void {
+    // A closing socket can be replaced before its onclose callback clears its heartbeat.
+    if (this.ws) this.clearPing()
     this.toolDeltaDecoder.reset()
     this.patchDeltaDecoder.reset()
     setEventStreamState('connecting', this.reconnectAttempts)
@@ -685,9 +686,7 @@ class PiEventStream {
     }
     if ('type' in message && message.type === 'pong' && message.protocolVersion === PROTOCOL_VERSION) {
       this.noteValidInboundFrame()
-      if (this.pongTimer) clearTimeout(this.pongTimer)
-      this.pongTimer = null
-      this.pongDeadline = null
+      this.clearPongWait()
       return
     }
     if ('channel' in message && message.channel === 'control' && message.type === 'payload_omitted') {
@@ -1754,7 +1753,7 @@ class PiEventStream {
   private activityWatchdogIntervalMs(sessionId: string): number {
     if (
       !navigator.onLine || document.visibilityState === 'hidden' || this.ws?.readyState !== PI_SOCKET_OPEN ||
-      this.isPongExpiredWithoutInbound() || Date.now() - this.lastInboundAt >= SOCKET_STALE_MS
+      this.isPongExpired() || Date.now() - this.lastInboundAt >= SOCKET_STALE_MS
     ) return ACTIVITY_WATCHDOG_INTERVAL_MS
 
     const state = piSessionStateStore.getState(sessionId)
@@ -1783,26 +1782,22 @@ class PiEventStream {
   }
 
   private noteValidInboundFrame(): void {
+    // Inbound events can still arrive when the server never received our ping.
     this.lastInboundAt = Date.now()
-    this.inboundSequence++
-    if (this.pongDeadline !== null && this.inboundSequence > this.pingInboundSequence)
-      this.clearPongWait()
   }
 
-  private isPongExpiredWithoutInbound(now = Date.now()): boolean {
-    return this.pongDeadline !== null && now >= this.pongDeadline && this.inboundSequence <= this.pingInboundSequence
+  private isPongExpired(): boolean {
+    return this.pongDeadline !== null && Date.now() >= this.pongDeadline
   }
 
   private ping(): void {
     const ws = this.ws
     if (!navigator.onLine || document.visibilityState === 'hidden' || !ws || ws.readyState !== PI_SOCKET_OPEN) return
     if (this.pongDeadline !== null) {
-      if (this.inboundSequence > this.pingInboundSequence) this.clearPongWait()
-      else if (Date.now() >= this.pongDeadline) this.reconnectSocket('heartbeat_timeout')
+      if (this.isPongExpired()) this.reconnectSocket('heartbeat_timeout')
       else if (this.pongTimer === null) this.armPongTimeout(ws, this.pongDeadline - Date.now(), this.pongGeneration)
       return
     }
-    this.pingInboundSequence = this.inboundSequence
     const generation = ++this.pongGeneration
     const now = Date.now()
     this.pongDeadline = Math.min(now + PONG_TIMEOUT_MS, this.lastInboundAt + SOCKET_STALE_MS)
@@ -1823,10 +1818,6 @@ class PiEventStream {
       if (this.pongGeneration !== generation) return
       this.pongTimer = null
       if (this.ws !== ws || document.visibilityState === 'hidden' || !navigator.onLine || this.pongDeadline === null) return
-      if (this.inboundSequence > this.pingInboundSequence) {
-        this.clearPongWait()
-        return
-      }
       const remainingMs = this.pongDeadline - Date.now()
       if (remainingMs > 0) {
         this.armPongTimeout(ws, remainingMs, generation)
@@ -1836,21 +1827,15 @@ class PiEventStream {
     }, Math.max(0, timeoutMs))
   }
 
-  private clearPongWait(): void {
+  private clearPongWait(preserveDeadline = false): void {
     if (this.pongTimer) clearTimeout(this.pongTimer)
     this.pongTimer = null
-    this.pongDeadline = null
+    if (!preserveDeadline) this.pongDeadline = null
     this.pongGeneration++
   }
 
   private clearPing(preserveDeadline = false): void {
-    if (this.pongTimer) clearTimeout(this.pongTimer)
-    this.pongTimer = null
-    if (!preserveDeadline) {
-      this.pongDeadline = null
-      this.pingInboundSequence = this.inboundSequence
-    }
-    this.pongGeneration++
+    this.clearPongWait(preserveDeadline)
     if (this.pingTimer) {
       clearInterval(this.pingTimer)
       this.pingTimer = null
