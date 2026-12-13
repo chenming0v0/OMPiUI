@@ -74,6 +74,20 @@ it('coalesces a burst of live tool frames into one store write with the latest t
   expect(output).toHaveBeenLastCalledWith('traffic-tool', 'traffic-session', 'burst 9', { epoch: 'events', sequence: 10 })
 })
 
+it('drops queued live text when the tool ends before the flush', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(controllers, 'refreshPiSessionState').mockResolvedValue()
+  vi.spyOn(controllers, 'refreshPiBranch').mockResolvedValue()
+  const output = vi.spyOn(liveToolOutputStore, 'set')
+  const emit = (event: unknown, sequence: number) => (piEventStream as unknown as { handlePiEvent(id: string, payload: unknown): void })
+    .handlePiEvent('traffic-session', { event, meta: { epoch: 'events', sequence } })
+  piBranchStore.setData('traffic-session', { head: { sdkVersion: 'test', revision: 1, header: null, leafId: null, entryCount: 0, epoch: 'test:traffic-session' }, items: [], hasMore: false } as never)
+  emit({ type: 'tool_execution_update', toolCallId: 'traffic-tool', toolName: 'task', partialResult: { content: [{ type: 'text', text: 'stale burst' }] } }, 1)
+  emit({ type: 'tool_execution_end', toolCallId: 'traffic-tool', toolName: 'task', result: { content: [{ type: 'text', text: 'done' }] } }, 2)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(output).not.toHaveBeenCalled()
+})
+
 it('projects queued/start/update/end transitions immediately and retains evidence during branch refresh', () => {
   vi.useFakeTimers()
   vi.setSystemTime(10_000)

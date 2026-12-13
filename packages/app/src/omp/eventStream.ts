@@ -1318,6 +1318,7 @@ class PiEventStream {
         if (event.message.role === 'toolResult') {
           piBranchStore.patchToolExecution(sessionId, event.message.toolCallId, { isRunning: false, result: event.message })
           piSessionStateStore.invalidateRequests(sessionId)
+          this.discardLiveToolText(event.message.toolCallId)
           liveToolOutputStore.delete(event.message.toolCallId)
           toolInteractionStore.delete(event.message.toolCallId, sessionId)
         }
@@ -1340,6 +1341,7 @@ class PiEventStream {
       case 'tool_execution_end':
         if ('toolCallId' in event && typeof event.toolCallId === 'string') {
           piSessionStateStore.invalidateRequests(sessionId)
+          this.discardLiveToolText(event.toolCallId)
           liveToolOutputStore.delete(event.toolCallId)
           toolInteractionStore.delete(event.toolCallId, sessionId)
           const timestamp = serverStore.getActiveCalibratedNow() ?? Date.now()
@@ -1703,6 +1705,14 @@ class PiEventStream {
     this.pendingLiveToolText.set(toolCallId, { sessionId, text, meta })
     if (!this.liveToolFlushTimer) {
       this.liveToolFlushTimer = setTimeout(() => this.flushLiveToolText(), LIVE_TOOL_FLUSH_MS)
+    }
+  }
+
+  private discardLiveToolText(toolCallId: string): void {
+    this.pendingLiveToolText.delete(toolCallId)
+    if (!this.pendingLiveToolText.size && this.liveToolFlushTimer) {
+      clearTimeout(this.liveToolFlushTimer)
+      this.liveToolFlushTimer = null
     }
   }
 

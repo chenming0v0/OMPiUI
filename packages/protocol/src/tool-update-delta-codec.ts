@@ -33,6 +33,15 @@ function utf8Bytes(text: string): number {
   return utf8Encoder.encode(text).length;
 }
 
+/** previous 拼接 appended 后的精确字节数：仅在切分点为代理对时修正 -2。 */
+function joinedBytes(previous: ToolTextState, appended: string): number {
+  let bytes = previous.bytes + utf8Bytes(appended);
+  const last = previous.text.charCodeAt(previous.text.length - 1);
+  const first = appended.charCodeAt(0);
+  if (last >= 0xd800 && last <= 0xdbff && first >= 0xdc00 && first <= 0xdfff) bytes -= 2;
+  return bytes;
+}
+
 export class ToolDeltaGapError extends Error {
   constructor(message: string) {
     super(message);
@@ -215,8 +224,8 @@ export function createToolUpdateDeltaEncoder(): ToolUpdateDeltaEncoder {
       // 跨代理对时 previous 末尾高代理与 appended 开头低代理分开计 3+3B、
       // 合并为 4B：派生值会多算 2B。用精确值核对上限与决策，仍复用缓存基数。
       const appendedBytes = utf8Bytes(appended);
-      const shapeBytes = previous.bytes + appendedBytes;
-      if (shapeBytes > MAX_TOTAL_BYTES && utf8Bytes(shape.text) > MAX_TOTAL_BYTES) {
+      const shapeBytes = joinedBytes(previous, appended);
+      if (shapeBytes > MAX_TOTAL_BYTES) {
         return { frame: full, commit: clearCommit };
       }
       if (appended && appendedBytes >= shapeBytes) {
@@ -290,7 +299,7 @@ export function createToolUpdateDeltaDecoder(): ToolUpdateDeltaDecoder {
       const text = previous.text + shape.text;
       // 跨代理对合并时逐段相加多算 2B，超限判定用精确值；状态字节数
       // 同样以精确值为准，保证 256KiB 淘汰界与编码器一致。
-      const textBytes = utf8Bytes(text);
+      const textBytes = joinedBytes(previous, shape.text);
       if (textBytes > MAX_TOTAL_BYTES) {
         states.delete(key);
         throw new ToolDeltaGapError(`tool delta exceeds retained bound for ${shape.toolCallId}`);

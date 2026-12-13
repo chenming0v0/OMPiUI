@@ -11,6 +11,7 @@ import {
   hostCommandBodyLimit,
   UI_HISTORY_PATH,
   isErrorCode,
+  jsonByteSize,
   problem,
   problemFromError,
   type HealthResponse,
@@ -75,9 +76,13 @@ const pairingInput = { bytes: 0, limit: 4 * 1024 * 1024 };
 
 function sendJson(res: ServerResponse, status: number, body: unknown): boolean {
   if (res.destroyed || res.writableEnded) return false;
-  // 序列化一次并复用同一字符串计算预算、压缩与写出，避免完整遍历 +
-  // stringify + byteLength 三遍走同一正文。jsonByteSize 预算仍按同一上限
-  // 64 MiB 拒绝超限正文；Buffer.byteLength(data) 是同一上限的精确值。
+  // 先有界预检（超限零整串分配）再单次序列化编码复用：预检通过后
+  // Buffer.length 是同一 64MiB 上限的精确值，供预留/压缩/写出共用。
+  if (jsonByteSize(body, 64 * 1024 * 1024) > 64 * 1024 * 1024) {
+    res.writeHead(503, { "content-type": "application/json; charset=utf-8", ...CORS_HEADERS });
+    res.end(JSON.stringify({ code: "RATE_LIMITED", message: "HTTP response capacity reached" }));
+    return false;
+  }
   const data = JSON.stringify(body);
   const buffer = Buffer.from(data);
   const bytes = buffer.length;
