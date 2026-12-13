@@ -151,9 +151,14 @@ export function createStaticServer(root: string): StaticServer | undefined {
             selectHttpEncoding((req.headers["accept-encoding"] ?? "") + ", br;q=0") === "gzip"));
       const candidateEtags = [
         encoding ? etagFor(encoding) : undefined,
+        // >8MiB gzip 首选流式：servedEncoding=gzip + streamGzip 双后缀。
         compressible && stat.size > COMPRESSED_CACHE_MAX_FILE_BYTES && acceptsGzip
           ? etagFor("gzip-stream")
           : undefined,
+        // 航班溢出/HEAD 降级流式（finish(undefined,undefined)）：裸 -gzip
+        // 标签。br 首选 ≤8MiB 时该标签不在首选候选内，单独补入，否则暖开
+        // 条件请求错过预检、要读盘到 finish 才 304（仅性能残余）。
+        acceptsGzip ? etagFor("gzip" as HttpContentEncoding) : undefined,
         etagFor(undefined),
       ];
       const notModified =
@@ -173,7 +178,7 @@ export function createStaticServer(root: string): StaticServer | undefined {
           vary: "Accept-Encoding",
           "accept-ranges": "bytes",
         };
-        if (matched && matched !== etagFor(undefined)) headers304["content-encoding"] = "gzip" === "gzip" && matched === etagFor("br" as HttpContentEncoding) ? "br" : "gzip";
+        if (matched && matched !== etagFor(undefined)) headers304["content-encoding"] = matched === etagFor("br" as HttpContentEncoding) ? "br" : "gzip";
         else if (!matched && encoding) headers304["content-encoding"] = encoding;
         res.writeHead(304, headers304);
         res.end();
