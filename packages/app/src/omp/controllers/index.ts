@@ -301,10 +301,12 @@ async function readHistoryPage<T>(
     } catch (error) {
       signal?.throwIfAborted()
       if (serverStore.getActiveServerGeneration() !== generation) throw new DOMException('Server changed', 'AbortError')
+      // entry.get 分片与页请求共用 FILE_TOO_LARGE 码：只对页预算来源放大，
+      // 其余来源（分片超限等）原样抛出，避免整页在 4MiB 上限重发。
+      const source = error && typeof error === 'object' && 'source' in error ? (error as { source?: unknown }).source : undefined
       if (!error || typeof error !== 'object' || !('code' in error) ||
-        error.code !== 'FILE_TOO_LARGE' || maxBytes >= BRANCH_LARGE_ENTRY_MAX_BYTES) throw error
-      // 超限说明页内已有大条目会被引用化；直接用上限重试，避免逐级翻倍的串行往返。
-      maxBytes = BRANCH_LARGE_ENTRY_MAX_BYTES
+        error.code !== 'FILE_TOO_LARGE' || source === 'entry' || maxBytes >= BRANCH_LARGE_ENTRY_MAX_BYTES) throw error
+      maxBytes = Math.min(maxBytes * 2, BRANCH_LARGE_ENTRY_MAX_BYTES)
     }
   }
 }

@@ -43,3 +43,26 @@ it('hydrates bounded owner context without changing result position or its owner
   expect(restored.items).toBe(page.items)
   expect(restored.toolResultOwners).toBe(page.toolResultOwners)
 })
+
+it('bounds hydration concurrency and preserves item order', async () => {
+  const entries = Array.from({ length: 8 }, (_, index) => ({ id: `entry-${index}`, type: 'message', message: { role: 'assistant', content: `body-${index}` } }))
+  const page = { items: entries.map(entry => ({ id: entry.id, type: 'ompiui.entry_ref', contentRef: { etag: `etag-${entry.id}`, totalChars: JSON.stringify(entry).length } })) } as unknown as PiBranchPage
+  let active = 0
+  let peak = 0
+  const read = vi.fn(async (entryId: string, offset: number, etag: string) => {
+    const entry = entries.find(item => item.id === entryId)!
+    const content = JSON.stringify(entry)
+    active += 1
+    peak = Math.max(peak, active)
+    await new Promise(resolve => setTimeout(resolve, entryId === 'entry-0' ? 25 : 1))
+    active -= 1
+    return { entryId, etag, totalChars: content.length, offset, content, nextOffset: content.length }
+  })
+  const restored = await hydrateEntryContent(page, read, undefined, { generation: 7, sessionId: 'cache-session' })
+  expect(restored.items).toEqual(entries)
+  expect(peak).toBeLessThanOrEqual(4)
+  const before = read.mock.calls.length
+  const again = await hydrateEntryContent(page, read, undefined, { generation: 7, sessionId: 'cache-session' })
+  expect(again.items).toEqual(entries)
+  expect(read.mock.calls.length).toBe(before)
+})

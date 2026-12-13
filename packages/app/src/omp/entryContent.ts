@@ -4,6 +4,7 @@ import type { PiBranchPage } from './domain'
 type ReadChunk = (entryId: string, offset: number, etag: string) => Promise<JsonObject>
 type HydratedEntry = PiBranchPage['items'][number]
 type EntryCacheKey = [number, string, string, string, number]
+const ENTRY_HYDRATION_CONCURRENCY = 4
 /** 已还原条目按世代+会话+条目+etag+长度复用；同页 owner 与正文、重复页只读一次。 */
 const hydratedEntryCache = new Map<string, HydratedEntry>()
 const HYDRATED_ENTRY_CACHE_MAX = 64
@@ -30,7 +31,9 @@ export async function hydrateEntryContent(page: PiBranchPage, read: ReadChunk, s
   }
   const hydrateItems = async (originals: PiBranchPage['items']): Promise<{ items: PiBranchPage['items']; changed: boolean }> => {
     let changed = false
-    const items = await Promise.all(originals.map(async original => {
+    const items: PiBranchPage['items'] = new Array(originals.length)
+    let nextIndex = 0
+    const hydrateOne = async (original: PiBranchPage['items'][number]): Promise<PiBranchPage['items'][number]> => {
       const item = original as unknown as JsonObject
       if (item.type !== 'ompiui.entry_ref' || !isJsonObject(item.contentRef)) return original
       const ref = item.contentRef
@@ -63,7 +66,15 @@ export async function hydrateEntryContent(page: PiBranchPage, read: ReadChunk, s
         while (hydratedEntryCache.size > HYDRATED_ENTRY_CACHE_MAX) hydratedEntryCache.delete(hydratedEntryCache.keys().next().value!)
       }
       return restoredEntry
-    }))
+    }
+    const workers = Array.from({ length: Math.min(ENTRY_HYDRATION_CONCURRENCY, originals.length) }, async () => {
+      while (nextIndex < originals.length) {
+        signal?.throwIfAborted()
+        const index = nextIndex++
+        items[index] = await hydrateOne(originals[index])
+      }
+    })
+    await Promise.all(workers)
     return { items, changed }
   }
   const [itemsResult, toolOwners] = await Promise.all([

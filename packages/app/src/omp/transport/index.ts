@@ -799,11 +799,17 @@ export function hydratePiBranchPage(sessionId: string, page: PiBranchPage, signa
 
 function hydratePiEntryPage(sessionId: string, page: PiBranchPage, source: 'session' | 'disk', signal: AbortSignal | undefined, generation: number): Promise<PiBranchPage> {
   if (serverStore.getActiveServerGeneration() !== generation) return Promise.reject(new DOMException('Server changed', 'AbortError'))
-  return hydrateEntryContent(page, (entryId, offset, etag) => {
+  return hydrateEntryContent(page, async (entryId, offset, etag) => {
     if (serverStore.getActiveServerGeneration() !== generation) throw new DOMException('Server changed', 'AbortError')
-    return source === 'disk'
-      ? postPiGlobalCommand<JsonObject>('session.read', { sessionId, query: 'entry.get', params: { entryId, offset, etag } }, signal)
-      : postPiSessionCommand<JsonObject>(sessionId, 'entry.get', { entryId, offset, etag }, signal)
+    try {
+      return source === 'disk'
+        ? await postPiGlobalCommand<JsonObject>('session.read', { sessionId, query: 'entry.get', params: { entryId, offset, etag } }, signal)
+        : await postPiSessionCommand<JsonObject>(sessionId, 'entry.get', { entryId, offset, etag }, signal)
+    } catch (error) {
+      // 水合分片错误与页预算 FILE_TOO_LARGE 区分来源，供 readHistoryPage 分流。
+      if (error && typeof error === 'object' && 'code' in error && !('source' in error)) Object.assign(error, { source: 'entry' })
+      throw error
+    }
   }, signal, { generation, sessionId })
 }
 
