@@ -79,9 +79,9 @@ export async function* jsonlEntries(
 }
 
 /** 固定头改变、原地改写或截短时重读；追加时仅解析新完整行。
- * 指纹在同一遍流式读内计算：前缀字节只哈希不解码，到 previous.size 边界
- * 比对不一致才回绕重读（罕见），与旧两遍口径一致地防 compaction 原地
- * 改写后追加；冷扫一遍完成哈希与分类消费，不再整文件读两遍。 */
+ * 冷扫/重置一遍流式读同时算 sha256 与分类交付；增量先验 inode/device
+ * 并比旧前缀指纹，命中才对 [previous.offset, stat.size) 单次分类消费，
+ * 不一致回绕全量重读。 */
 export async function scanJsonl(
   path: string,
   previous: JsonlPosition | undefined,
@@ -101,128 +101,177 @@ export async function scanJsonl(
       previous.device === stat.dev
     )
       return previous;
-    const hash = createHash("sha256");
-    const buffer = Buffer.alloc(256 * 1024);
-    let hashed = 0;
-    let prefixMatches = previous?.size === 0;
-    let prefixChecked = !previous || previous.size === 0;
+    const sameFile = !!previous && previous.inode === stat.ino && previous.device === stat.dev;
     let lines = 0;
-    let offset = previous?.offset ?? 0;
-    const checkPrefix = () => {
-      prefixMatches = hash.copy().digest("hex") === previous!.fingerprint;
-      prefixChecked = true;
+    const deliver = (lineBytes: Buffer, hintType: string | undefined, reset: boolean) => {
+      if (classify && !classify(hintType)) return;
+      const decoded = decodedLine(lineBytes);
+      if (decoded) consume(decoded, reset, hintType);
+      lines += 1;
     };
-    // 单遍流式：前缀只哈希；到 previous.size 边界且校验命中后才分类消费，
-    // 校验未命中则不消费、最终回绕重读（罕见 reset）。
-    while (hashed < stat.size) {
-      const boundary = previous && hashed < previous.size
-        ? Math.min(previous.size, stat.size) : stat.size;
-      const read = await file.read(buffer, 0, Math.min(buffer.length, boundary - hashed), hashed);
-      if (!read.bytesRead) throw new Error("Session changed during history fingerprint read");
-      const chunk = Buffer.from(buffer.subarray(0, read.bytesRead));
-      hash.update(chunk);
-      hashed += read.bytesRead;
-      if (previous && !prefixChecked && hashed === previous.size) checkPrefix();
-      if (previous && prefixChecked && prefixMatches && hashed > offset) {
-        offset = await scanRange(file, offset, hashed, (lineBytes, hintType) => {
-          if (classify && !classify(hintType)) return;
-          consume(decodedLine(lineBytes), false, hintType);
-          lines += 1;
-        });
-        if (lines % 128 === 0 && lines) await yieldTurn();
+    if (previous && sameFile && stat.size > previous.size) {
+      // 增量：只流式哈希旧前缀验明追加，命中后单次消费尾部（块内定界，不重读前缀交付）。
+      const hash = createHash("sha256");
+      const buffer = Buffer.alloc(256 * 1024);
+      let hashed = 0;
+      while (hashed < previous.size) {
+        const read = await file.read(buffer, 0, Math.min(buffer.length, previous.size - hashed), hashed);
+        if (!read.bytesRead) throw new Error("Session changed during history fingerprint read");
+        hash.update(buffer.subarray(0, read.bytesRead));
+        hashed += read.bytesRead;
       }
-    }
-    if (previous && !prefixChecked) checkPrefix();
-    const fingerprint = hash.digest("hex");
-    const reset = !previous || previous.inode !== stat.ino || previous.device !== stat.dev ||
-      stat.size <= previous.size || !prefixMatches;
-    if (reset) {
+      const prefixOk = hash.copy().digest("hex") === previous.fingerprint;
+      if (prefixOk) {
+        // 尾部哈希与分类在同一次范围读内完成，不重读前缀。
+        const tailHash = hash;
+        let offset = previous.offset;
+        const tailBuffer = Buffer.alloc(256 * 1024);
+        let readAt = previous.size;
+        let fragments: Buffer[] = [];
+        let lineBytesCount = 0;
+        const flushTail = (newline: boolean): boolean => {
+          if (!newline) {
+            if (!lineBytesCount) return false;
+            const line = fragments.length === 1 ? fragments[0]! : Buffer.concat(fragments);
+            try { JSON.parse(line.toString("utf8")); } catch {
+              fragments = []; lineBytesCount = 0; return false;
+            }
+            deliver(line, classifiedType(line), false);
+            const total = lineBytesCount;
+            fragments = []; lineBytesCount = 0;
+            offset += total;
+            return true;
+          }
+          if (lineBytesCount > 64 * 1024 * 1024)
+            throw Object.assign(new Error("session line exceeds 64 MiB"), { code: "FILE_TOO_LARGE" });
+          const line = fragments.length === 1 ? fragments[0]! : Buffer.concat(fragments);
+          deliver(line, classifiedType(line), false);
+          fragments = [];
+          const total = lineBytesCount;
+          lineBytesCount = 0;
+          offset += total + 1;
+          return true;
+        };
+        while (readAt < stat.size) {
+          const read = await file.read(tailBuffer, 0, Math.min(tailBuffer.length, stat.size - readAt), readAt);
+          if (!read.bytesRead) break;
+          const chunk = Buffer.from(tailBuffer.subarray(0, read.bytesRead));
+          tailHash.update(chunk);
+          readAt += read.bytesRead;
+          let at = 0;
+          for (;;) {
+            const newlineAt = chunk.indexOf(0x0a, at);
+            if (newlineAt < 0) {
+              if (at < chunk.length) {
+                fragments.push(Buffer.from(chunk.subarray(at)));
+                lineBytesCount += chunk.length - at;
+              }
+              break;
+            }
+            const segment = chunk.subarray(at, newlineAt);
+            fragments.push(segment.length ? Buffer.from(segment) : Buffer.alloc(0));
+            lineBytesCount += segment.length;
+            flushTail(true);
+            if (lines % 128 === 0 && lines) await yieldTurn();
+            at = newlineAt + 1;
+          }
+        }
+        flushTail(false);
+        return {
+          offset,
+          size: stat.size,
+          modified: stat.mtimeMs,
+          changed: stat.ctimeMs,
+          fingerprint: tailHash.digest("hex"),
+          inode: stat.ino,
+          device: stat.dev,
+        };
+      }
+      // 前缀不符：回绕全量重读（罕见）。
       onReset();
-      offset = await scanRange(file, 0, stat.size, (lineBytes, hintType) => {
-        if (classify && !classify(hintType)) return;
-        consume(decodedLine(lineBytes), true, hintType);
-        lines += 1;
-        if (lines % 512 === 0) void yieldTurn();
-      });
+      return finishFullScan(file, stat, deliver, () => { lines += 1; });
     }
-    return {
-      offset,
-      size: stat.size,
-      modified: stat.mtimeMs,
-      changed: stat.ctimeMs,
-      fingerprint,
-      inode: stat.ino,
-      device: stat.dev,
-    };
+    // 冷扫/换文件/截短：reset 一遍流式交付。
+    onReset();
+    return finishFullScan(file, stat, deliver, () => { lines += 1; });
   } finally {
     await file.close();
   }
 }
 
-/** 按字节定界分类一段范围；返回已消费完整行的字节终点（与旧解码路径口径一致）。 */
-async function scanRange(
+/** 全量一遍：同一块更新 sha256 并按字节定界交付完整行；返回新 position。 */
+async function finishFullScan(
   file: FileHandle,
-  from: number,
-  to: number,
-  consume: (line: Buffer, type: string | undefined) => void,
-): Promise<number> {
-  let fragments: Buffer[] = [];
-  let bytes = 0;
-  let offset = from;
+  stat: { size: number; mtimeMs: number; ctimeMs: number; ino: number; dev: number },
+  deliver: (lineBytes: Buffer, hintType: string | undefined, reset: boolean) => void,
+  onLine: () => void,
+): Promise<JsonlPosition> {
+  const hash = createHash("sha256");
   const buffer = Buffer.alloc(256 * 1024);
+  let offset = 0;
+  let fragments: Buffer[] = [];
+  let lineBytesCount = 0;
+  let lines = 0;
   const flush = (newline: boolean): boolean => {
     if (!newline) {
-      if (!bytes) return false;
+      if (!lineBytesCount) return false;
       const line = fragments.length === 1 ? fragments[0]! : Buffer.concat(fragments);
-      try {
-        JSON.parse(line.toString("utf8"));
-      } catch {
-        fragments = [];
-        bytes = 0;
-        return false;
+      try { JSON.parse(line.toString("utf8")); } catch {
+        fragments = []; lineBytesCount = 0; return false;
       }
-      consume(line, classifiedType(line));
-      const total = bytes;
-      fragments = [];
-      bytes = 0;
+      deliver(line, classifiedType(line), true);
+      lines += 1; onLine();
+      const total = lineBytesCount;
+      fragments = []; lineBytesCount = 0;
       offset += total;
       return true;
     }
-    if (bytes > 64 * 1024 * 1024)
+    if (lineBytesCount > 64 * 1024 * 1024)
       throw Object.assign(new Error("session line exceeds 64 MiB"), { code: "FILE_TOO_LARGE" });
     const line = fragments.length === 1 ? fragments[0]! : Buffer.concat(fragments);
-    consume(line, classifiedType(line));
+    deliver(line, classifiedType(line), true);
+    lines += 1; onLine();
     fragments = [];
-    const total = bytes;
-    bytes = 0;
+    const total = lineBytesCount;
+    lineBytesCount = 0;
     offset += total + 1;
     return true;
   };
-  let readAt = from;
-  while (readAt < to) {
-    const read = await file.read(buffer, 0, Math.min(buffer.length, to - readAt), readAt);
+  let readAt = 0;
+  while (readAt < stat.size) {
+    const read = await file.read(buffer, 0, Math.min(buffer.length, stat.size - readAt), readAt);
     if (!read.bytesRead) break;
+    const chunk = Buffer.from(buffer.subarray(0, read.bytesRead));
+    hash.update(chunk);
     readAt += read.bytesRead;
-    const chunk = buffer.subarray(0, read.bytesRead);
     let at = 0;
     for (;;) {
       const newlineAt = chunk.indexOf(0x0a, at);
       if (newlineAt < 0) {
         if (at < chunk.length) {
           fragments.push(Buffer.from(chunk.subarray(at)));
-          bytes += chunk.length - at;
+          lineBytesCount += chunk.length - at;
         }
         break;
       }
       const segment = chunk.subarray(at, newlineAt);
       fragments.push(segment.length ? Buffer.from(segment) : Buffer.alloc(0));
-      bytes += segment.length;
+      lineBytesCount += segment.length;
       flush(true);
+      if (lines % 128 === 0 && lines) await yieldTurn();
       at = newlineAt + 1;
     }
   }
   flush(false);
-  return offset;
+  return {
+    offset,
+    size: stat.size,
+    modified: stat.mtimeMs,
+    changed: stat.ctimeMs,
+    fingerprint: hash.digest("hex"),
+    inode: stat.ino,
+    device: stat.dev,
+  };
 }
 /** 行首 256B 内定位 "type":"..."（键序不限）：找到返回类型串，未找到返回 undefined。
  * 引号在 JSON 字符串内必转义，故字面 `"type"` 不可伪造；未找到不等于非目标，

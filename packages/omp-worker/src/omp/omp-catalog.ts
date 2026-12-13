@@ -965,9 +965,10 @@ export class OmpCatalog implements CatalogProvider {
     sessionId: string,
     params: DiskPageParams = {},
   ): Promise<JsonValue> {
+    const versionFlight = detectOmpVersion();
     const cache = await this.readDiskById(sessionId);
     if (!cache) throw sessionNotFound(sessionId);
-    return this.previewDisk(cache, params, (await detectOmpVersion()) ?? OMP_SDK_VERSION);
+    return this.previewDisk(cache, params, (await versionFlight) ?? OMP_SDK_VERSION);
   }
 
   /**
@@ -1043,35 +1044,26 @@ export class OmpCatalog implements CatalogProvider {
       }
       return null;
     };
-    // 索引失效才强制刷新；普通无索引查询仍复用两秒的发现快照。
-    // 无索引冷深查先头读定位（只读首块找 session 头），命中才全扫目标；未命中保留
-    // summarizeAll 发现兜底（session 头可能在首块之后）。两路并行启动、任一命中即停。
-    const headFlight = (async () => {
-      const heads = await mapLimited(listSessionFiles(false), async (file) =>
-        await sessionFileId(file) === sessionId ? file : null, 4);
-      for (const file of heads) {
-        if (!file) continue;
-        const result = await tryFile(file);
-        if (result) return result;
-      }
-      return null;
-    })();
+    // 无索引冷查：文件名含 sessionId 的候选先 tryFile（OMP 惯用 <id>.jsonl 命名，
+    // 仍经 tryFile 校验根与实际 ID）；未命中走 summarizeAll 发现（含 2s 快照复用），
+    // 不全量头读顶层文件，避免破坏未知 ID 的缓存复用口径。
+    for (const file of listSessionFiles(false)) {
+      if (!path.basename(file).includes(sessionId)) continue;
+      const result = await tryFile(file);
+      if (result) return result;
+    }
     const summaries = await this.summarizeAll(Boolean(indexed));
     const top = await trySummaries(summaries);
     if (top) return top;
-    const headed = await headFlight;
-    if (headed) return headed;
     if (!indexed && summaries.some((item) => item.id === sessionId)) {
       // 快照中的候选路径也可能已经移动，不能因此遗漏原生会话。
       const refreshed = await trySummaries(await this.summarizeAll(true));
       if (refreshed) return refreshed;
     }
-    // 顶层列表不展开原生子代理目录；深链仍可从其文件头发现子会话。
-    const candidates = await mapLimited(listSessionFiles(true), async (file) => {
-      const id = await sessionFileId(file);
-      if (id) sessionIdIndex.set(id, file);
-      return id === sessionId ? file : null;
-    });
+    // 顶层列表不展开原生子代理目录；深链仍可从其文件头发现子会话（仅回填命中索引）。
+    const candidates = await mapLimited(listSessionFiles(true), async (file) =>
+      await sessionFileId(file) === sessionId ? file : null,
+    );
     for (const file of candidates) {
       if (!file) continue;
       const result = await tryFile(file);

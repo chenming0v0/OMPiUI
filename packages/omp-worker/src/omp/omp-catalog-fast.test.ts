@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it, type TestContext } from "node:test";
@@ -72,4 +72,32 @@ describe("catalog single-pass scan", () => {
     );
     assert.equal((b.head as JsonObject).leafId, "m1");
   });
-});
+
+  it("delivers cross-block appended lines exactly once", async (t) => {
+    const f = fixture(t, [header("s-tail", "C:\\proj")]);
+    const first: JsonObject[] = [];
+    const p1 = await scanJsonl(f.file, undefined, (e) => first.push(e), () => {});
+    const big = { type: "message", id: "big", parentId: "s-tail", message: { role: "user", content: "y".repeat(600_000) } };
+    appendFileSync(f.file, `${JSON.stringify(big)}\n`);
+    const second: JsonObject[] = [];
+    let resets = 0;
+    const p2 = await scanJsonl(f.file, p1, (e, reset) => { assert.equal(reset, false); second.push(e); }, () => { resets += 1; });
+    assert.equal(resets, 0);
+    assert.equal(second.length, 1);
+    assert.equal((second[0]!.message as JsonObject).content, "y".repeat(600_000));
+    assert.ok(p2.offset > p1.offset);
+  });
+
+  it("detects same-size content replacement and rescans", async (t) => {
+    const f = fixture(t, [
+      header("s-swap", "C:\\proj"),
+      { type: "message", id: "m1", parentId: "s-swap", message: { role: "user", content: "aaaa" } },
+    ]);
+    const first: JsonObject[] = [];
+    const p1 = await scanJsonl(f.file, undefined, (e) => first.push(e), () => {});
+    writeFileSync(f.file, `${JSON.stringify(header("s-swap", "C:\\proj"))}\n${JSON.stringify({ type: "message", id: "m1", parentId: "s-swap", message: { role: "user", content: "bbbb" } })}\n`);
+    const second: JsonObject[] = [];
+    let resets = 0;
+    await scanJsonl(f.file, p1, (e) => second.push(e), () => { resets += 1; });
+    assert.ok(resets >= 1 || second.some((e) => (e.message as JsonObject)?.content === "bbbb"), "same-size replacement must not serve stale content");
+  });});
