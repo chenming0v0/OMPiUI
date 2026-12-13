@@ -31,7 +31,7 @@ import {
 } from "../runtime/pagination.js";
 import { entryContentChunk } from "../runtime/entry-content.js";
 import { OmpRpcClient, unwrapResponse } from "./rpc-client.js";
-import { detectedOmpVersion } from "./omp-version.js";
+import { detectOmpVersion } from "./omp-version.js";
 import { OMP_SDK_VERSION } from "./constants.js";
 import { sessionTreePage } from "../runtime/session-tree.js";
 import {
@@ -628,10 +628,13 @@ export class OmpCatalog implements CatalogProvider {
   ): Promise<JsonValue> {
     const target = resolveUserPath(sessionFile);
     assertOmpSessionFile(target);
-    const { size } = await file.stat();
-    // 先向调用方交付已知版本：探测是本机进程启动，在磁盘扫描之后串行等待会把整段等待加进每次冷打开；其余路径用标定值且 worker 启动时已同步探测过。
-    const detectedVersion = detectedOmpVersion(OMP_SDK_VERSION);
-    return this.previewDisk(cache, params, detectedVersion);
+    const versionFlight = detectOmpVersion();
+    const cache = await this.diskEntries(target);
+    if (!cache)
+      throw Object.assign(new Error('session file not found'), {
+        code: 'SESSION_NOT_FOUND',
+      });
+    return this.previewDisk(cache, params, (await versionFlight) ?? OMP_SDK_VERSION);
   }
 
   private diskEntries(filePath: string): Promise<DiskBranchCache | null> {
@@ -964,7 +967,7 @@ export class OmpCatalog implements CatalogProvider {
   ): Promise<JsonValue> {
     const cache = await this.readDiskById(sessionId);
     if (!cache) throw sessionNotFound(sessionId);
-    return this.previewDisk(cache, params, detectedOmpVersion(OMP_SDK_VERSION));
+    return this.previewDisk(cache, params, (await detectOmpVersion()) ?? OMP_SDK_VERSION);
   }
 
   /**
@@ -1045,7 +1048,7 @@ export class OmpCatalog implements CatalogProvider {
     // summarizeAll 发现兜底（session 头可能在首块之后）。两路并行启动、任一命中即停。
     const headFlight = (async () => {
       const heads = await mapLimited(listSessionFiles(false), async (file) =>
-        await sessionFileId(file) === sessionId ? file : null, 8);
+        await sessionFileId(file) === sessionId ? file : null, 4);
       for (const file of heads) {
         if (!file) continue;
         const result = await tryFile(file);
