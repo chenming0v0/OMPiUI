@@ -374,6 +374,8 @@ export const ChatArea = memo(
       ref,
     ) => {
       const translationSettings = useReasoningTranslationSettings()
+      const isStreamingRef = useRef(isStreaming)
+      isStreamingRef.current = isStreaming
       const readingAreaRef = useRef<HTMLDivElement>(null)
       useReasoningSessionReading(sessionId, readingAreaRef)
       const { roles } = useSyncExternalStore(piModelRolesStore.subscribe, piModelRolesStore.getSnapshot, piModelRolesStore.getSnapshot)
@@ -990,22 +992,35 @@ export const ChatArea = memo(
       const hasHistoryPrefetch = Boolean(onPrefetchHistory)
       useEffect(() => {
         if (!sessionId || loadState !== 'loaded' || !hasMoreHistory || !hasHistoryPrefetch) return
-        const scheduler = new HistoryPrefetchScheduler((mode, signal) =>
-          onPrefetchHistoryRef.current?.(mode, signal) ?? Promise.resolve(false),
+        const connection = (navigator as Navigator & { connection?: EventTarget & { saveData?: boolean } }).connection
+        const scheduler = new HistoryPrefetchScheduler(
+          (mode, signal) => onPrefetchHistoryRef.current?.(mode, signal) ?? Promise.resolve(false),
+          () => Boolean(connection?.saveData || isStreamingRef.current),
         )
         historyPrefetchSchedulerRef.current = scheduler
+        const updateConstraints = () => {
+          scheduler.setIdleBlocked(Boolean(connection?.saveData || isStreamingRef.current))
+        }
         const updateVisibility = () => {
+          updateConstraints()
           if (document.hidden) scheduler.pause()
           else scheduler.resume()
         }
         updateVisibility()
         document.addEventListener('visibilitychange', updateVisibility)
+        connection?.addEventListener('change', updateConstraints)
         return () => {
           scheduler.stop()
           historyPrefetchSchedulerRef.current = undefined
           document.removeEventListener('visibilitychange', updateVisibility)
+          connection?.removeEventListener('change', updateConstraints)
         }
       }, [sessionId, loadState, hasMoreHistory, hasHistoryPrefetch])
+
+      useEffect(() => {
+        const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+        historyPrefetchSchedulerRef.current?.setIdleBlocked(Boolean(connection?.saveData || isStreaming))
+      }, [isStreaming])
 
       useEffect(() => {
         disposedRef.current = false

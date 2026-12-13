@@ -56,6 +56,17 @@ describe('Tauri HTTP transport', () => {
     expect(headers.get('authorization')).toBe('Bearer mobile-token')
   })
 
+  it.each(['entry.get', 'entries.get'])('uses the long bulk timeout for %s chunk reads', async command => {
+    nativeFetchMock.mockResolvedValueOnce(new Response('{}'))
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    try {
+      await piFetch(`/api/v1/pi/sessions/session/commands/${command}`, { method: 'POST', body: '{}' })
+      expect(timeout.mock.calls[0]?.[0]).toBe(300_000)
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
   it.each(['manage'])('gives packages.%s more time than the server command budget', async command => {
     nativeFetchMock.mockResolvedValueOnce(new Response('{}'))
     const timeout = vi.spyOn(AbortSignal, 'timeout')

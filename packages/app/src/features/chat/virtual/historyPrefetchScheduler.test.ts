@@ -17,7 +17,26 @@ afterEach(() => {
 })
 
 describe('adaptive history prefetch scheduling', () => {
+  it('holds idle prefetch while blocked but keeps scroll boosts immediate', async () => {
+    const read = vi.fn().mockResolvedValue(true)
+    const current = scheduler(read)
+    current.setIdleBlocked(true)
+    current.resume()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(read).not.toHaveBeenCalled()
+
+    current.boost()
+    expect(read).toHaveBeenCalledWith('fast', expect.any(AbortSignal))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(read).toHaveBeenCalledTimes(1)
+
+    current.setIdleBlocked(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(read.mock.calls.map(call => call[0])).toEqual(['fast', 'idle'])
+  })
+
   it('starts fast immediately and continues while the reader does not scroll, with exponential delays', async () => {
+
     const read = vi.fn().mockResolvedValue(true)
     scheduler(read).resume()
     expect(read).toHaveBeenCalledWith('fast', expect.any(AbortSignal))

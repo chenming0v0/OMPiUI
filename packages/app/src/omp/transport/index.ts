@@ -798,29 +798,31 @@ export function hydratePiBranchPage(sessionId: string, page: PiBranchPage, signa
 }
 
 function hydratePiEntryPage(sessionId: string, page: PiBranchPage, source: 'session' | 'disk', signal: AbortSignal | undefined, generation: number): Promise<PiBranchPage> {
+  const base = getApiBase()
   if (serverStore.getActiveServerGeneration() !== generation) return Promise.reject(new DOMException('Server changed', 'AbortError'))
-  return hydrateEntryContent(page, async (entryId, offset, etag) => {
-    if (serverStore.getActiveServerGeneration() !== generation) throw new DOMException('Server changed', 'AbortError')
+  return hydrateEntryContent(page, async (entryId, offset, etag, sharedSignal) => {
+    if (getApiBase() !== base || serverStore.getActiveServerGeneration() !== generation) throw new DOMException('Server changed', 'AbortError')
     try {
       return source === 'disk'
-        ? await postPiGlobalCommand<JsonObject>('session.read', { sessionId, query: 'entry.get', params: { entryId, offset, etag } }, signal)
-        : await postPiSessionCommand<JsonObject>(sessionId, 'entry.get', { entryId, offset, etag }, signal)
+        ? await postPiGlobalCommand<JsonObject>('session.read', { sessionId, query: 'entry.get', params: { entryId, offset, etag } }, sharedSignal)
+        : await postPiSessionCommand<JsonObject>(sessionId, 'entry.get', { entryId, offset, etag }, sharedSignal)
     } catch (error) {
       // 水合分片错误与页预算 FILE_TOO_LARGE 区分来源，供 readHistoryPage 分流。
       if (error && typeof error === 'object' && 'code' in error && !('source' in error)) Object.assign(error, { source: 'entry' })
       throw error
     }
-  }, signal, { generation, sessionId })
+  }, signal, { generation, sessionId, source, serverIdentity: base })
 }
 
 /** Tree pages contain previews only; selected details use bounded session entry reads. */
 export async function getPiEntry(sessionId: string, entryId: string, signal?: AbortSignal): Promise<PiBranchPage['items'][number]> {
   const generation = serverStore.getActiveServerGeneration()
   const first = await postPiSessionCommand<JsonObject>(sessionId, 'entry.get', { entryId, offset: 0 }, signal)
-  const page = await hydrateEntryContent({ items: [{ type: 'ompiui.entry_ref', id: entryId, contentRef: { etag: first.etag, totalChars: first.totalChars } }] } as unknown as PiBranchPage, async (id, offset, etag) => {
-    if (serverStore.getActiveServerGeneration() !== generation) throw new DOMException('Server changed', 'AbortError')
-    return offset === 0 ? first : postPiSessionCommand<JsonObject>(sessionId, 'entry.get', { entryId: id, offset, etag }, signal)
-  }, signal)
+  const base = getApiBase()
+  const page = await hydrateEntryContent({ items: [{ type: 'ompiui.entry_ref', id: entryId, contentRef: { etag: first.etag, totalChars: first.totalChars } }] } as unknown as PiBranchPage, async (id, offset, etag, sharedSignal) => {
+    if (getApiBase() !== base || serverStore.getActiveServerGeneration() !== generation) throw new DOMException('Server changed', 'AbortError')
+    return offset === 0 ? first : postPiSessionCommand<JsonObject>(sessionId, 'entry.get', { entryId: id, offset, etag }, sharedSignal)
+  }, signal, { generation, sessionId, source: 'session', serverIdentity: base })
   return page.items[0]!
 }
 
