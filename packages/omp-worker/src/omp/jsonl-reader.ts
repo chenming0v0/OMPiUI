@@ -200,11 +200,11 @@ export async function scanJsonl(
       }
       // 前缀不符：回绕全量重读（罕见）。
       onReset();
-      return finishFullScan(file, stat, deliver, () => { lines += 1; });
+      return await finishFullScan(file, stat, deliver, () => { lines += 1; });
     }
     // 冷扫/换文件/截短：reset 一遍流式交付。
     onReset();
-    return finishFullScan(file, stat, deliver, () => { lines += 1; });
+    return await finishFullScan(file, stat, deliver, () => { lines += 1; });
   } finally {
     await file.close();
   }
