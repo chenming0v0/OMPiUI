@@ -4,6 +4,7 @@ import { useContext } from 'react'
 import { SessionProvider } from './SessionContext'
 import { SessionContext } from './SessionContext.shared'
 import { activeSessionStore } from '../store/activeSessionStore'
+import { bootCacheScope } from '../omp/bootCache'
 import type { SessionInfo } from '../omp/vendor/pi-coding-agent'
 
 const mocks = vi.hoisted(() => ({
@@ -42,6 +43,7 @@ function sessionInfo(id: string, cwd: string, name?: string): SessionInfo {
 describe('SessionProvider', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    localStorage.clear()
     mocks.loadPiSessions.mockResolvedValue([])
     mocks.loadPiSessionsForCwd.mockResolvedValue([])
     mocks.currentDirectory = null
@@ -62,6 +64,32 @@ describe('SessionProvider', () => {
     expect(mocks.loadPiSessionsForCwd).not.toHaveBeenCalled()
     expect(result.current?.sessions).toHaveLength(2)
     expect(result.current?.sessions[0]).toMatchObject({ id: 'session-1', title: 'In workspace' })
+  })
+
+  it('paints the SWR-seeded session list before the fresh fetch returns, then replaces it', async () => {
+    const { writeBootCache } = await import('../omp/bootCache')
+    writeBootCache('sessions', [{
+      id: 'seeded-1',
+      directory: '/workspace/demo',
+      title: 'Seeded session',
+      createdAt: 1,
+      updatedAt: 2,
+      path: '/sessions/seeded-1.jsonl',
+    }])
+    expect(bootCacheScope()).toContain('local')
+    let resolveList!: (value: SessionInfo[]) => void
+    mocks.loadPiSessions.mockReturnValue(new Promise<SessionInfo[]>(resolve => { resolveList = resolve }))
+    const { result } = renderHook(() => useContext(SessionContext), { wrapper: SessionProvider })
+
+    // First paint already has the previous server-confirmed row; no spinner gate.
+    expect(result.current?.sessions).toMatchObject([{ id: 'seeded-1', title: 'Seeded session' }])
+    expect(result.current?.isLoading).toBe(false)
+
+    await act(async () => {
+      resolveList([sessionInfo('fresh-1', '/workspace/demo', 'Fresh session')])
+    })
+    await waitFor(() => expect(result.current?.sessions).toMatchObject([{ id: 'fresh-1', title: 'Fresh session' }]))
+    expect(result.current?.isLoading).toBe(false)
   })
 
   it('keeps a session visible when durable deletion fails', async () => {

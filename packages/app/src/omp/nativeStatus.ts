@@ -28,6 +28,17 @@ let current: PiNativeStatus = {
   status: 'booting',
   missingCoreCommands: CORE_PI_COMMANDS,
 }
+
+/**
+ * True while no registry snapshot has been confirmed for the active
+ * server generation yet. The SWR-seeded session list / models paint
+ * instantly on a warm reopen, but they are NOT proof the backend is up:
+ * callers must keep gating writes (session open, prompt) on the real
+ * `refreshPiNativeStatus` result, never on the presence of cached rows.
+ */
+export function piNativeStatusBootPending(): boolean {
+  return current.status === 'booting' || current.registry === undefined
+}
 const listeners = new Set<() => void>()
 
 export function getPiNativeStatus(): PiNativeStatus {

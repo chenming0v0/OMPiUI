@@ -1,4 +1,5 @@
 import { serverStore } from '../store/serverStore'
+import { bootCacheScope } from './bootCache'
 import { serverStorage } from '../utils/perServerStorage'
 import type { Api, Model } from './vendor/pi-ai'
 
@@ -11,12 +12,16 @@ function endpoint(): string | undefined {
 }
 
 function readCache(key: string): unknown {
-  const cache = serverStorage.getJSON<{ version?: number; endpoint?: string; value?: unknown }>(key)
-  return cache?.version === 1 && cache.endpoint === endpoint() ? cache.value : null
+  const cache = serverStorage.getJSON<{ version?: number; endpoint?: string; scope?: string; value?: unknown }>(key)
+  // Token dimension: the boot-cache scope digests the token, so a token
+  // change misses here as well instead of serving the previous token's
+  // endpoint-scoped snapshot. Legacy entries without a scope miss once
+  // and are rewritten scoped on the next successful models.list.
+  return cache?.version === 1 && cache.endpoint === endpoint() && cache.scope === bootCacheScope() ? cache.value : null
 }
 
 function writeCache(key: string, value: unknown): void {
-  serverStorage.setJSON(key, { version: 1, endpoint: endpoint(), value })
+  serverStorage.setJSON(key, { version: 1, endpoint: endpoint(), scope: bootCacheScope(), value })
 }
 
 export function readModelsCache(): Model<Api>[] {
@@ -28,9 +33,9 @@ export function readModelsCache(): Model<Api>[] {
   )
 }
 
-export function writeModelsCache(models: readonly Model<Api>[]): void {
+export function sanitizeModelsForCache(models: readonly Model<Api>[]): Array<Record<string, unknown>> {
   // 仅持久化界面需要的字段，不保存可能包含凭据的 headers、baseUrl 等运行时配置。
-  writeCache(MODELS_KEY, models.map(model => ({
+  return models.map(model => ({
     id: model.id,
     name: model.name,
     api: model.api,
@@ -44,7 +49,11 @@ export function writeModelsCache(models: readonly Model<Api>[]): void {
     thinkingLevelMap: model.thinkingLevelMap,
     supportedThinkingLevels: model.supportedThinkingLevels,
     kind: (model as Model<Api> & { kind?: string }).kind,
-  })))
+  }))
+}
+
+export function writeModelsCache(models: readonly Model<Api>[]): void {
+  writeCache(MODELS_KEY, sanitizeModelsForCache(models))
 }
 
 export function readModelRolesCache(): Record<string, string> | null {
