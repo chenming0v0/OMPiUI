@@ -5,6 +5,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { once } from "node:events";
+import { createHash } from "node:crypto";
 import { networkInterfaces } from "node:os";
 import {
   PROTOCOL_VERSION,
@@ -59,6 +60,7 @@ import {
   reserveHttpOutput,
   selectHttpEncoding,
   writeHttpOutput,
+  type HttpContentEncoding,
 } from "./http-output.ts";
 import {
   ToolInteractionProxy,
@@ -68,11 +70,15 @@ import {
 
 const CORS_HEADERS: Record<string, string> = {
   "access-control-allow-methods": "GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS",
-  "access-control-allow-headers": `content-type,authorization,if-match,${TERMINAL_SECRET_HEADER}`,
+  "access-control-allow-headers": `content-type,authorization,if-match,if-none-match,${TERMINAL_SECRET_HEADER}`,
 };
 const MAX_PENDING_HTTP_INPUT_BYTES = 64 * 1024 * 1024;
 const businessInput = { bytes: 0, limit: MAX_PENDING_HTTP_INPUT_BYTES };
 const pairingInput = { bytes: 0, limit: 4 * 1024 * 1024 };
+
+// 1 KiB 起尝试压缩：压缩结果不小于原文时仍回退原文，小载荷只多一次
+// 有界压缩尝试，永不因压缩而变大。
+const JSON_COMPRESSION_MIN_BYTES = 1024;
 
 function sendJson(res: ServerResponse, status: number, body: unknown): boolean {
   if (res.destroyed || res.writableEnded) return false;
@@ -126,7 +132,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown): boolean {
     }
   };
   const encoding = selectHttpEncoding(res.req.headers["accept-encoding"]);
-  if (encoding && uncompressedBytes >= 4096) {
+  if (encoding && uncompressedBytes >= JSON_COMPRESSION_MIN_BYTES) {
     const encodingDone = reservation.hold();
     void compressHttpJson(buffer, encoding)
       .then(compressed => {
@@ -150,6 +156,104 @@ function sendProblem(
     status,
     problem(isErrorCode(p.code) ? p.code : "INTERNAL", p.message, { retryable: p.retryable }),
   );
+}
+
+const REGISTRY_CACHE_CONTROL = "private, no-cache";
+
+/** 弱 ETag 由正文内容哈希派生：内容变则标签变，编码变体共用同一弱标签。 */
+function registryEtag(raw: Buffer): string {
+  return `W/"${createHash("sha256").update(raw).digest("hex").slice(0, 32)}"`;
+}
+
+function ifNoneMatchMatches(header: string | undefined, etag: string): boolean {
+  if (!header) return false;
+  const wanted = etag.replace(/^W\//, "");
+  for (const candidate of header.split(",")) {
+    const tag = candidate.trim();
+    if (tag === "*") return true;
+    if (tag.replace(/^W\//, "") === wanted) return true;
+  }
+  return false;
+}
+
+/**
+ * 注册表快照按内容缓存序列化结果与各编码压缩变体：重复拉取命中
+ * If-None-Match 直接 304（省整个正文），未命中也免去重复压缩 CPU。
+ * 快照仍每次由调用方实时取（worker 未就绪/就绪切换、reload 后 revision
+ * 变化都会改变内容哈希并自动换缓存），取数失败不回退旧缓存。
+ */
+function createRegistryJsonResponder() {
+  let entry:
+    | { etag: string; raw: Buffer; variants: Map<HttpContentEncoding, Buffer | null> }
+    | undefined;
+  return async function respondRegistryJson(
+    req: IncomingMessage,
+    res: ServerResponse,
+    body: unknown,
+  ): Promise<boolean> {
+    if (res.destroyed || res.writableEnded) return false;
+    if (jsonByteSize(body, 64 * 1024 * 1024) > 64 * 1024 * 1024) {
+      return sendJson(res, 200, body);
+    }
+    const raw = Buffer.from(JSON.stringify(body));
+    const etag = registryEtag(raw);
+    if (!entry || entry.etag !== etag) {
+      entry = { etag, raw, variants: new Map() };
+    }
+    const current = entry;
+    const vary = res.getHeader("vary") ? "Origin, Accept-Encoding" : "Accept-Encoding";
+    const cacheControl = res.getHeader("cache-control")
+      ? {}
+      : { "cache-control": REGISTRY_CACHE_CONTROL };
+    if (ifNoneMatchMatches(req.headers["if-none-match"], etag)) {
+      res.writeHead(304, { etag, vary, ...cacheControl, ...CORS_HEADERS });
+      res.end();
+      return true;
+    }
+    const reservation = reserveHttpOutput(res, raw.length);
+    if (!reservation) {
+      res.writeHead(503, { "content-type": "application/json; charset=utf-8", ...CORS_HEADERS });
+      res.end(JSON.stringify({ code: "RATE_LIMITED", message: "HTTP response capacity reached" }));
+      return false;
+    }
+    const encoding = selectHttpEncoding(req.headers["accept-encoding"]);
+    let payload: Buffer = current.raw;
+    let chosen: HttpContentEncoding | undefined;
+    if (encoding) {
+      if (!current.variants.has(encoding)) {
+        const done = reservation.hold();
+        try {
+          const compressed = await compressHttpJson(current.raw, encoding);
+          current.variants.set(encoding, compressed.length < current.raw.length ? compressed : null);
+        } catch {
+          current.variants.set(encoding, null);
+        } finally {
+          done();
+        }
+      }
+      const variant = current.variants.get(encoding);
+      if (variant) {
+        payload = variant;
+        chosen = encoding;
+      }
+    }
+    if (res.destroyed || res.writableEnded) return false;
+    try {
+      res.writeHead(200, {
+        "content-type": "application/json; charset=utf-8",
+        "content-length": httpPayloadBytes(payload),
+        vary,
+        etag,
+        ...cacheControl,
+        ...(chosen ? { "content-encoding": chosen } : {}),
+        ...CORS_HEADERS,
+      });
+    } catch {
+      return false;
+    }
+    writeHttpOutput(res, payload);
+    return true;
+  };
 }
 
 export async function readBody(
@@ -485,6 +589,8 @@ export function createAppServer(
   const staticServer = options.staticRoot
     ? createStaticServer(options.staticRoot)
     : undefined;
+  const hostRegistryResponder = createRegistryJsonResponder();
+  const piRegistryResponder = createRegistryJsonResponder();
   const faultReports = options.faultReports ?? new FaultReportService();
   // 生效的公网入口：显式公网基址优先，其次自建中转隧道上报的地址（两者都
   // 可能缺席）。Origin 白名单、share 链接都以它为准。
@@ -1015,11 +1121,11 @@ export function createAppServer(
       }
 
       if (method === "GET" && p === "/api/v1/host/registry") {
-        return sendJson(res, 200, host.registry());
+        return hostRegistryResponder(req, res, host.registry());
       }
 
       if (method === "GET" && p === "/api/v1/pi/registry") {
-        return sendJson(res, 200, await sessions.piRegistry(scope.signal));
+        return piRegistryResponder(req, res, await sessions.piRegistry(scope.signal));
       }
 
       const interactionTicketMatch = p.match(
@@ -1187,6 +1293,10 @@ export function createAppServer(
     }
   });
 
+  // 弱网/隧道下长开连接省重复 TCP（+TLS）握手的多个 RTT；Node 默认仅 5s。
+  // headersTimeout 须大于 keepAliveTimeout，否则空闲连接会被先行收掉。
+  server.keepAliveTimeout = 60_000;
+  server.headersTimeout = 65_000;
   registerToolInteractionProxy(server, toolInteractions);
   return {
     server,
