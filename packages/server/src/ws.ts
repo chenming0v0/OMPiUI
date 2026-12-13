@@ -25,6 +25,8 @@ import {
   type ToolInteractionRead,
   createToolUpdateDeltaEncoder,
   type ToolUpdateDeltaEncoder,
+  createMessagePatchDeltaEncoder,
+  type MessagePatchDeltaEncoder,
 } from "@ompiui/protocol";
 import type { EventHub } from "./event-hub.ts";
 import { eventWireFrame, omittedEventWireFrame } from "./event-hub.ts";
@@ -61,6 +63,9 @@ const deliveryTimers = new WeakMap<WebSocket, { pending: number; timer: NodeJS.T
 // 每连接一个 delta 编码器（仅 subscribe 声明 toolUpdateDelta===1 时创建）。
 // 弱引用随连接释放；本文件唯一编码点是下方 send()。
 const toolDeltaEncoders = new WeakMap<WebSocket, ToolUpdateDeltaEncoder>();
+// 每连接一个 message_patch 紧凑编码器（仅 subscribe 声明 messagePatchDelta===1 时创建，
+// 与 toolUpdateDelta 独立协商，互不影响）。弱引用随连接释放；唯一编码点同为 send()。
+const patchDeltaEncoders = new WeakMap<WebSocket, MessagePatchDeltaEncoder>();
 const subscribeGlobalBudget = new RateBudget(240, 120);
 const ingressGlobalFrames = new RateBudget(4096, 2048);
 const ingressGlobalBytes = new RateBudget(32 * 1024 * 1024, 16 * 1024 * 1024);
@@ -95,13 +100,15 @@ export function attachEventWebSocket(
     autoPong: false,
     // permessage-deflate：协商到该扩展的客户端（浏览器原生 WS 自动提议）才压缩；
     // 同一 WSS 承载 events/terminal/tool-interaction 三路，出站帧共用此配置。
-    // 双向逐帧独立字典（noContextTakeover），level 6 压缩（zlib 默认等级）；
+    // 双向逐帧独立字典（noContextTakeover），level 3 压缩（zlib 快速等级）；
     // threshold 只决定服务端发送侧，windowBits 用库默认。原生桥客户端不提议该扩展。
+    // CI 实测（#21）：level 3 与 level 6 字节几乎无差（汇总 5.01x vs 5.03x），
+    // level 3 在正常网络上 CPU 远低、延迟不回归；弱网字节靠 delta 编解码而非 deflate 等级。
     perMessageDeflate: {
       threshold: 256,
       serverNoContextTakeover: true,
       clientNoContextTakeover: true,
-      zlibDeflateOptions: { level: 6, memLevel: 7 },
+      zlibDeflateOptions: { level: 3, memLevel: 7 },
       concurrencyLimit: 4,
     },
     // 服务端不主动 ping：保活靠客户端每 25s 的应用层 ping，半开连接由 sendReserved 的
@@ -566,6 +573,10 @@ function attachConnection(
     // 降级为未声明即丢弃编码器：此后帧全部走完整帧路径，状态不跨代残留。
     if (message.toolUpdateDelta === 1) { if (!toolDeltaEncoders.has(ws)) toolDeltaEncoders.set(ws, createToolUpdateDeltaEncoder()); }
     else toolDeltaEncoders.delete(ws);
+    // messagePatchDelta 独立能力门：严格等于数值 1 才启用 patch 紧凑，
+    // 未声明即丢弃编码器，与 toolUpdateDelta 互不干扰。
+    if (message.messagePatchDelta === 1) { if (!patchDeltaEncoders.has(ws)) patchDeltaEncoders.set(ws, createMessagePatchDeltaEncoder()); }
+    else patchDeltaEncoders.delete(ws);
     // subscribe 表示替换后的目标状态，而非可丢弃的通知；
     // 即使共享预算紧张，也要保留最新的已校验目标。
     pendingSubscription = desired;
@@ -647,8 +658,28 @@ function send(ws: WebSocket, message: EventServerMessage, delivered?: () => void
   } else if ("event" in message && toolDeltaEncoders.get(ws)) {
     // 仅未超限完整帧进入编码器；prepare 只读状态，commit 仅在准入成功后执行
     //（超限帧走 payload_omitted 分支、prepare 不执行、状态不推进）。
+    // tool_delta 与 patch_delta 形状互斥（tool_execution_update vs message_patch），
+    // 同一帧至多命中其一；tool 编码器优先，未命中时再试 patch 编码器。
     const prepared = toolDeltaEncoders.get(ws)!.prepare({ channel: "event", event: message.event });
     if ((prepared.frame as { channel: string }).channel === "tool_delta") {
+      data = JSON.stringify(prepared.frame);
+      bytes = Buffer.byteLength(data);
+      commitDelta = prepared.commit;
+    } else if (patchDeltaEncoders.get(ws)) {
+      // tool 形状未命中（完整帧）时 commit 只是播种 tool 状态；改由 patch
+      // 编码器决定本帧。二者状态独立、互不污染。
+      const patchPrepared = patchDeltaEncoders.get(ws)!.prepare({ channel: "event", event: message.event });
+      if ((patchPrepared.frame as { channel: string }).channel === "patch_delta") {
+        data = JSON.stringify(patchPrepared.frame);
+        bytes = Buffer.byteLength(data);
+      }
+      commitDelta = () => { prepared.commit(); patchPrepared.commit(); };
+    } else {
+      commitDelta = prepared.commit;
+    }
+  } else if ("event" in message && patchDeltaEncoders.get(ws)) {
+    const prepared = patchDeltaEncoders.get(ws)!.prepare({ channel: "event", event: message.event });
+    if ((prepared.frame as { channel: string }).channel === "patch_delta") {
       data = JSON.stringify(prepared.frame);
       bytes = Buffer.byteLength(data);
     }

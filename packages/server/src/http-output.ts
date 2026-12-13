@@ -2,7 +2,9 @@ import type { ServerResponse } from "node:http";
 import { brotliCompress, constants, gzip } from "node:zlib";
 
 export type HttpContentEncoding = "br" | "gzip";
-const BROTLI_QUALITY = 6;
+// JSON Brotli 质量 4：CI 实测质量 6 在不限速下使 history 耗时回归（189→232ms、39→59ms），
+// 字节收益在噪声级；质量 4 保留绝大部分压缩率，正常网络不再付 CPU 回归。
+const BROTLI_QUALITY = 4;
 
 function encodingQuality(header: string | undefined, encoding: HttpContentEncoding): number {
   let explicit: number | undefined;
