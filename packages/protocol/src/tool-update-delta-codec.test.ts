@@ -39,6 +39,22 @@ describe("tool update delta codec", () => {
     });
   });
 
+  it("round-trips when a surrogate pair is appended after a lone high surrogate", () => {
+    const encoder = createToolUpdateDeltaEncoder();
+    const decoder = createToolUpdateDeltaDecoder();
+    // 基线含孤高代理（3B），追加低代理后合并字形为 4B 而非 3+3B。
+    const texts = ["a\uD83D", "a🙂b", "a🙂b!"];
+    texts.forEach((text, index) => {
+      const prepared = encoder.prepare({ channel: "event", event: envelope(index + 1, text) });
+      prepared.commit();
+      const restored = decoder.decode(prepared.frame);
+      assert.equal(
+        (restored as { event: EventEnvelope }).event.payload.event.partialResult.content[0].text,
+        text,
+      );
+    });
+  });
+
   it("falls back to a full frame when the delta is not smaller", () => {
     const encoder = createToolUpdateDeltaEncoder();
     const first = encoder.prepare({ channel: "event", event: envelope(1, "x".repeat(64)) });
