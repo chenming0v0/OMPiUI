@@ -1,7 +1,6 @@
-import { useCallback, useMemo, useState, useEffect, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useState, useEffect, useRef, useSyncExternalStore, type ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SessionList } from '../../sessions'
-import { FolderRecentList } from './FolderRecentList'
 import { WorktreeManager } from '../../sessions/WorktreeManager'
 import { getProjectGroupIdentity } from './projectGrouping'
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog'
@@ -24,6 +23,7 @@ import {
   ListFilterIcon,
   FolderMinusIcon,
   CheckIcon,
+  RetryIcon,
   SpinnerIcon,
 } from '../../../components/Icons'
 import { useDirectory, useKeybindingLabel, useGitWorkspaceCatalog, useVcsInfo } from '../../../hooks'
@@ -42,6 +42,50 @@ import { getDirectoryName, isSameDirectory, normalizeToForwardSlash } from '../.
 import { uiErrorHandler } from '../../../utils'
 import { openSubagentSession, renamePiSession } from '../../../omp/controllers/index.js'
 import { usePiCapabilities } from '../../../omp/capabilities'
+
+function RecentsLoading() {
+  const { t } = useTranslation('common')
+  return (
+    <div role="status" aria-label={t('loading')} className="flex h-full items-center justify-center text-text-400/70">
+      <SpinnerIcon size={14} className="animate-spin" />
+    </div>
+  )
+}
+
+type FolderRecentModule = typeof import('./FolderRecentList')
+
+// Only grouped recents and multi-workspace projects need the folder tree.
+function FolderRecentList(props: ComponentProps<FolderRecentModule['FolderRecentList']>) {
+  const { t } = useTranslation(['chat', 'common'])
+  const [view, setView] = useState<FolderRecentModule | 'failed' | null>(null)
+
+  useEffect(() => {
+    if (view !== null) return
+    let active = true
+    void import('./FolderRecentList').then(
+      module => { if (active) setView(module) },
+      error => {
+        if (!active) return
+        uiErrorHandler('load folder recents', error)
+        setView('failed')
+      },
+    )
+    return () => { active = false }
+  }, [view])
+
+  if (view === null) return <RecentsLoading />
+  if (view === 'failed') {
+    return (
+      <div role="alert" className="flex h-full flex-col items-center justify-center gap-2 text-[length:var(--fs-xs)] text-text-400">
+        {t('chatArea.historyLoadFailed')}
+        <button type="button" className="flex items-center gap-1 text-text-200 hover:text-text-100" onClick={() => setView(null)}>
+          <RetryIcon size={14} />{t('common:retry')}
+        </button>
+      </div>
+    )
+  }
+  return <view.FolderRecentList {...props} />
+}
 
 // 侧边栏设计模式：
 // - 按钮结构统一，不因 expanded/collapsed 改变 DOM
@@ -1336,9 +1380,7 @@ export function SidePanel({
                   inlineChildSessions={childrenByParent}
                 />
               ) : shouldWaitForWorkspaceResolution ? (
-                <div className="flex h-full items-center justify-center text-text-400/70">
-                  <SpinnerIcon size={14} className="animate-spin" />
-                </div>
+                <RecentsLoading />
               ) : (
                 <SessionList
                   sessions={orderedSessions}
