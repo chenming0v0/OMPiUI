@@ -447,7 +447,7 @@ class PiEventStream {
     this.resyncTimer = null
     this.drainResync()
     for (const sessionId of new Set([...this.stateRefreshTimers.keys(), ...this.refCounts.keys()]))
-      this.scheduleStateRefresh(sessionId, true)
+      this.scheduleStateRefresh(sessionId)
   }
 
   private ensureSocket(): void {
@@ -618,8 +618,7 @@ class PiEventStream {
     // pull immediately so active state is restored before the next heartbeat cycle.
     for (const sessionId of this.refCounts.keys()) {
       if (!this.sentStreams.has(eventStreamKey({ kind: 'session', id: sessionId }))) {
-        const reconnecting = this.lastCloseCode !== undefined
-        this.scheduleStateRefresh(sessionId, reconnecting, !reconnecting)
+        this.scheduleStateRefresh(sessionId, this.lastCloseCode === undefined ? 'subscribe' : 'recovery')
         uiHistory.refreshFeedback(sessionId)
       }
     }
@@ -651,7 +650,7 @@ class PiEventStream {
       this.toolDeltaDecoder.reset()
       if (stream?.kind === 'session') {
         this.scheduleBranchRefresh(stream.id)
-        this.scheduleStateRefresh(stream.id, true)
+        this.scheduleStateRefresh(stream.id)
       }
       if (stream) this.queueResync(eventStreamKey(stream), (message as unknown as { event?: EventEnvelope }).event?.cursor)
       // A decoder-only reset cannot clear the server encoder's base for this
@@ -668,7 +667,7 @@ class PiEventStream {
       this.patchDeltaDecoder.reset()
       if (stream?.kind === 'session') {
         this.scheduleBranchRefresh(stream.id)
-        this.scheduleStateRefresh(stream.id, true)
+        this.scheduleStateRefresh(stream.id)
       }
       if (stream) this.queueResync(eventStreamKey(stream), (message as unknown as { event?: EventEnvelope }).event?.cursor)
       // Mirror the tool-delta gap above: the server encoder still holds a
@@ -762,8 +761,8 @@ class PiEventStream {
       } else if (eventChannel === 'omp.subagent') {
         // 实时子代理帧过大时服务端只发送控制帧；事件本身无法恢复，
         // 需要主动拉取权威 state（其中包含子代理快照），否则工具会永久停在旧状态。
-        if (stream.kind === 'session') this.scheduleStateRefresh(stream.id, true)
-        else for (const sessionId of this.refCounts.keys()) this.scheduleStateRefresh(sessionId, true)
+        if (stream.kind === 'session') this.scheduleStateRefresh(stream.id)
+        else for (const sessionId of this.refCounts.keys()) this.scheduleStateRefresh(sessionId)
       } else if (eventChannel === 'resources.updated') {
         if (stream.kind === 'session') this.checkSessionResourceVersion({ sessionId: stream.id })
         else if (stream.kind === 'workspace') {
@@ -865,7 +864,7 @@ class PiEventStream {
         // redo 计划都感知不到别处的导航，双向联动就断了
         if (sessionId) {
           this.scheduleBranchRefresh(sessionId)
-          this.scheduleStateRefresh(sessionId)
+          this.scheduleStateRefresh(sessionId, 'event')
         }
         break
       case 'sessions.updated':
@@ -1139,7 +1138,7 @@ class PiEventStream {
           // idle snapshot can outlive a missed per-session completion event, so
           // refresh the branch too; otherwise a finished reply stays invisible
           // until another user action happens to refresh history.
-          this.scheduleStateRefresh(sessionId)
+          this.scheduleStateRefresh(sessionId, 'event')
           this.scheduleBranchRefresh(sessionId, 'activity_idle')
         }
         activeSessionStore.updateStatus(sessionId, { type: 'idle' })
@@ -1318,7 +1317,7 @@ class PiEventStream {
         if (feedback) notificationStore.push(feedback.status === 'ok' ? 'completed' : feedback.status, feedback.source ?? 'Native command', feedback.message, sessionId, activeSessionStore.getSessionMeta(sessionId)?.directory, { target: 'extensions' })
         // Manual native commands can enter compaction without auto-compaction
         // lifecycle events; read the native state instead of inferring activity.
-        if (event.type === 'prompt_result' || event.type === 'command_output') this.scheduleStateRefresh(sessionId)
+        if (event.type === 'prompt_result' || event.type === 'command_output') this.scheduleStateRefresh(sessionId, 'event')
         break
       }
       case 'notice':
@@ -1341,7 +1340,7 @@ class PiEventStream {
         if (isJsonObject(event.model)) patch.model = event.model
         if (typeof event.thinkingLevel === 'string') patch.thinkingLevel = event.thinkingLevel
         piSessionStateStore.patchState(sessionId, patch)
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, 'event')
         break
       }
       case 'message_start':
@@ -1399,7 +1398,7 @@ class PiEventStream {
           }
         }
         this.scheduleBranchRefresh(sessionId)
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, 'event')
         break
       case 'tool_execution_update': {
         if ('toolCallId' in event && typeof event.toolCallId === 'string') {
@@ -1438,7 +1437,7 @@ class PiEventStream {
         activeSessionStore.updateStatus(sessionId, { type: 'idle' })
         this.knownActiveSessions.delete(sessionId)
         this.scheduleBranchRefresh(sessionId)
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, 'event')
         notifySessionIdle(sessionId)
         break
       case 'agent_end':
@@ -1447,7 +1446,7 @@ class PiEventStream {
         } else if (patch.isTerminal !== false) piSessionStateStore.patchState(sessionId, { isStreaming: false })
         this.pendingLiveMessages.delete(sessionId)
         this.scheduleBranchRefresh(sessionId)
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, 'event')
         if (patch.isTerminal !== false && patch.awaitingAsyncWork !== true) notifySessionIdle(sessionId)
         break
       case 'agent_start':
@@ -1456,7 +1455,7 @@ class PiEventStream {
         activeSessionStore.updateStatus(sessionId, { type: 'busy' })
         this.knownActiveSessions.add(sessionId)
         notifySessionStarted(sessionId)
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, 'event')
         break
       case 'queue_update': {
         // 其他客户端也要立即把已受理条目从队列移到对话，不能等完整状态回读。
@@ -1471,7 +1470,7 @@ class PiEventStream {
           queue,
           ...(Array.isArray(patch.submittedMessages) ? { submittedMessages: patch.submittedMessages } : {}),
         })
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, 'event')
         break
       }
       case 'turn_start':
@@ -1483,7 +1482,7 @@ class PiEventStream {
       case 'compaction_start':
       case 'compaction_end':
         piSessionStateStore.beginRequest(sessionId)
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, 'event')
         if (event.type === 'session_info_update' || event.type === 'session_info_changed') {
           window.dispatchEvent(new CustomEvent('ompiui:sessions-changed'))
         }
@@ -1498,7 +1497,7 @@ class PiEventStream {
       case 'summarization_retry_attempt_start':
       case 'summarization_retry_finished':
       case 'goal_updated':
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, 'event')
         break
     }
   }
@@ -1598,7 +1597,7 @@ class PiEventStream {
       this.resyncFlights.set(stream.id, flight)
       // 状态刷新不能挂在 branch 请求之后：branch 慢或挂起时，实时消息的
       // streaming→persisting 收敛会被无限推迟（恢复顺序契约要求 state 可以先落地）。
-      this.scheduleStateRefresh(stream.id, true)
+      this.scheduleStateRefresh(stream.id)
       return flight
     } else if (stream.kind === 'server') {
       invalidatePiSessionList()
@@ -1703,7 +1702,10 @@ class PiEventStream {
       .finally(() => this.liveRecoveryFlights.delete(sessionId))
   }
 
-  private scheduleStateRefresh(sessionId: string, immediate = false, deduplicateInFlight = false): void {
+  private scheduleStateRefresh(sessionId: string, reason: 'recovery' | 'event' | 'subscribe' = 'recovery'): void {
+    // Recovery must supersede a queued subscribe read and retain a follow-up if a read is in flight.
+    const immediate = reason === 'recovery'
+    const deduplicateInFlight = reason === 'subscribe'
     const existing = this.stateRefreshTimers.get(sessionId)
     if (existing && !immediate) return
     if (existing) {
@@ -1743,7 +1745,7 @@ class PiEventStream {
         this.stateRefreshFlights.delete(sessionId)
         if (!this.refCounts.has(sessionId)) this.lastStateRefreshAt.delete(sessionId)
         if (this.pendingStateRefresh.delete(sessionId) && this.refCounts.has(sessionId))
-          this.scheduleStateRefresh(sessionId, true)
+          this.scheduleStateRefresh(sessionId)
       })
     this.stateRefreshFlights.set(sessionId, flight)
     return flight
