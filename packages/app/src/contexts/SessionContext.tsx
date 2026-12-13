@@ -45,13 +45,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // immediately (synchronous localStorage read); the fetch below still
   // revalidates in the background and replaces it. `isLoading` starts
   // false when seeded so the sidebar never swaps painted rows for a spinner.
-  const bootScopeRef = useRef(bootCacheScope())
-  const seedRef = useRef<UiSession[] | undefined>(readCachedBootSessions(bootScopeRef.current))
-  const [sessions, setSessions] = useState<UiSession[]>(() => seedRef.current ?? [])
-  const [isLoading, setIsLoading] = useState(() => seedRef.current === undefined)
+  const [sessions, setSessions] = useState<UiSession[]>(() => readCachedBootSessions(bootCacheScope()) ?? [])
+  const [isLoading, setIsLoading] = useState(sessions.length === 0)
   const [search, setSearch] = useState('')
   const requestIdRef = useRef(0)
-  const allSessionsRef = useRef<UiSession[]>(seedRef.current ?? [])
+  const allSessionsRef = useRef(sessions)
   const searchRef = useRef('')
   const retryTimerRef = useRef<number | null>(null)
   const fetchSessionsRef = useRef<(retryAttempt?: number) => Promise<void>>(() => Promise.resolve())
@@ -88,19 +86,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!hasPaintedRows()) setIsLoading(true)
     try {
       const nativeSessions = await loadPiSessions()
-      const mapped = nativeSessions.map(piSessionInfoToUiSession).filter((session): session is UiSession => session !== null)
-      const onDisk = new Set(mapped.map(session => session.id))
-      const now = Date.now()
-      for (const [id, since] of pendingRef.current) {
-        if (onDisk.has(id) || now - since > PENDING_TTL_MS) pendingRef.current.delete(id)
-      }
-      const pending = allSessionsRef.current.filter(session => pendingRef.current.has(session.id))
-      const next = linkPiSessionForks([...pending, ...mapped])
       if (requestId !== requestIdRef.current) return
+      const mapped = nativeSessions.map(piSessionInfoToUiSession).filter((session): session is UiSession => session !== null)
+      const diskSnapshot = linkPiSessionForks(mapped)
+      let next = diskSnapshot
+      if (pendingRef.current.size) {
+        const onDisk = new Set(mapped.map(session => session.id))
+        const now = Date.now()
+        for (const [id, since] of pendingRef.current) {
+          if (onDisk.has(id) || now - since > PENDING_TTL_MS) pendingRef.current.delete(id)
+        }
+        const pending = allSessionsRef.current.filter(session => pendingRef.current.has(session.id))
+        if (pending.length) next = linkPiSessionForks([...pending, ...mapped])
+      }
       allSessionsRef.current = next
       // 只有服务器确认的磁盘快照可以进启动缓存；本地挂起会话
       //（pendingRef 里尚未落盘的行）要等下次磁盘快照再持久化。
-      const diskSnapshot = linkPiSessionForks(mapped)
       writeBootCache(SESSION_BOOT_CACHE_KIND, trimBootSessions(diskSnapshot), scope)
       activeSessionStore.syncPiSummaries(next.map(session => ({
         id: session.id,
@@ -187,9 +188,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // activeSessionStore 里摘掉，避免重验证到达前显示上一台的标题。
     // 数据本身不跨服：新服种子只来自 bootCache 的新 scope。
     for (const session of allSessionsRef.current) activeSessionStore.removeSession(session.id)
-    const scope = bootCacheScope()
-    bootScopeRef.current = scope
-    const seeded = readCachedBootSessions(scope)
+    const seeded = readCachedBootSessions(bootCacheScope())
     allSessionsRef.current = seeded ?? []
     if (seeded) {
       activeSessionStore.syncPiSummaries(seeded.map(session => ({
