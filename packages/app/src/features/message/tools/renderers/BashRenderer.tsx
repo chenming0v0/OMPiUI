@@ -95,11 +95,7 @@ export function BashRenderer(props: ToolRendererProps) {
   // A result is static by default, even when its preserved descriptor describes a former PTY.
   // A terminal already attached while running may drain its exit replay without being remounted.
   const [attachedIdentity, setAttachedIdentity] = useState<string | null>(null)
-  const [terminalAttempt, setTerminalAttempt] = useState(0)
-  const Terminal = useMemo(
-    () => (terminalAttempt === 0 ? ToolInteractionTerminal : lazy(loadToolInteractionTerminal)),
-    [terminalAttempt],
-  )
+  const [Terminal, setTerminal] = useState(() => ToolInteractionTerminal)
   const identity = descriptor ? `${serverId}:${descriptor.executionId}` : null
   const showTerminal = !!descriptor && (!completed || replay || attachedIdentity === identity)
   // Record the attach identity during render so the terminal survives without
@@ -107,13 +103,12 @@ export function BashRenderer(props: ToolRendererProps) {
   if (showTerminal && identity && attachedIdentity !== identity) setAttachedIdentity(identity)
   if (showTerminal && descriptor) return <>
     <LazyTerminalBoundary
-      key={terminalAttempt}
       fallback={retry => (
         <>
           {completed ? null : <StaticBashRenderer {...props} onFullscreenChange={undefined} />}
           <button
             type="button"
-            onClick={() => { setTerminalAttempt(value => value + 1); retry() }}
+            onClick={() => { setTerminal(lazy(loadToolInteractionTerminal)); retry() }}
             className="mt-1 text-[length:var(--fs-xs)] text-text-500 hover:text-text-100"
           >
             {t('components:errorBoundary.tryAgain')}
