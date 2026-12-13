@@ -27,6 +27,7 @@ import {
   SpinnerIcon,
 } from '../../../components/Icons'
 import { useDirectory, useKeybindingLabel, useGitWorkspaceCatalog, useVcsInfo } from '../../../hooks'
+import { useDeferredModule } from '../../../hooks/useDeferredModule'
 import { useSessionContext } from '../../../contexts/useSessionContext'
 import { useLayoutStore } from '../../../store'
 import { useBusySessions, useBusyCount } from '../../../store/activeSessionStore'
@@ -52,39 +53,26 @@ function RecentsLoading() {
   )
 }
 
-type FolderRecentModule = typeof import('./FolderRecentList')
+const loadFolderRecents = () => import('./FolderRecentList')
+type FolderRecentModule = Awaited<ReturnType<typeof loadFolderRecents>>
 
 // Only grouped recents and multi-workspace projects need the folder tree.
 function FolderRecentList(props: ComponentProps<FolderRecentModule['FolderRecentList']>) {
   const { t } = useTranslation(['chat', 'common'])
-  const [view, setView] = useState<FolderRecentModule | 'failed' | null>(null)
+  const { view, failed, retry } = useDeferredModule(loadFolderRecents, 'load folder recents')
 
-  useEffect(() => {
-    if (view !== null) return
-    let active = true
-    void import('./FolderRecentList').then(
-      module => { if (active) setView(module) },
-      error => {
-        if (!active) return
-        uiErrorHandler('load folder recents', error)
-        setView('failed')
-      },
-    )
-    return () => { active = false }
-  }, [view])
-
-  if (view === null) return <RecentsLoading />
-  if (view === 'failed') {
+  if (view) return <view.FolderRecentList {...props} />
+  if (failed) {
     return (
       <div role="alert" className="flex h-full flex-col items-center justify-center gap-2 text-[length:var(--fs-xs)] text-text-400">
         {t('chatArea.historyLoadFailed')}
-        <button type="button" className="flex items-center gap-1 text-text-200 hover:text-text-100" onClick={() => setView(null)}>
+        <button type="button" className="flex items-center gap-1 text-text-200 hover:text-text-100" onClick={retry}>
           <RetryIcon size={14} />{t('common:retry')}
         </button>
       </div>
     )
   }
-  return <view.FolderRecentList {...props} />
+  return <RecentsLoading />
 }
 
 // 侧边栏设计模式：

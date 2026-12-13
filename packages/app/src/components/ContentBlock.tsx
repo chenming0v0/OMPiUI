@@ -19,6 +19,7 @@ import { ViewModeSwitch } from './FullscreenViewer'
 import { extractContentFromUnifiedDiff } from '../utils/diffUtils'
 import { useCompositorExpand } from '../hooks/useCompositorExpand'
 import { useDelayedRender } from '../hooks/useDelayedRender'
+import { useDeferredModule } from '../hooks/useDeferredModule'
 import { useResponsiveMaxHeight } from '../hooks/useResponsiveMaxHeight'
 import { useFullscreen, useFullscreenLayer } from '../contexts'
 import { useUiDisclosureState } from '../utils/uiDisclosureState'
@@ -71,6 +72,8 @@ export interface ContentBlockProps {
   /** 加载时显示的文字 */
   loadingText?: string
 }
+
+const loadDiff = () => import('./ContentBlockDiff')
 
 function DiffFallback({ diff, retry, maxHeight }: {
   diff: NonNullable<ContentBlockProps['diff']>
@@ -182,18 +185,9 @@ export const ContentBlock = memo(function ContentBlock({
   const { contentRef, layoutOpen, keepMounted, panelClassName } = useCompositorExpand(showBody)
   const shouldRenderContent = useDelayedRender(keepMounted) || (isDiff && fullscreenOpen)
   const openDiff = useRef<(() => void) | null>(null)
-  const [diffModule, setDiffModule] = useState<typeof import('./ContentBlockDiff')>()
-  const [diffFailed, setDiffFailed] = useState(false)
   const needsDiff = isDiff && shouldRenderContent
-  useEffect(() => {
-    if (!needsDiff || diffModule || diffFailed) return
-    let current = true
-    void import('./ContentBlockDiff').then(
-      loaded => { if (current) setDiffModule(loaded) },
-      () => { if (current) setDiffFailed(true) },
-    )
-    return () => { current = false }
-  }, [needsDiff, diffModule, diffFailed])
+  const { view: diffModule, failed, retry } = useDeferredModule(loadDiff, 'load content diff', needsDiff)
+  const retryDiff = failed ? retry : undefined
   const DiffBody = needsDiff ? diffModule?.ContentBlockDiff : undefined
 
   const fullscreenTitleExtra = useMemo(
@@ -218,12 +212,12 @@ export const ContentBlock = memo(function ContentBlock({
   }, [content, fullscreenDiffViewMode, isDiff, resolvedDiff])
 
   const fullscreenContent = useMemo(() => {
-    if (diff) return <DiffFallback diff={diff} retry={diffFailed ? () => setDiffFailed(false) : undefined} />
+    if (diff) return <DiffFallback diff={diff} retry={retryDiff} />
     if (content?.trim()) {
       return <CodePreview code={content} language={lang} />
     }
     return null
-  }, [content, diff, diffFailed, lang])
+  }, [content, diff, retryDiff, lang])
 
   const fullscreenLayer = useMemo(() => {
     if (!fullscreenContent) return null
@@ -403,7 +397,7 @@ export const ContentBlock = memo(function ContentBlock({
                   openRef={openDiff}
                 />
               ) : diff ? (
-                <DiffFallback diff={diff} maxHeight={maxHeight} retry={diffFailed ? () => setDiffFailed(false) : undefined} />
+                <DiffFallback diff={diff} maxHeight={maxHeight} retry={retryDiff} />
               ) : content?.trim() ? (
                 <CodePreview
                   code={content}

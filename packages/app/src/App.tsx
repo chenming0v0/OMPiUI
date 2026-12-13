@@ -8,6 +8,7 @@ import type { CommandItem } from './components/CommandPalette'
 import { ToastContainer } from './components/ToastContainer'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { PanelTerminalsProvider } from './hooks/usePanelTerminals'
+import { useDeferredModule } from './hooks/useDeferredModule'
 import { DesktopTitlebar } from './components/DesktopTitlebar'
 import { useDirectory, useGlobalEvents, useGlobalKeybindings, useRouter } from './hooks'
 import { useViewportHeight } from './hooks/useViewportHeight'
@@ -45,7 +46,6 @@ import { useDesktopTray } from './hooks/useDesktopTray'
 import { useSessionReplacement } from './hooks/useSessionReplacement'
 import { startFaultAudit } from './omp/faultAudit/controller'
 import { faultAuditStore } from './omp/faultAudit/store'
-import { uiErrorHandler } from './utils/errorHandling'
 
 const SettingsDialog = lazy(() =>
   import('./features/settings/SettingsDialog').then(module => ({ default: module.SettingsDialog })),
@@ -66,27 +66,14 @@ function DeferredView<T extends object>({ active, load, fallbackClassName = '', 
   children: (view: T) => ReactNode
 }) {
   const { t } = useTranslation('common')
-  const [view, setView] = useState<T>()
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    if (!active || view || failed) return
-    let disposed = false
-    void load().then(result => {
-      if (!disposed) setView(result)
-    }).catch(error => {
-      if (disposed) return
-      uiErrorHandler('load view', error)
-      setFailed(true)
-    })
-    return () => { disposed = true }
-  }, [active, load, view, failed])
+  const { view, failed, retry } = useDeferredModule(load, 'load view', active)
 
   if (view) return <Suspense fallback={null}>{children(view)}</Suspense>
   if (!active) return null
   return (
     <div role="status" className={`flex shrink-0 items-center justify-center bg-bg-100 p-3 text-[length:var(--fs-sm)] text-text-400 ${fallbackClassName}`}>
       {failed ? (
-        <button type="button" title={t('retry')} aria-label={t('retry')} onClick={() => setFailed(false)} className="p-2 hover:text-text-100">
+        <button type="button" title={t('retry')} aria-label={t('retry')} onClick={retry} className="p-2 hover:text-text-100">
           <RefreshCw size={16} aria-hidden="true" />
         </button>
       ) : t('loading')}
