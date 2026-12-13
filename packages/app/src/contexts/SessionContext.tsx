@@ -12,15 +12,45 @@ import { resolveWorkspacePath } from '../omp/workspaces.js'
 import { sessionErrorHandler } from '../utils'
 import { clearSessionRuntimeState } from '../utils/sessionLifecycle'
 import { serverStore } from '../store/serverStore'
+import { bootCacheScope, readBootCache, trimBootSessions, writeBootCache } from '../omp/bootCache'
+import { afterStartupPreview } from '../omp/startupPreview'
 import { SessionContext, type SessionContextValue } from './SessionContext.shared'
+
+const SESSION_BOOT_CACHE_KIND = 'sessions'
+
+/**
+ * Last server-confirmed session list for this scope, used to paint the
+ * sidebar on a warm reopen before `session.listAll` returns. Rows are
+ * display data only; the fresh fetch always replaces them.
+ */
+function readCachedBootSessions(scope: string): UiSession[] | undefined {
+  const cached = readBootCache<UiSession[]>(SESSION_BOOT_CACHE_KIND, scope)
+  if (!cached || !Array.isArray(cached) || cached.length === 0) return undefined
+  const sessions = cached
+    .filter((session): session is UiSession =>
+      !!session &&
+      typeof session.id === 'string' && session.id.length > 0 &&
+      typeof session.directory === 'string' &&
+      typeof session.title === 'string' &&
+      Number.isFinite(session.createdAt) &&
+      Number.isFinite(session.updatedAt),
+    )
+    // A cached "running" dot describes a process that may be gone after reload.
+    .map(({ subagentRunning: _staleRunning, ...session }) => session)
+  return sessions.length > 0 ? trimBootSessions(sessions) : undefined
+}
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const { currentDirectory } = useDirectory()
-  const [sessions, setSessions] = useState<UiSession[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  // SWR seed: on a warm reopen the previous server-confirmed list paints
+  // immediately (synchronous localStorage read); the fetch below still
+  // revalidates in the background and replaces it. `isLoading` starts
+  // false when seeded so the sidebar never swaps painted rows for a spinner.
+  const [sessions, setSessions] = useState<UiSession[]>(() => readCachedBootSessions(bootCacheScope()) ?? [])
+  const [isLoading, setIsLoading] = useState(sessions.length === 0)
   const [search, setSearch] = useState('')
   const requestIdRef = useRef(0)
-  const allSessionsRef = useRef<UiSession[]>([])
+  const allSessionsRef = useRef(sessions)
   const searchRef = useRef('')
   const retryTimerRef = useRef<number | null>(null)
   const fetchSessionsRef = useRef<(retryAttempt?: number) => Promise<void>>(() => Promise.resolve())
@@ -47,19 +77,33 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     fetchInFlightRef.current = true
     const requestId = ++requestIdRef.current
-    setIsLoading(true)
+    // Capture the scope this fetch is for: a server switch mid-flight bumps
+    // the request id and reseeds from the new scope, so a late response
+    // must not overwrite the new server's rows or cache.
+    const scope = bootCacheScope()
+    // 有已画出的行（种子或上次结果）时不切换 loading：后台重验证静默替换，
+    // 否则侧边栏会被 spinner 行替换、高度塌缩。无数据时才用 loading 门闸。
+    const hasPaintedRows = () => allSessionsRef.current.length > 0
+    if (!hasPaintedRows()) setIsLoading(true)
     try {
       const nativeSessions = await loadPiSessions()
-      const mapped = nativeSessions.map(piSessionInfoToUiSession).filter((session): session is UiSession => session !== null)
-      const onDisk = new Set(mapped.map(session => session.id))
-      const now = Date.now()
-      for (const [id, since] of pendingRef.current) {
-        if (onDisk.has(id) || now - since > PENDING_TTL_MS) pendingRef.current.delete(id)
-      }
-      const pending = allSessionsRef.current.filter(session => pendingRef.current.has(session.id))
-      const next = linkPiSessionForks([...pending, ...mapped])
       if (requestId !== requestIdRef.current) return
+      const mapped = nativeSessions.map(piSessionInfoToUiSession).filter((session): session is UiSession => session !== null)
+      const diskSnapshot = linkPiSessionForks(mapped)
+      let next = diskSnapshot
+      if (pendingRef.current.size) {
+        const onDisk = new Set(mapped.map(session => session.id))
+        const now = Date.now()
+        for (const [id, since] of pendingRef.current) {
+          if (onDisk.has(id) || now - since > PENDING_TTL_MS) pendingRef.current.delete(id)
+        }
+        const pending = allSessionsRef.current.filter(session => pendingRef.current.has(session.id))
+        if (pending.length) next = linkPiSessionForks([...pending, ...mapped])
+      }
       allSessionsRef.current = next
+      // 只有服务器确认的磁盘快照可以进启动缓存；本地挂起会话
+      //（pendingRef 里尚未落盘的行）要等下次磁盘快照再持久化。
+      writeBootCache(SESSION_BOOT_CACHE_KIND, trimBootSessions(diskSnapshot), scope)
       activeSessionStore.syncPiSummaries(next.map(session => ({
         id: session.id,
         title: session.title,
@@ -103,10 +147,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     fetchSessionsRef.current = fetchSessions
   }, [fetchSessions])
 
-  // 初始加载会话
+  // 仅首挂时让目标会话先发出预览；期间手动刷新或切服已发起的新请求优先。
   useEffect(() => {
-    void fetchSessions()
+    const requestId = requestIdRef.current
+    const cancel = afterStartupPreview(() => {
+      if (requestId === requestIdRef.current) void fetchSessions()
+    })
     return () => {
+      cancel()
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
     }
   }, [fetchSessions])
@@ -141,9 +189,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       retryTimerRef.current = null
     }
     pendingRef.current.clear()
-    allSessionsRef.current = []
-    setSessions([])
-    setIsLoading(true)
+    // 新服务器先画出它自己的种子行；旧服种子的标题/目录元数据从
+    // activeSessionStore 里摘掉，避免重验证到达前显示上一台的标题。
+    // 数据本身不跨服：新服种子只来自 bootCache 的新 scope。
+    for (const session of allSessionsRef.current) activeSessionStore.removeSession(session.id)
+    const seeded = readCachedBootSessions(bootCacheScope())
+    allSessionsRef.current = seeded ?? []
+    if (seeded) {
+      activeSessionStore.syncPiSummaries(seeded.map(session => ({
+        id: session.id,
+        title: session.title,
+        directory: session.directory,
+      })))
+    }
+    setSessions(seeded ? filterPiSessionList(seeded, searchRef.current) : [])
+    setIsLoading(seeded === undefined)
     // 推迟到同步监听器(bootstrap 中止在途请求等)执行完毕后再发起
     void Promise.resolve().then(() => fetchSessionsRef.current())
   }), [])
@@ -189,6 +249,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     paneLayoutStore.clearSession(id)
     pendingRef.current.delete(id)
     allSessionsRef.current = allSessionsRef.current.filter(item => item.id !== id)
+    writeBootCache(SESSION_BOOT_CACHE_KIND, trimBootSessions(linkPiSessionForks(allSessionsRef.current)), bootCacheScope())
     setSessions(filterPiSessionList(allSessionsRef.current, search))
     // 广播删除：其他列表消费者（useSessions 等独立实例）不共享本 context
     // 的状态，需要事件触发重拉，否则删除后它们的列表一直显示旧数据。

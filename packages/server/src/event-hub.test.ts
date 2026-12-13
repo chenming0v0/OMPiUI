@@ -62,6 +62,20 @@ test("EventHub resets only the selected stream", () => {
   assert.deepEqual(replay.events.map(event => (event.payload as { seq: number }).seq), [2])
 })
 
+test("EventHub returns no events without resync when cursor is already at the latest sequence", () => {
+  const hub = new EventHub()
+  const stream = { kind: "session" as const, id: "caught-up" }
+  hub.publish(stream, "pi.event", { seq: 1 })
+  hub.publish(stream, "pi.event", { seq: 2 })
+  const latest = hub.getCursor(stream)
+  const replay = hub.replaySince(stream, latest)
+  assert.equal(replay.resyncRequired, false)
+  assert.deepEqual(replay.events, [])
+  // 落后一帧仍正常重放尾段。
+  hub.publish(stream, "pi.event", { seq: 3 })
+  assert.deepEqual(hub.replaySince(stream, latest).events.map(event => (event.payload as { seq: number }).seq), [3])
+})
+
 test("private terminal live events and retained replay never expose foreign or legacy ownerless entries", () => {
   const hub = new EventHub()
   const stream = { kind: "workspace" as const, id: "shared-workspace" }

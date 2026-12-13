@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import type { JsonObject } from "@ompiui/protocol";
 import { BranchPageReader } from "./branch-pages.js";
 import { beforeEntryCursor, entriesPageFromEntries, projectEntryAttachments, sessionHeadFromParts } from "./pagination.js";
-import { entryContentChunk } from "./entry-content.js";
+import { entryContentChunk, entryContentReference } from "./entry-content.js";
 
 const limits = { limit: 100, maxBytes: 128 * 1024 };
 const identity = (entry: JsonObject) => entry;
@@ -117,5 +117,108 @@ describe("bounded cross-page tool ownership (#515)", () => {
     const rewritten = reader.read(head(changed), changed, { ...limits, syncCursor: fallback.syncCursor, beforeId: "older" }, identity);
     assert.equal(rewritten.deltaFrom, undefined);
     assert.equal(rewritten.continuationFrom, undefined);
+  });
+});
+
+describe("attachment projection sharing and canonical content encoding", () => {
+  it("reuses unchanged blocks and details while projecting a large image", () => {
+    const small = { type: "image", mimeType: "image/png", data: "a".repeat(100) };
+    const large = { type: "image", mimeType: "image/png", data: "b".repeat(80_000) };
+    const tail = { type: "text", text: "tail" };
+    const details = { keep: { nested: [1, 2, 3] }, image: large };
+    const entry: JsonObject = {
+      id: "img-entry", type: "message",
+      message: { role: "user", content: [small, large, tail], details },
+    };
+    const pageHead = sessionHeadFromParts({
+      sdkVersion: "test", revision: 1, header: { id: "s" }, leafId: "img-entry", entryCount: 1,
+    });
+    const projected = projectEntryAttachments(entry, pageHead);
+    const projectedMessage = projected.message as JsonObject;
+    const projectedContent = projectedMessage.content as JsonObject[];
+    assert.equal(projectedContent[0], small);
+    assert.equal(projectedContent[2], tail);
+    assert.notEqual(projectedContent[1], large);
+    assert.equal((projectedContent[1]!.attachment as JsonObject).blockIndex, 1);
+    const projectedDetails = projectedMessage.details as JsonObject;
+    assert.equal(projectedDetails.keep, details.keep);
+    assert.notEqual(projectedDetails.image, large);
+    assert.equal(((projectedDetails.image as JsonObject).attachment as JsonObject).source, "details");
+    // The source entry is never mutated by projection.
+    assert.equal(large.data.length, 80_000);
+    assert.equal(small.data.length, 100);
+  });
+
+  it("returns the source entry itself when no attachment needs projection", () => {
+    const entry: JsonObject = {
+      id: "plain", type: "message",
+      message: { role: "user", content: [{ type: "text", text: "hi" }], details: { a: [1, { b: 2 }] } },
+    };
+    const pageHead = sessionHeadFromParts({
+      sdkVersion: "test", revision: 1, header: { id: "s" }, leafId: "plain", entryCount: 1,
+    });
+    assert.equal(projectEntryAttachments(entry, pageHead), entry);
+  });
+
+  it("keeps canonical content bytes identical for reordered keys", () => {
+    const first: JsonObject = { id: "canon", z: 1, a: { y: [3, { b: 2, a: 1 }], x: "s" }, m: null };
+    const reordered: JsonObject = { m: null, a: { x: "s", y: [3, { a: 1, b: 2 }] }, id: "canon", z: 1 };
+    const firstRef = entryContentReference(first, first);
+    const secondRef = entryContentReference(reordered, reordered);
+    const firstRefContent = firstRef.contentRef as JsonObject;
+    const secondRefContent = secondRef.contentRef as JsonObject;
+    assert.equal(firstRefContent.etag, secondRefContent.etag);
+    assert.equal(firstRefContent.totalChars, secondRefContent.totalChars);
+    const firstChunk = entryContentChunk(first, first, 0);
+    const secondChunk = entryContentChunk(reordered, reordered, 0, String(firstRefContent.etag));
+    assert.equal(firstChunk.content, secondChunk.content);
+    assert.deepEqual(JSON.parse(String(firstChunk.content)), first);
+  });
+});
+
+describe("canonical content bytes match the legacy sorted replacer", () => {
+  function legacyText(projected: JsonObject): string {
+    return JSON.stringify(projected, (_key, value: unknown) => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+      const record = value as Record<string, unknown>;
+      return Object.fromEntries(Object.keys(record).sort().map(key => [key, record[key]]));
+    });
+  }
+
+  it("is byte-identical including integer-index keys in tool details", () => {
+    const entry: JsonObject = {
+      id: "canon-legacy", type: "message", parentId: null, timestamp: "2026-10-28",
+      message: { role: "toolResult", toolCallId: "call-1", content: [{ type: "text", text: "done" }],
+        details: { "10": "ten", "2": "two", "1": "one", zeta: 1, alpha: { "10": "a10", "2": "a2" } } },
+    };
+    const chunk = entryContentChunk(entry, entry, 0);
+    assert.equal(chunk.content, legacyText(entry));
+    assert.equal(chunk.etag, (entryContentReference(entry, entry).contentRef as JsonObject).etag);
+  });
+
+  it("keeps an out-of-page owner reference when the owner body itself exceeds the page", () => {
+    const owner: JsonObject = { id: "owner-ref", type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "c-ref", name: "bash", arguments: { command: "x".repeat(40_000) } }] } };
+    const result: JsonObject = { id: "result-ref", type: "message", parentId: "owner-ref", message: { role: "toolResult", toolCallId: "c-ref", content: [{ type: "text", text: "y".repeat(100_000) }] } };
+    const pageHead = head([owner, result]);
+    const page = entriesPageFromEntries(pageHead, [owner, result], { limit: 100, maxBytes: 128 * 1024 }, identity);
+    assert.deepEqual(page.items.map(item => item.id), ["result-ref"]);
+    assert.equal(page.toolResultOwners?.["result-ref"], "owner-ref");
+    assert.equal(page.toolOwners?.length, 1);
+    assert.equal(page.toolOwners?.[0]?.type, "ompiui.entry_ref");
+    assert.ok(Buffer.byteLength(JSON.stringify(page)) <= 128 * 1024);
+  });
+
+  it("keeps three-field tool metadata inside the exact byte budget on a tight page", () => {
+    const entries: JsonObject[] = [
+      { id: "owner-tight", type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "c-tight", name: "read", arguments: {} }] } },
+      { id: "result-tight", type: "message", parentId: "owner-tight", message: { role: "toolResult", toolCallId: "c-tight", content: [{ type: "text", text: "y".repeat(1500) }] } },
+      { id: "tail-tight", type: "message", parentId: "result-tight", message: { role: "assistant", content: [{ type: "text", text: "z".repeat(1500) }] } },
+    ];
+    const pageHead = head(entries);
+    const aliases = { "owner-tight": "live-owner" };
+    for (let maxBytes = 4096; maxBytes <= 16384; maxBytes += 512) {
+      const page = entriesPageFromEntries(pageHead, entries, { limit: 100, maxBytes, stableEntryIds: aliases }, identity);
+      assert.ok(Buffer.byteLength(JSON.stringify(page)) <= maxBytes, `page exceeds ${maxBytes}`);
+    }
   });
 });

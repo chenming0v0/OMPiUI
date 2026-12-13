@@ -99,11 +99,13 @@ export function useGitWorkspaceCatalog(directories: string[]) {
 
     try {
       const projectResults = await Promise.allSettled(
-        normalizedDirectories.map(async directory => ({
-          directory,
-          project: await getCurrentProject(directory),
-          git: await getHostGitWorktrees(directory).catch(() => null),
-        })),
+        normalizedDirectories.map(async directory => {
+          const project = await getCurrentProject(directory)
+          const git = project.gitRoot && project.path && mountedRef.current && version === versionRef.current
+            ? await getHostGitWorktrees(directory).catch(() => null)
+            : null
+          return { directory, project, git }
+        }),
       )
 
       if (!mountedRef.current || version !== versionRef.current) return

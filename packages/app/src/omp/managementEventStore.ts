@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { PackageProgress, ProviderAuthEvent } from '@ompiui/protocol'
 import { isJsonObject } from '@ompiui/protocol'
+import { piModelsStore } from './state/piModelsStore'
 
 export interface ProviderAuthFlowState {
   flowId: string
@@ -166,6 +167,7 @@ export function clearProviderAuthEvent(flowId: string, expectedEvent: ProviderAu
 }
 
 export function receiveProviderAuthUpdated(): void {
+  piModelsStore.invalidateModels()
   emit({ ...snapshot, providerRevision: snapshot.providerRevision + 1 })
 }
 

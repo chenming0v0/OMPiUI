@@ -122,6 +122,10 @@ export type EventSubscribeMessage = {
   cursors: EventCursorMap
   /** Private terminal principal proof, sent only in a subscribe frame, never a URL. */
   terminalSecret?: string
+  /** Opt in to per-connection lossless tool live-text deltas; absent/malformed = full frames. */
+  toolUpdateDelta?: 1
+  /** Opt in to per-connection lossless message_patch metadata/block elision; absent/malformed = full frames. Independent of toolUpdateDelta. */
+  messagePatchDelta?: 1
 }
 
 export type EventClientMessage = EventSubscribeMessage | BrowserDiagnosticMessage | { type: "ping"; protocolVersion: typeof PROTOCOL_VERSION }
@@ -135,6 +139,8 @@ export type EventServerMessage =
       subprotocol: typeof EVENT_WS_SUBPROTOCOL
     }
   | { channel: "event"; event: EventEnvelope }
+  | { channel: "tool_delta"; event: EventEnvelope; baseLength: number; baseSequence: number }
+  | { channel: "patch_delta"; event: EventEnvelope; baseSequence: number }
   | {
       channel: "control"
       type: "payload_omitted"

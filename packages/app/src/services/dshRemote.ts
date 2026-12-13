@@ -332,26 +332,56 @@ export class DshAppSession {
     const handshake = AbortSignal.any([signal, AbortSignal.timeout(40_000)])
     const lookupStarted = Date.now()
     recordDshDiagnostic('connect.device_lookup.start', { attemptId })
+    // 与设备详情查询重叠控制连接打开：详情仍是成员资格与主机身份的唯一依据，
+    // connect.request 在详情校验通过前不发送；任一路失败都终止另一路。
+    // 令牌已在有效期内时两路都无需先等令牌刷新，详情的 401/撤销重试原样保留在 this.request 内；
+    // 令牌将过期时仍先刷新，详情与开线必然共用同一令牌版本，不并行猜测凭据。
+    const cachedTokens = this.tokens.accessToken && this.tokens.accessTokenExpiresAt > Date.now() + TOKEN_SKEW
+      ? this.tokens : undefined
+    // 任一路失败都中止另一路：详情失败或校验不通过时 abortBoth 立即关掉控制线，
+    // 不必等它自己开完/超时；控制线被 signal 本身取消时 abortBoth 不触发额外动作。
+    const abortBoth = new AbortController()
+    const controlSignal = AbortSignal.any([signal, abortBoth.signal])
+    const lookup = this.request(`/api/v1/devices/${encodeURIComponent(hostId)}`, {}, handshake)
+      .then(value => {
+        recordDshDiagnostic('connect.device_lookup.success', { attemptId, durationMs: Date.now() - lookupStarted })
+        return dshRecord(value)
+      })
+      .catch(error => {
+        recordDshDiagnostic('connect.device_lookup.failure', {
+          attemptId, durationMs: Date.now() - lookupStarted,
+          status: error instanceof DshApiError ? error.status : undefined,
+          code: diagnosticCode(error),
+        })
+        throw error
+      })
+    const controlReady = cachedTokens
+      ? this.openControl(controlSignal, handshake, attemptId, cachedTokens)
+      : undefined
     let value: Record<string, unknown> | undefined
     try {
-      value = dshRecord(await this.request(`/api/v1/devices/${encodeURIComponent(hostId)}`, {}, handshake))
-      recordDshDiagnostic('connect.device_lookup.success', { attemptId, durationMs: Date.now() - lookupStarted })
+      value = await lookup
     } catch (error) {
-      recordDshDiagnostic('connect.device_lookup.failure', {
-        attemptId, durationMs: Date.now() - lookupStarted,
-        status: error instanceof DshApiError ? error.status : undefined,
-        code: diagnosticCode(error),
-      })
+      // 详情已失败：中止并行开着的控制连接，不等它自己超时。
+      abortBoth.abort()
+      await controlReady?.catch(() => undefined).then(result => result?.wire.close())
       rethrowHostLookup(error)
     }
     if (value?.role !== 'host' || value.deviceId !== hostId || typeof value.identityKey !== 'string'
       || decodeDshBase64(value.identityKey, 32).length !== 32 || typeof value.membershipId !== 'string' || !value.membershipId) {
+      abortBoth.abort()
+      await controlReady?.catch(() => undefined).then(result => result?.wire.close())
       throw new DshApiError('HOST_UNAUTHORIZED', 403, 'DS Harness Remote did not authorize the selected host')
     }
     const pinned = this.pinnedPeers.get(hostId)
-    if (pinned && pinned !== value.identityKey) throw new DshApiError('HOST_UNAUTHORIZED', 403, 'The DS Harness Remote host identity changed')
+    if (pinned && pinned !== value.identityKey) {
+      abortBoth.abort()
+      await controlReady?.catch(() => undefined).then(result => result?.wire.close())
+      throw new DshApiError('HOST_UNAUTHORIZED', 403, 'The DS Harness Remote host identity changed')
+    }
     this.pinnedPeers.set(hostId, value.identityKey)
-    const { wire, tokens, refreshed } = await this.openControl(signal, handshake, attemptId)
+    let wire: DshControlWire, tokens: DshDeviceTokens, refreshed: boolean
+    ;({ wire, tokens, refreshed } = controlReady ? await controlReady : await this.openControl(signal, handshake, attemptId))
     let channel: DshNoise | undefined
     let stage: 'handshake' | 'lease' = 'handshake'
     const closeWire = () => { channel?.destroy(); channel = undefined; wire.close() }
@@ -462,10 +492,12 @@ export class DshAppSession {
     }
   }
 
-  private async openControl(signal: AbortSignal, handshake: AbortSignal, attemptId: string) {
+  private async openControl(signal: AbortSignal, handshake: AbortSignal, attemptId: string, seededTokens?: DshDeviceTokens) {
     let rejected: string | undefined
+    let seeded = seededTokens
     for (;;) {
-      const tokens = await this.getTokens(handshake, rejected)
+      const tokens = seeded ?? await this.getTokens(handshake, rejected)
+      seeded = undefined
       handshake.throwIfAborted()
       const wire = new DshControlWire(signal, attemptId)
       const socketStarted = Date.now()

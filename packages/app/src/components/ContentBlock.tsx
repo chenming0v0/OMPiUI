@@ -7,20 +7,21 @@
  * - Loading 状态 -> Skeleton
  */
 
-import { memo, useState, useMemo, useEffect, useId, type ReactNode, type TransitionEvent } from 'react'
+import { memo, useState, useMemo, useEffect, useId, useRef, type ReactNode, type TransitionEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { diffLines } from 'diff'
-import { ChevronDownIcon, ChevronRightIcon, MaximizeIcon } from './Icons'
+import { ChevronDownIcon, ChevronRightIcon, MaximizeIcon, RetryIcon } from './Icons'
 import { CopyButton } from './ui'
-import { DiffViewer, useDiffViewerData, type ViewMode } from './DiffViewer'
-import { CodePreview } from './CodePreview'
+import type { ViewMode } from './DiffViewer'
+import { CodePreview } from './CodePreviewLazy'
 import { detectLanguage } from '../utils/languageUtils'
 import { ViewModeSwitch } from './FullscreenViewer'
 import { extractContentFromUnifiedDiff } from '../utils/diffUtils'
 import { useCompositorExpand } from '../hooks/useCompositorExpand'
 import { useDelayedRender } from '../hooks/useDelayedRender'
+import { useDeferredModule } from '../hooks/useDeferredModule'
 import { useResponsiveMaxHeight } from '../hooks/useResponsiveMaxHeight'
-import { useFullscreenLayer } from '../contexts'
+import { useFullscreen, useFullscreenLayer } from '../contexts'
 import { useUiDisclosureState } from '../utils/uiDisclosureState'
 
 // ============================================
@@ -72,9 +73,33 @@ export interface ContentBlockProps {
   loadingText?: string
 }
 
-// ============================================
-// Main Component
-// ============================================
+const loadDiff = () => import('./ContentBlockDiff')
+
+function DiffFallback({ diff, retry, maxHeight }: {
+  diff: NonNullable<ContentBlockProps['diff']>
+  retry?: () => void
+  maxHeight?: number
+}) {
+  const { t } = useTranslation('components')
+  return (
+    <div className="h-full overflow-auto p-3" style={{ maxHeight }}>
+      {retry && (
+        <button
+          type="button"
+          className="mb-2 inline-flex size-7 items-center justify-center rounded text-text-400 hover:bg-bg-200 hover:text-text-200"
+          title={t('errorBoundary.tryAgain')}
+          aria-label={t('errorBoundary.tryAgain')}
+          onClick={retry}
+        >
+          <RetryIcon size={14} />
+        </button>
+      )}
+      <pre className="font-mono text-[length:var(--fs-code)] leading-6 text-text-200">
+        {typeof diff === 'string' ? diff : `---\n${diff.before}\n+++\n${diff.after}`}
+      </pre>
+    </div>
+  )
+}
 
 export const ContentBlock = memo(function ContentBlock({
   label,
@@ -154,7 +179,16 @@ export const ContentBlock = memo(function ContentBlock({
     if (typeof diff === 'object') return diff
     return extractContentFromUnifiedDiff(diff)
   }, [diff])
-  const diffViewerData = useDiffViewerData(resolvedDiff?.before ?? '', resolvedDiff?.after ?? '', lang, false, isDiff)
+  const { activeId } = useFullscreen()
+  const fullscreenOpen = activeId === resolvedFullscreenId && Boolean(isDiff || content?.trim())
+  const showBody = (hasContent && !collapsed) || (isLoading && !hasContent)
+  const { contentRef, layoutOpen, keepMounted, panelClassName } = useCompositorExpand(showBody)
+  const shouldRenderContent = useDelayedRender(keepMounted) || (isDiff && fullscreenOpen)
+  const openDiff = useRef<(() => void) | null>(null)
+  const needsDiff = isDiff && shouldRenderContent
+  const { view: diffModule, failed, retry } = useDeferredModule(loadDiff, 'load content diff', needsDiff)
+  const retryDiff = failed ? retry : undefined
+  const DiffBody = needsDiff ? diffModule?.ContentBlockDiff : undefined
 
   const fullscreenTitleExtra = useMemo(
     () =>
@@ -178,23 +212,12 @@ export const ContentBlock = memo(function ContentBlock({
   }, [content, fullscreenDiffViewMode, isDiff, resolvedDiff])
 
   const fullscreenContent = useMemo(() => {
-    if (isDiff && resolvedDiff) {
-      return (
-        <DiffViewer
-          before={resolvedDiff.before}
-          after={resolvedDiff.after}
-          language={lang}
-          viewMode={fullscreenDiffViewMode}
-          data={diffViewerData}
-          stateKey={stateKey ? `${stateKey}:fullscreen-diff` : undefined}
-        />
-      )
-    }
+    if (diff) return <DiffFallback diff={diff} retry={retryDiff} />
     if (content?.trim()) {
       return <CodePreview code={content} language={lang} />
     }
     return null
-  }, [content, diffViewerData, fullscreenDiffViewMode, isDiff, lang, resolvedDiff, stateKey])
+  }, [content, diff, retryDiff, lang])
 
   const fullscreenLayer = useMemo(() => {
     if (!fullscreenContent) return null
@@ -216,12 +239,8 @@ export const ContentBlock = memo(function ContentBlock({
     resolvedDiff,
     resolvedFullscreenId,
   ])
-  const { isOpen: fullscreenOpen, open: openFullscreen } = useFullscreenLayer(fullscreenLayer)
-
-  // 是否展开内容区
-  const showBody = (hasContent && !collapsed) || (isLoading && !hasContent)
-  const { contentRef, layoutOpen, keepMounted, panelClassName } = useCompositorExpand(showBody)
-  const shouldRenderContent = useDelayedRender(keepMounted)
+  // 模块加载前或失败时全屏仍可看原文。加载后由内嵌 diff 接管同一层，共享高亮数据。
+  const { open: openFullscreen } = useFullscreenLayer(DiffBody ? null : fullscreenLayer)
 
   useEffect(() => {
     onFullscreenChange?.(fullscreenOpen)
@@ -330,7 +349,8 @@ export const ContentBlock = memo(function ContentBlock({
               className="p-0.5 text-text-400 hover:text-text-200 rounded transition-colors"
               onClick={e => {
                 e.stopPropagation()
-                openFullscreen()
+                const open = openDiff.current ?? openFullscreen
+                open()
               }}
               title={t('contentBlock.fullscreen')}
             >
@@ -364,16 +384,20 @@ export const ContentBlock = memo(function ContentBlock({
             <div ref={contentRef} className="relative group/content">
               {content && <CopyButton text={content} position="absolute" groupName="content" />}
 
-              {isDiff && resolvedDiff ? (
-                <DiffViewer
+              {DiffBody && resolvedDiff && fullscreenLayer ? (
+                <DiffBody
                   before={resolvedDiff.before}
                   after={resolvedDiff.after}
                   language={lang}
                   viewMode={diffViewMode}
                   maxHeight={maxHeight}
-                  data={diffViewerData}
-                  stateKey={stateKey ? `${stateKey}:diff` : undefined}
+                  fullscreenMode={fullscreenDiffViewMode}
+                  stateKey={stateKey}
+                  layer={fullscreenLayer}
+                  openRef={openDiff}
                 />
+              ) : diff ? (
+                <DiffFallback diff={diff} maxHeight={maxHeight} retry={retryDiff} />
               ) : content?.trim() ? (
                 <CodePreview
                   code={content}

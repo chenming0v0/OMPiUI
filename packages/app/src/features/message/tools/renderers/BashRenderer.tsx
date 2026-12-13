@@ -8,7 +8,7 @@
  * - exit code 内联在输出末尾
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { MaximizeIcon, MinimizeIcon } from '../../../../components/Icons'
 import { CopyButton } from '../../../../components/ui'
@@ -24,8 +24,34 @@ import { useSessionNavigation } from '../../../../contexts/SessionNavigationCont
 import { serverStore } from '../../../../store/serverStore'
 import { descriptorFromDetails, listToolInteractions } from '../../../../omp/toolInteraction'
 import { toolInteractionStore, useToolInteractionDescriptor } from '../../../../omp/toolInteractionStore'
-import { ToolInteractionTerminal } from './ToolInteractionTerminal'
 import { FullOutputControl } from './FullOutputControl'
+
+class LazyTerminalBoundary extends Component<
+  { children: ReactNode; fallback: (retry: () => void) => ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false }
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true }
+  }
+
+  componentDidCatch() {}
+
+  retry = () => {
+    this.setState({ failed: false })
+  }
+
+  render() {
+    return this.state.failed ? this.props.fallback(this.retry) : this.props.children
+  }
+}
+
+function loadToolInteractionTerminal() {
+  return import('./ToolInteractionTerminal').then(module => ({ default: module.ToolInteractionTerminal }))
+}
+
+const ToolInteractionTerminal = lazy(loadToolInteractionTerminal)
 
 // ============================================
 // Main
@@ -69,13 +95,31 @@ export function BashRenderer(props: ToolRendererProps) {
   // A result is static by default, even when its preserved descriptor describes a former PTY.
   // A terminal already attached while running may drain its exit replay without being remounted.
   const [attachedIdentity, setAttachedIdentity] = useState<string | null>(null)
+  const [Terminal, setTerminal] = useState(() => ToolInteractionTerminal)
   const identity = descriptor ? `${serverId}:${descriptor.executionId}` : null
   const showTerminal = !!descriptor && (!completed || replay || attachedIdentity === identity)
   // Record the attach identity during render so the terminal survives without
   // an effect-driven extra render.
   if (showTerminal && identity && attachedIdentity !== identity) setAttachedIdentity(identity)
   if (showTerminal && descriptor) return <>
-    <ToolInteractionTerminal descriptor={descriptor} serverId={serverId} readOnly={completed} onFullscreenChange={onFullscreenChange} />
+    <LazyTerminalBoundary
+      fallback={retry => (
+        <>
+          {completed ? null : <StaticBashRenderer {...props} onFullscreenChange={undefined} />}
+          <button
+            type="button"
+            onClick={() => { setTerminal(lazy(loadToolInteractionTerminal)); retry() }}
+            className="mt-1 text-[length:var(--fs-xs)] text-text-500 hover:text-text-100"
+          >
+            {t('components:errorBoundary.tryAgain')}
+          </button>
+        </>
+      )}
+    >
+      <Suspense fallback={completed ? null : <StaticBashRenderer {...props} onFullscreenChange={undefined} />}>
+        <Terminal descriptor={descriptor} serverId={serverId} readOnly={completed} onFullscreenChange={onFullscreenChange} />
+      </Suspense>
+    </LazyTerminalBoundary>
     {completed && <StaticBashRenderer {...props} onFullscreenChange={undefined} />}
   </>
   return <>

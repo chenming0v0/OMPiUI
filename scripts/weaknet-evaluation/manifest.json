@@ -1,0 +1,21 @@
+{
+  "version": 7,
+  "baseline": "426ef7c192f88c2b2090b780b864366b1349391f",
+  "dataset": "Two redacted native histories. The encrypted fixture is kept outside Git. The index pins the decoded corpus SHA-256 and active branch counts.",
+  "repeats": 5,
+  "profiles": [
+    { "name": "good-20m-30ms", "downloadKbps": 20000, "uploadKbps": 5000, "rttMs": 30, "latencyRegressionMax": 1.05 },
+    { "name": "weak-512k-200ms", "downloadKbps": 512, "uploadKbps": 128, "rttMs": 200, "latencyRegressionMax": 1.15 },
+    { "name": "unthrottled", "downloadKbps": 0, "uploadKbps": 0, "rttMs": 0, "latencyRegressionMax": 1.15 }
+  ],
+  "transports": ["direct", "relay"],
+  "page": { "limit": 100, "maxBytes": 131072 },
+  "encodings": ["gzip", "br+gzip"],
+  "ui": { "locales": ["zh-CN", "en-US"], "caches": ["cold", "warm"] },
+  "replay": { "intervalMs": 55, "toolChunkChars": 768, "assistantChunkChars": 32, "replayEvents": 7 },
+  "goal": { "byteRegressionMax": 1.1, "timeToleranceMs": 10, "uiToleranceMs": 25, "liveToleranceMs": 5 },
+  "byteScope": "TCP application bytes forwarded per leg, including HTTP/WS/relay framing. No TCP/IP, WireGuard, TLS or retransmissions. UI reports CDP encoded response sizes through first usable session separately.",
+  "networkModel": "One serialized byte schedule per direction shared across TCP connections. Only the visitor link is shaped. UI uses Chromium CDP with the same nominal rates and latency. Loopback, no loss or jitter, no real Tailscale or mobile device.",
+  "resourceScope": "Process CPU includes the proxy, decoder and server. RSS is an end snapshot. Child worker and browser CPU are excluded.",
+  "scenarioScope": "First page, remainder of active history and repeat open are separate. Attachment references are checked, external image bodies excluded. Stream payloads are selected from recorded results by UTF-8 size. Chunking and timing are derived, never summed with history."
+}

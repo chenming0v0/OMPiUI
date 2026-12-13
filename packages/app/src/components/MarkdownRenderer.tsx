@@ -1267,6 +1267,8 @@ function preserveMarkdownControlState(fromElement: HTMLElement, toElement: HTMLE
 
 // ─── DOM Island Block ───────────────────────────────────────────
 
+const NO_IMAGE_TARGETS: readonly HTMLElement[] = []
+
 const MarkdownDomBlock = memo(function MarkdownDomBlock({
   src,
   isReasoning,
@@ -1279,7 +1281,7 @@ const MarkdownDomBlock = memo(function MarkdownDomBlock({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const appliedHtmlRef = useRef<string | null>(null)
   const appliedSrcRef = useRef<string | null>(null)
-  const [imageTargets, setImageTargets] = useState<HTMLElement[]>([])
+  const [imageTargets, setImageTargets] = useState(NO_IMAGE_TARGETS)
   // 流式直接渲染最新 src，不叠 useDeferredValue：
   // 双重延迟会让 React 18 concurrent 每帧跑两轮协调（紧急+deferred），流式帧时长翻倍。
   const renderSrc = src
@@ -1330,8 +1332,8 @@ const MarkdownDomBlock = memo(function MarkdownDomBlock({
     appliedHtmlRef.current = html
     appliedSrcRef.current = renderSrc
     applyMarkdownHtml(root, html)
-    const targets = Array.from(root.querySelectorAll<HTMLElement>('[data-markdown-image]'))
-    setImageTargets(targets)
+    const targets = root.querySelectorAll<HTMLElement>('[data-markdown-image]')
+    setImageTargets(targets.length ? Array.from(targets) : NO_IMAGE_TARGETS)
   }, [renderSrc, isReasoning, isLive])
 
   const handleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {

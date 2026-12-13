@@ -47,11 +47,23 @@ export function cachePiBranch(sessionId: string, page: PiBranchPage): void {
   writeTimer = setTimeout(() => { writeTimer = undefined; void flushPiBranchCache() }, WRITE_DELAY_MS)
 }
 
-export async function flushPiBranchCache(): Promise<void> {
-  if (writeTimer !== undefined) clearTimeout(writeTimer)
-  writeTimer = undefined
-  const pages = [...pending]
-  pending.clear()
+export async function flushPiBranchCache(sessionId?: string): Promise<void> {
+  let pages: [string, PiBranchPage][]
+  if (sessionId === undefined) {
+    pages = [...pending]
+    pending.clear()
+  } else {
+    // Only drain this pane's queued snapshot; other panes keep their write deadline.
+    const key = branchCacheKey(sessionId)
+    const page = pending.get(key)
+    if (!page) return
+    pages = [[key, page]]
+    pending.delete(key)
+  }
+  if (!pending.size && writeTimer !== undefined) {
+    clearTimeout(writeTimer)
+    writeTimer = undefined
+  }
   if (!pages.length) return
   try {
     const db = await openDatabase()

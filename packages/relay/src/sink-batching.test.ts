@@ -1,8 +1,45 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { BodySink } from "./sink.ts";
 import { decodeFrameMessage } from "./protocol.ts";
+
+test("idle writes flush next turn while sustained writes keep batching and finish drains immediately", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const order: string[] = [];
+  const socket = {
+    readyState: WebSocket.OPEN,
+    bufferedAmount: 0,
+    send(data: Buffer) { order.push(decodeFrameMessage(data)!.payload.toString()); },
+  };
+  const sink = new BodySink(socket as unknown as WebSocket);
+  try {
+    sink.write(1, Buffer.from("a"), null);
+    sink.write(1, Buffer.from("b"), null);
+    await nextTurn();
+    assert.deepEqual(order, ["ab"]);
+
+    sink.write(1, Buffer.from("c"), null);
+    await nextTurn();
+    assert.deepEqual(order, ["ab"]);
+    sink.write(1, Buffer.from("d"), null);
+    t.mock.timers.tick(2);
+    assert.deepEqual(order, ["ab", "cd"]);
+
+    t.mock.timers.tick(10);
+    sink.write(1, Buffer.from("e"), null);
+    await nextTurn();
+    assert.deepEqual(order, ["ab", "cd", "e"]);
+
+    t.mock.timers.tick(10);
+    sink.write(1, Buffer.from("tail"), null);
+    sink.finish(1, () => order.push("end"));
+    assert.deepEqual(order, ["ab", "cd", "e", "tail", "end"]);
+    await nextTurn();
+    assert.deepEqual(order, ["ab", "cd", "e", "tail", "end"]);
+  } finally { sink.dispose(); }
+});
 
 test("concurrent sinks share admission before sending and drain large chunks in order", async () => {
   const frames: Buffer[] = [];
@@ -36,7 +73,7 @@ test("concurrent sinks share admission before sending and drain large chunks in 
 });
 
 test("rate-limited batches pause the source and send the end marker only after the body", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "setImmediate"] });
   const frames: Buffer[] = [];
   const order: string[] = [];
   const socket = {
@@ -63,9 +100,8 @@ test("rate-limited batches pause the source and send the end marker only after t
     sink.finish(1, () => order.push("end"));
     assert.ok(pauses > 0);
     assert.deepEqual(order, []);
-    // 先消耗小包的合并定时器，再观察配额返回的重试间隔。
-    t.mock.timers.tick(2);
-    assert.deepEqual(attempts.at(-1), [6 + 18, 1]);
+    // finish 已安排重试，首批的即时回调不能提前消耗配额。
+    assert.deepEqual(attempts, [[6 + 18, 1]]);
     const beforeRetry = attempts.length;
     available = true;
     t.mock.timers.tick(59);

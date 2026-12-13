@@ -1,0 +1,164 @@
+name: Network evaluation
+
+on:
+  push:
+    branches: [perf/weaknet-swarm]
+  workflow_dispatch:
+    inputs:
+      evaluation_sha:
+        description: 'Optional frozen evaluation commit (defaults to the selected revision)'
+        type: string
+      fixture_run:
+        description: 'Optional run ID for weaknet-sessions. Otherwise use WEAKNET_CORPUS_URL from the weaknet environment.'
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: weaknet-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  integrity:
+    name: Verify wire and static encoding invariants
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - run: |
+          node --import tsx scripts/weaknet-evaluation/verify-static.mjs
+          node --import tsx scripts/weaknet-evaluation/verify-codec.mjs
+      - name: Explain skipped private measurements
+        if: github.event_name == 'push' && vars.WEAKNET_FIXTURE_RUN == '' && vars.WEAKNET_RUN_ON_PUSH != 'true'
+        run: echo 'Private network benchmarks skipped. No timings or speedup claims for this revision.' >> "$GITHUB_STEP_SUMMARY"
+
+  plan:
+    if: github.event_name == 'workflow_dispatch' || vars.WEAKNET_FIXTURE_RUN != '' || vars.WEAKNET_RUN_ON_PUSH == 'true'
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      evaluation: ${{ steps.plan.outputs.evaluation }}
+      baseline: ${{ steps.plan.outputs.baseline }}
+      fixture: ${{ steps.plan.outputs.fixture }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        name: Freeze evaluator and enumerate every declared network and history
+        env:
+          EVALUATION: ${{ inputs.evaluation_sha || vars.WEAKNET_EVALUATION_SHA || github.sha }}
+          FIXTURE: ${{ inputs.fixture_run || vars.WEAKNET_FIXTURE_RUN }}
+        run: |
+          set -euo pipefail
+          [[ "$EVALUATION" =~ ^[0-9a-f]{40}$ ]]
+          [[ -z "$FIXTURE" || "$FIXTURE" =~ ^[0-9]+$ ]]
+          git show "$EVALUATION:scripts/weaknet-evaluation/manifest.json" > "$RUNNER_TEMP/manifest.json"
+          git show "$EVALUATION:scripts/weaknet-evaluation/corpus.json" > "$RUNNER_TEMP/corpus.json"
+          cd "$RUNNER_TEMP"
+          matrix=$(jq -cn --slurpfile m manifest.json --slurpfile c corpus.json \
+            '{profile: [$m[0].profiles[].name], session: [$c[0].cases[].id], transport: $m[0].transports}')
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "baseline=$(jq -r .baseline manifest.json)" >> "$GITHUB_OUTPUT"
+          echo "evaluation=$EVALUATION" >> "$GITHUB_OUTPUT"
+          echo "fixture=$FIXTURE" >> "$GITHUB_OUTPUT"
+
+  measure:
+    needs: [plan, integrity]
+    environment: weaknet
+    name: ${{ matrix.profile }} / ${{ matrix.session }} / ${{ matrix.transport }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      WEAKNET_PROFILE: ${{ matrix.profile }}
+      WEAKNET_CASE: ${{ matrix.session }}
+      WEAKNET_TRANSPORT: ${{ matrix.transport }}
+      WEAKNET_EVALUATION_SHA: ${{ needs.plan.outputs.evaluation }}
+      BASELINE: ${{ needs.plan.outputs.baseline }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Isolate the two products and shared evaluation code
+        run: |
+          set -euo pipefail
+          [[ "$BASELINE" =~ ^[0-9a-f]{40}$ ]]
+          mkdir -p "$RUNNER_TEMP/evaluator" "$RUNNER_TEMP/reports"
+          git archive "$WEAKNET_EVALUATION_SHA" scripts/weaknet-evaluation | tar -x -C "$RUNNER_TEMP/evaluator" --strip-components=2
+          (cd "$RUNNER_TEMP/evaluator" && sha256sum *.mjs *.json) > "$RUNNER_TEMP/evaluator.sha256"
+          git worktree add --detach "$RUNNER_TEMP/baseline" "$BASELINE"
+          echo "WEAKNET_BASELINE_ROOT=$RUNNER_TEMP/baseline" >> "$GITHUB_ENV"
+          echo "WEAKNET_REPORT_DIR=$RUNNER_TEMP/reports" >> "$GITHUB_ENV"
+          echo "WEAKNET_CORPUS=$RUNNER_TEMP/private-corpus.json" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup-workspace
+      - uses: ./.github/actions/setup-omp-test
+        with:
+          version: 19.1.1
+      - name: Prepare baseline in its own dependency tree
+        run: |
+          cd "$WEAKNET_BASELINE_ROOT"
+          rm -f patches/@lydell+node-pty-win32-x64+*.patch
+          npm ci
+          for package in protocol omp-worker tui relay server admin; do npm run build -w "@ompiui/$package"; done
+      - name: Build both browser clients and install Chromium
+        if: matrix.transport == 'direct'
+        run: |
+          npm run build -w @ompiui/app
+          (cd "$WEAKNET_BASELINE_ROOT" && npm run build -w @ompiui/app)
+          npm install --prefix "$RUNNER_TEMP/weaknet-browser" --no-save --package-lock=false playwright@1.56.1
+          "$RUNNER_TEMP/weaknet-browser/node_modules/.bin/playwright" install --with-deps --only-shell chromium
+          echo "OMPIUI_PLAYWRIGHT_MODULE_DIR=$RUNNER_TEMP/weaknet-browser" >> "$GITHUB_ENV"
+      - name: Verify frozen evaluator
+        run: (cd "$RUNNER_TEMP/evaluator" && sha256sum -c "$RUNNER_TEMP/evaluator.sha256")
+      - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.fixture != ''
+        with:
+          name: weaknet-sessions
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.plan.outputs.fixture }}
+          path: ${{ runner.temp }}/encrypted-input
+      - name: Read encrypted export from the configured private HTTPS location
+        if: needs.plan.outputs.fixture == ''
+        env:
+          CORPUS_URL: ${{ secrets.WEAKNET_CORPUS_URL }}
+        run: |
+          if [[ -z "$CORPUS_URL" ]]; then
+            echo '::error::Missing WEAKNET_CORPUS_URL or fixture_run. No real-session measurements were made.'
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/encrypted-input"
+          curl --proto '=https' --fail --silent --show-error --max-time 120 --output "$RUNNER_TEMP/encrypted-input/weaknet-sessions.enc" -- "$CORPUS_URL"
+      - name: Authenticate the frozen export
+        env:
+          WEAKNET_CORPUS_KEY: ${{ secrets.WEAKNET_CORPUS_KEY }}
+        run: node "$RUNNER_TEMP/evaluator/unpack.mjs" "$RUNNER_TEMP/encrypted-input/weaknet-sessions.enc"
+      - name: Alternate baseline and candidate on this runner
+        run: node "$RUNNER_TEMP/evaluator/paired.mjs"
+      - name: Compare complete pairs and enforce latency and traffic budgets
+        run: node "$RUNNER_TEMP/evaluator/compare.mjs"
+      - name: Remove private input and recheck evaluator integrity
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/private-corpus.json"
+          rm -rf "$RUNNER_TEMP/encrypted-input" "$RUNNER_TEMP"/ompiui-network-*
+          (cd "$RUNNER_TEMP/evaluator" && sha256sum -c "$RUNNER_TEMP/evaluator.sha256")
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: network-${{ matrix.profile }}-${{ matrix.session }}-${{ matrix.transport }}
+          path: |
+            ${{ runner.temp }}/reports/baseline.json
+            ${{ runner.temp }}/reports/candidate.json
+            ${{ runner.temp }}/reports/report.json
+            ${{ runner.temp }}/evaluator.sha256
+          if-no-files-found: error
+          retention-days: 14

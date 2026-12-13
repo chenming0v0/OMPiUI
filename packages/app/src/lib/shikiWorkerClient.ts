@@ -1,11 +1,6 @@
 import type { BundledTheme } from 'shiki/themes'
 import type { WorkerRequest, WorkerResponse, WorkerToken } from '../workers/shikiWorker'
 import type { HighlightTokens } from './highlightTypes'
-import {
-  DEFAULT_CODE_BLOCK_THEME_DARK,
-  DEFAULT_CODE_BLOCK_THEME_LIGHT,
-  normalizeCodeBlockTheme,
-} from './codeBlockThemes'
 
 type PendingRequest = {
   resolve: (response: WorkerResponse) => void
@@ -20,6 +15,7 @@ let nextId = 1
 
 const pendingRequests = new Map<number, PendingRequest>()
 const latestRequestByKey = new Map<string, number>()
+const plainLanguages = new Set(['text', 'txt', 'plain', 'plaintext'])
 
 function getWorker(): Worker {
   if (worker) return worker
@@ -71,25 +67,15 @@ function getWorker(): Worker {
   return worker
 }
 
-export function ensureShikiWorkerReady(): Promise<void> {
+export function ensureShikiWorkerReady(theme?: BundledTheme): Promise<void> {
   if (workerReady) return workerReady
 
   workerReady = new Promise((resolve, reject) => {
     workerReadyPromiseResolve = resolve
     workerReadyPromiseReject = reject
   })
-  // 预加载用户当前选择的主题；其他主题在第一次 highlight 时 lazy load。
-  // 用 localStorage 直接读避免循环依赖（themeStore 也会反向引用此模块树）。
-  const light = normalizeCodeBlockTheme(
-    typeof localStorage !== 'undefined' && localStorage.getItem('ompiui-code-block-theme-light') || DEFAULT_CODE_BLOCK_THEME_LIGHT,
-    DEFAULT_CODE_BLOCK_THEME_LIGHT,
-  )
-  const dark = normalizeCodeBlockTheme(
-    typeof localStorage !== 'undefined' && localStorage.getItem('ompiui-code-block-theme-dark') || DEFAULT_CODE_BLOCK_THEME_DARK,
-    DEFAULT_CODE_BLOCK_THEME_DARK,
-  )
-  const themes = Array.from(new Set<BundledTheme>([light, dark]))
-  getWorker().postMessage({ type: 'init', themes } satisfies WorkerRequest)
+  // 仅预载首次请求的主题；切换模式或预览其他主题时，Worker 会按需加载。
+  getWorker().postMessage({ type: 'init', themes: theme ? [theme] : [] } satisfies WorkerRequest)
   return workerReady
 }
 
@@ -130,12 +116,20 @@ async function workerHighlight(params: {
   mode: 'tokens' | 'html'
   complete?: boolean
 }): Promise<Extract<WorkerResponse, { type: 'highlight' }>> {
-  await ensureShikiWorkerReady()
-
+  // 在等待 Worker 前记录顺序，避免初始化期间的新纯文本请求被旧请求覆盖。
   const id = nextId++
-  const w = getWorker()
   latestRequestByKey.set(params.key, id)
+  if (params.mode === 'tokens' && plainLanguages.has(params.language.toLowerCase())) {
+    // 与 Worker 的纯文本分支共用后续分行逻辑；HTML 仍由 Worker 转义。
+    return {
+      type: 'highlight', id, key: params.key, code: params.text, reset: true,
+      stable: [[params.text, '']], unstable: [],
+    }
+  }
 
+  await ensureShikiWorkerReady(params.theme)
+  if (id !== latestRequestByKey.get(params.key)) throw new Error('superseded')
+  const w = getWorker()
   return new Promise<Extract<WorkerResponse, { type: 'highlight' }>>((resolve, reject) => {
     pendingRequests.set(id, {
       resolve: resolve as (response: WorkerResponse) => void,
@@ -173,8 +167,6 @@ export async function highlightHtmlInWorker(params: {
 }
 
 export function disposeShikiWorkerKey(key: string) {
-  if (!worker) return
-
-  worker.postMessage({ type: 'dispose', key } satisfies WorkerRequest)
   latestRequestByKey.delete(key)
+  worker?.postMessage({ type: 'dispose', key } satisfies WorkerRequest)
 }

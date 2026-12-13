@@ -1,9 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { createPortal } from 'react-dom'
-import { ContextDetailsDialog } from './ContextDetailsDialog'
+import { Button } from '../../../components/ui/Button'
+import { Dialog } from '../../../components/ui/Dialog'
+import { useDeferredModule } from '../../../hooks/useDeferredModule'
 import {
   CogIcon,
+  RetryIcon,
   SunIcon,
   MoonIcon,
   SystemIcon,
@@ -13,6 +16,8 @@ import {
 import { CircularProgress } from '../../../components/CircularProgress'
 import { formatTokens, formatCost, useTheme, useSessionStats } from '../../../hooks'
 import { useFocusedSessionHasEntries } from '../../../omp/hooks/index.js'
+
+const loadContextDetails = () => import('./ContextDetailsDialog')
 
 // 状态指示器 - 圆环 + 右下角状态点
 function StatusIndicator({
@@ -85,6 +90,7 @@ export function SidebarFooter({
   const [isOpen, setIsOpen] = useState(false)
   const [menuPos, setMenuPos] = useState({ top: 0, left: 0, width: 260, fromBottom: false })
   const [contextDialogOpen, setContextDialogOpen] = useState(false)
+  const details = useDeferredModule(loadContextDetails, 'load context details', contextDialogOpen)
   const [isVisible, setIsVisible] = useState(false)
   const prevShowLabelsRef = useRef(showLabels)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -369,11 +375,19 @@ export function SidebarFooter({
       </div>
 
       {floatingMenu}
-      <ContextDetailsDialog
-        isOpen={contextDialogOpen}
-        onClose={() => setContextDialogOpen(false)}
-        contextLimit={stats.contextLimit}
-      />
+      {details.view ? (
+        <details.view.ContextDetailsDialog
+          isOpen={contextDialogOpen}
+          onClose={() => setContextDialogOpen(false)}
+          contextLimit={stats.contextLimit}
+        />
+      ) : contextDialogOpen ? (
+        <Dialog isOpen onClose={() => setContextDialogOpen(false)} title={t('contextDetails.context')} width={900} showCloseButtonOnMobile>
+          {details.failed ? (
+            <Button type="button" variant="secondary" onClick={details.retry}><RetryIcon size={14} />{t('common:retry')}</Button>
+          ) : <span role="status">{t('common:loading')}</span>}
+        </Dialog>
+      ) : null}
     </div>
   )
 }

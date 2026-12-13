@@ -15,7 +15,7 @@ export const PI_SOCKET_CLOSING = 2
 export const PI_SOCKET_CLOSED = 3
 
 /** 桥连接 open 看门狗：超时仍未收到 open 事件则主动失败让调用方重连 */
-const WS_BRIDGE_OPEN_TIMEOUT_MS = 8_000
+const WS_BRIDGE_OPEN_TIMEOUT_MS = 12_000
 
 export interface PiSocketMessage {
   data: unknown
@@ -49,6 +49,7 @@ class TauriBridgeSocket implements PiSocket {
   onerror: (() => void) | null = null
   readyState = 0
 
+  private readonly encoder = new TextEncoder()
   private id: number | null = null
   private closedByUs = false
   private pendingSends: Array<{ data: string; bytes: number }> = []
@@ -170,7 +171,7 @@ class TauriBridgeSocket implements PiSocket {
 
   send(data: string): void {
     if (this.readyState !== PI_SOCKET_OPEN) return
-    const bytes = new TextEncoder().encode(data).byteLength
+    const bytes = this.encoder.encode(data).byteLength
     if (bytes > 128 * 1024 || this.queuedBytes + bytes > 8 * 1024 * 1024 || this.pendingSends.length >= 1024) {
       this.onerror?.()
       this.close(1013, 'WebSocket bridge queue limit exceeded')

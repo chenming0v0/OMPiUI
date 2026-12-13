@@ -2,7 +2,9 @@ import type { ServerResponse } from "node:http";
 import { brotliCompress, constants, gzip } from "node:zlib";
 
 export type HttpContentEncoding = "br" | "gzip";
-const BROTLI_QUALITY = 5;
+// JSON Brotli 质量 4：CI 实测质量 6 在不限速下使 history 耗时回归（189→232ms、39→59ms），
+// 字节收益在噪声级；质量 4 保留绝大部分压缩率，正常网络不再付 CPU 回归。
+const BROTLI_QUALITY = 4;
 
 function encodingQuality(header: string | undefined, encoding: HttpContentEncoding): number {
   let explicit: number | undefined;
@@ -28,8 +30,8 @@ export function selectHttpEncoding(header: string | undefined): HttpContentEncod
   return undefined;
 }
 
-export function compressHttpJson(data: string, encoding: HttpContentEncoding): Promise<Buffer> {
-  const input = Buffer.from(data);
+export function compressHttpJson(data: string | Buffer, encoding: HttpContentEncoding, quality = BROTLI_QUALITY): Promise<Buffer> {
+  const input = Buffer.isBuffer(data) ? data : Buffer.from(data);
   return new Promise((resolve, reject) => {
     const callback = (error: Error | null, compressed: Buffer) => {
       if (error) reject(error);
@@ -37,7 +39,7 @@ export function compressHttpJson(data: string, encoding: HttpContentEncoding): P
     };
     if (encoding === "br") {
       brotliCompress(input, {
-        params: { [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY },
+        params: { [constants.BROTLI_PARAM_QUALITY]: quality },
       }, callback);
     } else {
       gzip(input, callback);
@@ -82,6 +84,11 @@ export function reserveHttpOutput(res: ServerResponse, bytes: number): { hold():
       };
     },
   };
+}
+
+/** Buffer 载荷的 UTF-8 字节数即其长度；字符串载荷才需要编码测量。 */
+export function httpPayloadBytes(payload: string | Buffer): number {
+  return typeof payload === "string" ? Buffer.byteLength(payload) : payload.length;
 }
 
 export function writeHttpOutput(res: ServerResponse, payload: string | Buffer): void {

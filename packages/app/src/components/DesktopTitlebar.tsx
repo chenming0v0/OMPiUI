@@ -14,13 +14,14 @@ import {
   SquareIcon,
   CopyIcon,
   CloseIcon,
+  RetryIcon,
+  SpinnerIcon,
 } from './Icons'
 import { useTranslation } from 'react-i18next'
 import { useTheme } from '../hooks/useTheme'
+import { useDeferredModule } from '../hooks/useDeferredModule'
 import { getDesktopPlatform, isTauri, usesCustomDesktopTitlebar } from '../utils/tauri'
 import { useUpdateStore, hasUpdateAvailable } from '../store/updateStore'
-import { getCurrentWindow } from '@tauri-apps/api/window'
-import { DesktopServiceStatus } from './DesktopServiceStatus'
 import { serverStore } from '../store/serverStore'
 
 /* 标题栏图标按钮通用样式 — Windows 和 macOS 视觉节奏不同，按钮尺寸分开控制 */
@@ -30,6 +31,29 @@ const TB_BTN_MAC =
   'inline-flex h-7 w-7 items-center justify-center rounded-md text-text-300 transition-colors hover:bg-bg-200/70 hover:text-text-100'
 const TB_BTN_MAC_UPDATE =
   'inline-flex h-7 w-7 items-center justify-center rounded-md text-accent-main-100 transition-colors hover:bg-accent-main-100/10'
+
+const loadDesktopServiceStatus = () => import('./DesktopServiceStatus')
+
+// 只在桌面标题栏挂载时加载本地服务和运行时面板。加载失败仅重试这一处。
+function DesktopServiceStatus() {
+  const { t } = useTranslation('components')
+  const { view, failed, retry } = useDeferredModule(loadDesktopServiceStatus, 'load desktop service status')
+
+  if (view) return <view.DesktopServiceStatus />
+  if (!failed) {
+    return (
+      <span role="status" aria-label={t('common:loading')} className="mx-2 inline-flex h-7 w-7 items-center justify-center text-text-300">
+        <SpinnerIcon size={12} className="animate-spin" />
+      </span>
+    )
+  }
+  const retryLabel = `${t('desktopService.title')} · ${t('errorBoundary.tryAgain')}`
+  return (
+    <button type="button" className={`mx-2 ${TB_BTN_MAC}`} title={retryLabel} aria-label={retryLabel} onClick={retry}>
+      <RetryIcon size={14} />
+    </button>
+  )
+}
 
 /**
  * Windows 窗口控制按钮（最小化 / 最大化还原 / 关闭）。
@@ -45,30 +69,35 @@ const WindowsControls = memo(function WindowsControls() {
   useEffect(() => {
     let cancelled = false
     let unlistenResize: (() => void) | undefined
+    let win: Awaited<ReturnType<typeof import('@tauri-apps/api/window').getCurrentWindow>> | undefined
 
-    const win = getCurrentWindow()
-    win
-      .isMaximized()
-      .then(m => {
-        if (!cancelled) setMaximized(m)
-      })
-      .catch(() => {
-        // best effort
-      })
+    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
+      if (cancelled) return
+      win = getCurrentWindow()
+      const current = win
+      void current
+        .isMaximized()
+        .then(m => {
+          if (!cancelled) setMaximized(m)
+        })
+        .catch(() => {
+          // best effort
+        })
 
-    win
-      .onResized(() => {
-        void win
-          .isMaximized()
-          .then(m => {
-            if (!cancelled) setMaximized(m)
-          })
-          .catch(() => {})
-      })
-      .then(fn => {
-        unlistenResize = fn
-      })
-      .catch(() => {})
+      void current
+        .onResized(() => {
+          void current
+            .isMaximized()
+            .then(m => {
+              if (!cancelled) setMaximized(m)
+            })
+            .catch(() => {})
+        })
+        .then(fn => {
+          unlistenResize = fn
+        })
+        .catch(() => {})
+    }).catch(() => {})
 
     return () => {
       cancelled = true
@@ -77,16 +106,16 @@ const WindowsControls = memo(function WindowsControls() {
   }, [])
 
   const handleMinimize = useCallback(() => {
-    getCurrentWindow().minimize()
+    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().minimize()).catch(() => {})
   }, [])
 
   const handleToggleMaximize = useCallback(() => {
-    getCurrentWindow().toggleMaximize()
+    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().toggleMaximize()).catch(() => {})
   }, [])
 
   const handleClose = useCallback(() => {
     // 走 close-requested 流程：Rust 端拦截并 emit 事件，前端确认框处理后再真正关闭
-    getCurrentWindow().close()
+    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().close()).catch(() => {})
   }, [])
 
   return (

@@ -238,7 +238,7 @@ async fn connect_native_websocket(
     config.max_frame_size = Some(MAX_INBOUND_MESSAGE_BYTES);
     let (socket, _) = tokio::time::timeout(
         WS_CONNECT_TIMEOUT,
-        connect_async_with_config(request, Some(config), false),
+        connect_async_with_config(request, Some(config), true),
     )
     .await
     .map_err(|_| {

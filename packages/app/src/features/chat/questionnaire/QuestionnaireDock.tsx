@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, QuestionIcon } from '../../../components/Icons'
-import { CodePreview } from '../../../components/CodePreview'
+import { CodePreview } from '../../../components/CodePreviewLazy'
 import './questionnaire.css'
 
 export interface QuestionnaireDockControls {

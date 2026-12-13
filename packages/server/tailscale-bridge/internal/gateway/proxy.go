@@ -17,6 +17,9 @@ func Proxy(target *url.URL, dial DialFunc, preserveHost bool, forwardingToken ..
 	transport := &http.Transport{
 		DialContext:         dial,
 		ForceAttemptHTTP2:   false,
+		MaxIdleConns:        32,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     90 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second,
 		// 覆盖服务端 packages 命令的 60 秒预算，并保留响应传输余量。
 		ResponseHeaderTimeout: 90 * time.Second,

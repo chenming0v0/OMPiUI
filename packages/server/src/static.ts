@@ -1,8 +1,10 @@
 import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createGzip } from "node:zlib";
 import { pipeline } from "node:stream";
+import { selectHttpEncoding, compressHttpJson, type HttpContentEncoding } from "./http-output.js";
 
 /**
  * Static hosting for the web client — lets a browser (desktop or phone) hit
@@ -16,6 +18,7 @@ const MIME_TYPES: Record<string, string> = {
   ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".wasm": "application/wasm",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -32,6 +35,42 @@ const MIME_TYPES: Record<string, string> = {
 
 function contentType(path: string): string {
   return MIME_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream";
+}
+
+// Bounded compressed-result cache: at most 8 MiB of compressed buffers
+// and at most 64 entries, keyed by path+size+mtime+encoding so a changed
+// file never serves stale bytes. Insertion-order eviction; entries larger
+// than the byte cap are served but never stored. Compression itself is
+// async (single-flight per key, at most 4 flights in total) so a cold
+// cache never blocks the event loop or spawns unbounded concurrent
+// reads/compressions on first-open chunk bursts; excess requests use the
+// streaming finish path. Files above the cacheable size stream.
+const COMPRESSED_CACHE_MAX_BYTES = 8 * 1024 * 1024;
+const COMPRESSED_CACHE_MAX_ENTRIES = 64;
+const COMPRESSED_CACHE_MAX_FILE_BYTES = 8 * 1024 * 1024;
+const compressedCache = new Map<string, Buffer>();
+let compressedCacheBytes = 0;
+const compressedFlights = new Map<string, Promise<Buffer | undefined>>();
+const COMPRESSED_MAX_FLIGHTS = 4;
+
+function cachePutCompressed(key: string, value: Buffer): void {
+  if (value.length > COMPRESSED_CACHE_MAX_BYTES) return;
+  const previous = compressedCache.get(key);
+  if (previous) {
+    compressedCacheBytes -= previous.length;
+    compressedCache.delete(key);
+  }
+  while (
+    compressedCache.size >= COMPRESSED_CACHE_MAX_ENTRIES ||
+    compressedCacheBytes + value.length > COMPRESSED_CACHE_MAX_BYTES
+  ) {
+    const oldest = compressedCache.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    compressedCacheBytes -= compressedCache.get(oldest)!.length;
+    compressedCache.delete(oldest);
+  }
+  compressedCache.set(key, value);
+  compressedCacheBytes += value.length;
 }
 
 /** Resolve a URL path inside root; returns undefined for traversal attempts. */
@@ -81,18 +120,30 @@ export function createStaticServer(root: string): StaticServer | undefined {
     cache: boolean,
   ): boolean => {
     const stat = statSync(path);
-    const compress =
+    const compressible =
       !req.headers.range &&
-      /\.(html|[cm]?js|css|json|svg|map|webmanifest)$/.test(path) &&
-      stat.size >= 1024 &&
-      String(req.headers["accept-encoding"] ?? "")
-        .split(",")
-        .some(
-          (value) =>
-            /^gzip(?:\s*;|$)/.test(value.trim()) &&
-            !/q=0(?:\.0*)?(?:\s|$)/.test(value),
-        );
-    const etag = `W/"${stat.size.toString(16)}-${stat.mtimeMs.toString(16)}${compress ? "-gzip" : ""}"`;
+      /\.(html|[cm]?js|css|json|svg|map|webmanifest|wasm)$/.test(path) &&
+      stat.size >= 1024;
+    const encoding: HttpContentEncoding | undefined = compressible
+      ? selectHttpEncoding(req.headers["accept-encoding"])
+      : undefined;
+    const oversized = stat.size > COMPRESSED_CACHE_MAX_FILE_BYTES;
+    const cacheKey = encoding && !oversized
+      ? `${path}|${stat.size}|${stat.mtimeMs}|${encoding}`
+      : undefined;
+    const hit = cacheKey ? compressedCache.get(cacheKey) : undefined;
+    let flight = cacheKey ? compressedFlights.get(cacheKey) : undefined;
+    const overflow = !hit && !flight && compressedFlights.size >= COMPRESSED_MAX_FLIGHTS;
+    // 超出整文件预算时只允许流式 gzip 或原文；不能用首选 br 标记降级响应。
+    const acceptsGzip = encoding === "gzip" || (encoding === "br" &&
+      selectHttpEncoding((req.headers["accept-encoding"] ?? "") + ", br;q=0") === "gzip");
+    const streaming = oversized || overflow;
+    const selected = streaming ? (acceptsGzip ? "gzip" : undefined) : encoding;
+    const coldHead = headOnly && !hit && !streaming && !!encoding;
+    const etagFor = (variant: HttpContentEncoding | "gzip-stream" | undefined): string =>
+      `W/"${stat.size.toString(16)}-${stat.mtimeMs.toString(16)}${variant === "gzip-stream" ? "-gzip-gzip" : variant ? `-${variant}` : ""}"`;
+    const etag = etagFor(oversized && selected === "gzip" ? "gzip-stream" : selected);
+    const identity = etagFor(undefined);
     const headers: Record<string, string | number> = {
       "content-type": contentType(path),
       "cache-control": cache
@@ -103,19 +154,24 @@ export function createStaticServer(root: string): StaticServer | undefined {
       vary: "Accept-Encoding",
       "accept-ranges": "bytes",
     };
-    if (
-      String(req.headers["if-none-match"] ?? "")
-        .split(",")
-        .map((value) => value.trim())
-        .some((value) => value === "*" || value === etag) ||
-      (!req.headers["if-none-match"] &&
-        req.headers["if-modified-since"] &&
-        stat.mtimeMs < Date.parse(req.headers["if-modified-since"]) + 1000)
-    ) {
+    // 在读盘前复验当前变体，也接受旧的单后缀 gzip 标签和曾因并发限制降级的变体。
+    const ifNoneMatch = req.headers["if-none-match"]?.split(",").map(value => value.trim());
+    const matched = ifNoneMatch && [
+      etag,
+      encoding === "br" && !oversized ? etagFor("br") : undefined,
+      acceptsGzip ? etagFor("gzip") : undefined,
+      identity,
+    ].find(tag => tag && ifNoneMatch.includes(tag));
+    const ims = req.headers["if-modified-since"];
+    if (matched || ifNoneMatch?.includes("*") || (!ifNoneMatch && ims && stat.mtimeMs < Date.parse(ims) + 1000)) {
+      headers.etag = matched ?? etag;
+      if (headers.etag !== identity && (matched || !coldHead))
+        headers["content-encoding"] = headers.etag === etagFor("br") ? "br" : "gzip";
       res.writeHead(304, headers);
       res.end();
       return true;
     }
+    if (res.destroyed || res.headersSent) return true;
     let start = 0;
     let end = stat.size - 1;
     let status = 200;
@@ -207,22 +263,62 @@ export function createStaticServer(root: string): StaticServer | undefined {
       status = 206;
       headers["content-range"] = `bytes ${start}-${end}/${stat.size}`;
     }
-    if (compress) headers["content-encoding"] = "gzip";
-    else headers["content-length"] = Math.max(0, end - start + 1);
-    res.writeHead(status, headers);
-    if (headOnly) {
-      res.end();
+    const finish = (compressed?: Buffer): void => {
+      if (res.destroyed || res.headersSent) return;
+      // 冷 HEAD 使用 GET 的弱标签，不为确定编码和长度启动压缩。
+      // 压缩失败或无收益的 GET 则按实际发送的原文设置验证标签。
+      const servedEncoding = compressed || streaming ? selected : undefined;
+      if (servedEncoding) headers["content-encoding"] = servedEncoding;
+      else if (!coldHead) {
+        headers.etag = identity;
+        headers["content-length"] = Math.max(0, end - start + 1);
+      }
+      if (compressed) headers["content-length"] = compressed.length;
+      res.writeHead(status, headers);
+      if (headOnly || compressed) {
+        res.end(headOnly ? undefined : compressed);
+        return;
+      }
+      const source = createReadStream(path, stat.size ? { start, end } : undefined);
+      const failed = (error: NodeJS.ErrnoException | null) => {
+        if (error) res.destroy(error);
+      };
+      if (servedEncoding === "gzip") pipeline(source, createGzip(), res, failed);
+      else pipeline(source, res, failed);
+    };
+    if (!encoding || !cacheKey || streaming || coldHead) {
+      finish();
       return true;
     }
-    const source = createReadStream(
-      path,
-      stat.size ? { start, end } : undefined,
-    );
-    const failed = (error: NodeJS.ErrnoException | null) => {
-      if (error) res.destroy(error);
-    };
-    if (compress) pipeline(source, createGzip(), res, failed);
-    else pipeline(source, res, failed);
+    if (hit) {
+      // FIFO 命中刷新序：热点条目不因插入序淘汰而被误逐（键/字节预算不变）。
+      compressedCache.delete(cacheKey);
+      compressedCache.set(cacheKey, hit);
+      finish(hit);
+      return true;
+    }
+    if (!flight) {
+      flight = (async (): Promise<Buffer | undefined> => {
+        try {
+          const raw = await readFile(path);
+          const result = await compressHttpJson(raw, encoding, 4);
+          if (result.length < stat.size) {
+            cachePutCompressed(cacheKey, result);
+            return result;
+          }
+        } catch {
+          return undefined;
+        }
+        return undefined;
+      })();
+      compressedFlights.set(cacheKey, flight);
+      void flight.finally(() => {
+        if (compressedFlights.get(cacheKey) === flight) compressedFlights.delete(cacheKey);
+      });
+    }
+    void flight
+      .then(finish, () => finish())
+      .catch((error: unknown) => res.destroy(error instanceof Error ? error : undefined));
     return true;
   };
 
@@ -230,19 +326,27 @@ export function createStaticServer(root: string): StaticServer | undefined {
     serve(req, res, urlPath) {
       const headOnly = req.method === "HEAD";
       const resolved = resolveStaticPath(root, urlPath);
-      if (resolved && existsSync(resolved) && statSync(resolved).isFile()) {
-        let physicalPath: string;
+      if (resolved) {
+        let isFile = false;
         try {
-          physicalPath = realpathSync.native(resolved);
+          isFile = statSync(resolved).isFile();
         } catch {
-          return false;
+          isFile = false;
         }
-        if (!isInsideRoot(physicalPath)) return false;
-        const fingerprinted =
-          /[.-][0-9a-zA-Z_-]{8,}\.(js|css|woff2?|png|jpg|svg|webp)$/.test(
-            physicalPath,
-          );
-        return sendFile(req, res, physicalPath, headOnly, fingerprinted);
+        if (isFile) {
+          let physicalPath: string;
+          try {
+            physicalPath = realpathSync.native(resolved);
+          } catch {
+            return false;
+          }
+          if (!isInsideRoot(physicalPath)) return false;
+          const fingerprinted =
+            /[.-][0-9a-zA-Z_-]{8,}\.(js|css|woff2?|png|jpg|svg|webp|mjs|jpeg|gif|ico)$/.test(
+              physicalPath,
+            ) || /[\\/]assets[\\/][^\\/]+-[0-9a-zA-Z_-]{8}\.wasm$/.test(physicalPath);
+          return sendFile(req, res, physicalPath, headOnly, fingerprinted);
+        }
       }
       // SPA fallback：客户端路由的路径都回 index.html
       if (!extname(urlPath)) {

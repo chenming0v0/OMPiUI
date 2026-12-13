@@ -184,6 +184,9 @@ export class EventHub {
     const oldest = state.history[0]?.cursor.sequence ?? state.sequence + 1;
     if (cursor.sequence < oldest - 1)
       return { events: [], resyncRequired: true, reason: "history_expired" };
+    // 直发已前移游标到最新序号时本次无事件可重放，避免对整段历史做空 filter。
+    if (cursor.sequence === state.sequence)
+      return { events: [], resyncRequired: false };
     return {
       events: state.history.filter(
         (event) => event.cursor.sequence > cursor.sequence && visibleEvent(event, owner),

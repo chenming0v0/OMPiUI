@@ -6,7 +6,7 @@ import { CopyButton } from '../../components/ui'
 import { getAttachmentIcon } from './utils'
 import { saveData } from '../../utils/downloadUtils'
 import type { Attachment } from './types'
-import { CodePreview } from '../../components/CodePreview'
+import { CodePreview } from '../../components/CodePreviewLazy'
 import { detectLanguage } from '../../utils/languageUtils'
 import { useFullscreen } from '../../contexts'
 import type { FullscreenLayer } from '../../contexts'
@@ -443,6 +443,7 @@ function ZoomableImage({ url, alt }: { url: string; alt: string }) {
           <img
             src={url}
             alt={alt}
+            decoding="async"
             onLoad={() => setImgLoaded(true)}
             onError={() => setImgError(true)}
             draggable={false}

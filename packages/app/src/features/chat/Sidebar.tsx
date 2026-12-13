@@ -1,9 +1,15 @@
 import { useState, useCallback, useEffect, useRef, memo } from 'react'
+import { useTranslation } from 'react-i18next'
 import { SidePanel } from './sidebar/SidePanel'
-import { ProjectDialog } from './ProjectDialog'
+import { RetryIcon } from '../../components/Icons'
+import { Button } from '../../components/ui/Button'
+import { Dialog } from '../../components/ui/Dialog'
+import { useDeferredModule } from '../../hooks/useDeferredModule'
 import { useDirectory } from '../../hooks'
 import type { UiSession } from '../../types/session'
 import { useChatViewport } from './chatViewport'
+
+const loadProjectDialog = () => import('./ProjectDialog')
 
 function clampSidebarWidth(width: number, minWidth: number, maxWidth: number) {
   return Math.min(Math.max(width, minWidth), maxWidth)
@@ -43,6 +49,7 @@ export const Sidebar = memo(function Sidebar({
   onProjectDialogClose,
   mobileInline = false,
 }: SidebarProps) {
+  const { t } = useTranslation(['chat', 'common'])
   const [isProjectDialogOpen, setIsProjectDialogOpen] = useState(false)
   const [projectDialogKey, setProjectDialogKey] = useState(0)
   const { addDirectory, currentDirectory } = useDirectory()
@@ -52,6 +59,7 @@ export const Sidebar = memo(function Sidebar({
   const isOverlay = interaction.sidebarBehavior === 'overlay'
   const touchCapable = interaction.touchCapable
   const isProjectDialogVisible = isProjectDialogOpen || !!projectDialogOpen
+  const picker = useDeferredModule(loadProjectDialog, 'load project dialog', isProjectDialogVisible)
 
   const [isResizing, setIsResizing] = useState(false)
   const sidebarRef = useRef<HTMLDivElement>(null)
@@ -277,6 +285,22 @@ export const Sidebar = memo(function Sidebar({
     setSwipeX(0)
   }, [onClose])
 
+  const projectDialog = picker.view ? (
+    <picker.view.ProjectDialog
+      key={`${isOverlay ? 'mobile' : 'desktop'}-${projectDialogKey}-${Number(isProjectDialogVisible)}`}
+      isOpen={isProjectDialogVisible}
+      onClose={closeProjectDialog}
+      onSelect={handleAddProject}
+      initialPath={projectDialogInitialPath}
+    />
+  ) : isProjectDialogVisible ? (
+    <Dialog isOpen onClose={closeProjectDialog} title={t('sidebar.addProject')} width={560} showCloseButtonOnMobile allowTouchBackdropClose>
+      {picker.failed ? (
+        <Button type="button" variant="secondary" onClick={picker.retry}><RetryIcon size={14} />{t('common:retry')}</Button>
+      ) : <span role="status">{t('common:loading')}</span>}
+    </Dialog>
+  ) : null
+
   if (isOverlay) {
     if (mobileInline) {
       return (
@@ -296,13 +320,7 @@ export const Sidebar = memo(function Sidebar({
             />
           </div>
 
-          <ProjectDialog
-            key={`mobile-${projectDialogKey}-${Number(isProjectDialogVisible)}`}
-            isOpen={isProjectDialogVisible}
-            onClose={closeProjectDialog}
-            onSelect={handleAddProject}
-            initialPath={projectDialogInitialPath}
-          />
+          {projectDialog}
         </>
       )
     }
@@ -351,13 +369,7 @@ export const Sidebar = memo(function Sidebar({
           />
         </div>
 
-        <ProjectDialog
-          key={`mobile-${projectDialogKey}-${Number(isProjectDialogVisible)}`}
-          isOpen={isProjectDialogVisible}
-          onClose={closeProjectDialog}
-          onSelect={handleAddProject}
-          initialPath={projectDialogInitialPath}
-        />
+        {projectDialog}
       </>
     )
   }
@@ -405,13 +417,7 @@ export const Sidebar = memo(function Sidebar({
         )}
       </div>
 
-      <ProjectDialog
-        key={`desktop-${projectDialogKey}-${Number(isProjectDialogVisible)}`}
-        isOpen={isProjectDialogVisible}
-        onClose={closeProjectDialog}
-        onSelect={handleAddProject}
-        initialPath={projectDialogInitialPath}
-      />
+      {projectDialog}
     </>
   )
 })

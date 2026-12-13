@@ -25,7 +25,8 @@ import { composerDraftKey, updateComposerDraft } from '../../features/chat/input
 import { imageInputToAttachment } from '../../features/pi-chat/attachmentToImage'
 import { notificationStore } from '../../store/notificationStore'
 import { commandFeedbackStore } from '../commandFeedbackStore'
-import { loadCachedPiBranch, removeCachedPiBranch } from '../branchCache'
+import { flushPiBranchCache, loadCachedPiBranch, removeCachedPiBranch } from '../branchCache'
+import { beginStartupPreview, canReadBranchCache } from '../startupPreview'
 import { liveToolOutputStore } from '../liveToolOutput'
 import i18n from '../../i18n'
 
@@ -51,8 +52,9 @@ export async function loadPiSessionTools(sessionId: string, signal?: AbortSignal
  */
 export async function loadPiSessions(signal?: AbortSignal): Promise<SessionInfo[]> {
   const serverGeneration = serverStore.getActiveServerGeneration()
+  const revision = sessionListRevision
   const sessions = await sharedSessionList('all', () => transport.listAllPiSessions(signal), signal)
-  if (serverStore.getActiveServerGeneration() !== serverGeneration) return sessions
+  if (serverStore.getActiveServerGeneration() !== serverGeneration || sessionListRevision !== revision) return sessions
   piSessionInfoStore.replaceAll(sessions)
   return sessions
 }
@@ -62,8 +64,9 @@ export async function loadPiSessions(signal?: AbortSignal): Promise<SessionInfo[
  */
 export async function loadPiSessionsForCwd(cwd: string, signal?: AbortSignal): Promise<SessionInfo[]> {
   const serverGeneration = serverStore.getActiveServerGeneration()
+  const revision = sessionListRevision
   const sessions = await sharedSessionList(cwd, () => transport.listPiSessions({ cwd }, signal), signal)
-  if (serverStore.getActiveServerGeneration() !== serverGeneration) return sessions
+  if (serverStore.getActiveServerGeneration() !== serverGeneration || sessionListRevision !== revision) return sessions
   piSessionInfoStore.replaceForCwd(cwd, sessions)
   return sessions
 }
@@ -83,14 +86,28 @@ function loadSessionRegistryCached(sessionId: string, signal?: AbortSignal): Pro
   const key = `${generation}:${sessionId}`
   const cached = registryCache.get(key)
   if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.value)
-  if (signal) return loadSessionRegistryOnce(sessionId, signal)
   const existing = registryFlights.get(key)
-  if (existing) return existing
+  if (existing) {
+    // 带信号的调用也合流到在途请求；共享请求不绑任何调用者 signal，各自等待由 raceWithSignal 门控。
+    return signal ? raceWithSignal(existing, signal) : existing
+  }
   const flight = loadSessionRegistryOnce(sessionId).finally(() => {
     if (registryFlights.get(key) === flight) registryFlights.delete(key)
   })
   registryFlights.set(key, flight)
-  return flight
+  return signal ? raceWithSignal(flight, signal) : flight
+}
+
+function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException('The operation was aborted', 'AbortError'))
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new DOMException('The operation was aborted', 'AbortError'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      value => { signal.removeEventListener('abort', onAbort); resolve(value) },
+      error => { signal.removeEventListener('abort', onAbort); reject(error) },
+    )
+  })
 }
 
 async function loadSessionRegistryOnce(sessionId: string, signal?: AbortSignal): Promise<RegistrySnapshot | undefined> {
@@ -126,9 +143,24 @@ function sharedSessionList(
  */
 export async function deletePiSession(cwd: string, sessionFile: string, signal?: AbortSignal): Promise<void> {
   const generation = serverStore.getActiveServerGeneration()
-  const cachedSessionId = piSessionInfoStore.getAll().find(session => session.path === sessionFile)?.id
+  const normalizedFile = sessionFile.replace(/\\/g, '/')
+  const windowsPath = /^[a-z]:\//i.test(normalizedFile) || normalizedFile.startsWith('//')
+  const samePath = (path: string) => {
+    const candidate = path.replace(/\\/g, '/')
+    return windowsPath ? candidate.toLowerCase() === normalizedFile.toLowerCase() : candidate === normalizedFile
+  }
+  const cachedSessionId = piSessionInfoStore.getAll().find(session => samePath(session.path))?.id
+    ?? piSessionInfoStore.getForCwd(cwd).find(session => samePath(session.path))?.id
   await transport.deletePiSession(cwd, sessionFile, signal)
-  if (cachedSessionId && serverStore.getActiveServerGeneration() === generation) await removeCachedPiBranch(cachedSessionId)
+  if (serverStore.getActiveServerGeneration() !== generation) return
+  // 删除成功后先作废在途列表合流，再清信息/分支/持久缓存，避免删前列表回写复活已删会话。
+  invalidatePiSessionList()
+  if (cachedSessionId) {
+    piSessionInfoStore.remove(cachedSessionId)
+    piBranchStore.clear(cachedSessionId)
+    piSessionStateStore.clear(cachedSessionId)
+    await removeCachedPiBranch(cachedSessionId)
+  }
 }
 
 /**
@@ -251,6 +283,7 @@ const BRANCH_PAGE_LIMIT = 100
 const BRANCH_PAGE_MAX_BYTES = 128 * 1024
 const BRANCH_LARGE_ENTRY_MAX_BYTES = 4 * 1024 * 1024
 const sessionRefreshFlights = new Map<string, { promise: Promise<void>; dirty: boolean; includeLive: boolean }>()
+const branchOnlyFlights = new Map<string, { promise: Promise<void>; dirty: boolean; includeLive: boolean }>()
 
 /** 普通历史使用小页；单条正文超限时扩大预算，不把原生记录截断或跳过。 */
 async function readHistoryPage<T>(
@@ -270,8 +303,11 @@ async function readHistoryPage<T>(
     } catch (error) {
       signal?.throwIfAborted()
       if (serverStore.getActiveServerGeneration() !== generation) throw new DOMException('Server changed', 'AbortError')
+      // entry.get 分片与页请求共用 FILE_TOO_LARGE 码：只对页预算来源放大，
+      // 其余来源（分片超限等）原样抛出，避免整页在 4MiB 上限重发。
+      const source = error && typeof error === 'object' && 'source' in error ? (error as { source?: unknown }).source : undefined
       if (!error || typeof error !== 'object' || !('code' in error) ||
-        error.code !== 'FILE_TOO_LARGE' || maxBytes >= BRANCH_LARGE_ENTRY_MAX_BYTES) throw error
+        error.code !== 'FILE_TOO_LARGE' || source === 'entry' || maxBytes >= BRANCH_LARGE_ENTRY_MAX_BYTES) throw error
       maxBytes = Math.min(maxBytes * 2, BRANCH_LARGE_ENTRY_MAX_BYTES)
     }
   }
@@ -280,16 +316,22 @@ async function readHistoryPage<T>(
 export async function loadPiSessionData(sessionId: string, signal?: AbortSignal): Promise<void> {
   const generation = serverStore.getActiveServerGeneration()
   const flightKey = `${generation}:${sessionId}`
+  if (signal) {
+    // 带信号预览 beginRequest 后旧无信号航班写入必被丢弃：切回不得再合流到它。
+    // 旧航班 finally 按身份删除，摘除记录不会误删后续新航班。
+    sessionRefreshFlights.delete(flightKey)
+    return loadPiSessionDataOnce(sessionId, signal)
+  }
   const existing = sessionRefreshFlights.get(flightKey)
   if (existing) {
-    existing.dirty = true
+    // 同类预览合流只等在途轮，不置 dirty 强制追读；事件驱动的追读由其自身入口发起。
     return existing.promise
   }
   const entry = { promise: Promise.resolve(), dirty: false, includeLive: false }
   const flight = (async () => {
     do {
       entry.dirty = false
-      await loadPiSessionDataOnce(sessionId, signal)
+      await loadPiSessionDataOnce(sessionId, undefined)
     } while (entry.dirty && serverStore.getActiveServerGeneration() === generation)
   })().finally(() => {
     if (sessionRefreshFlights.get(flightKey) === entry) sessionRefreshFlights.delete(flightKey)
@@ -314,19 +356,20 @@ async function loadPiSessionDataOnce(sessionId: string, signal?: AbortSignal): P
   const serverGeneration = serverStore.getActiveServerGeneration()
   const requestVersion = piSessionStateStore.beginRequest(sessionId)
   let branchVersion = piBranchStore.beginRequest(sessionId)
+  let releaseStartup: (() => void) | undefined
   try {
-    if (!piBranchStore.getData(sessionId) && typeof indexedDB !== 'undefined') {
+    if (!piBranchStore.getData(sessionId) && canReadBranchCache()) {
+      if (!signal) releaseStartup = beginStartupPreview(sessionId, serverGeneration)
       const cached = await loadCachedPiBranch(sessionId)
       signal?.throwIfAborted()
       if (serverStore.getActiveServerGeneration() !== serverGeneration) return
       if (cached && piBranchStore.isRequestCurrent(sessionId, branchVersion)) {
-        // Hydrate before the network returns, without changing runtime state.
         piBranchStore.setDataIfCurrent(sessionId, cached, branchVersion)
         branchVersion = piBranchStore.beginRequest(sessionId)
       }
     }
     const current = piBranchStore.getData(sessionId)
-    const preview = await retryUnavailable(
+    const previewRequest = retryUnavailable(
       () =>
         readHistoryPage(maxBytes => transport.previewPiSession(
           sessionId,
@@ -340,18 +383,39 @@ async function loadPiSessionDataOnce(sessionId: string, signal?: AbortSignal): P
       signal,
       true,
     )
+    // 首次预览已交给传输层，列表和模型现在即可发起，不等网络响应。
+    releaseStartup?.()
+    releaseStartup = undefined
+    let preview = await previewRequest
     if (serverStore.getActiveServerGeneration() !== serverGeneration) return
+    // delta 失配时用无游标全页重 preview，避免 branchMerge 静默保留旧页。
+    if (preview.branch.deltaFrom && preview.branch.deltaFrom !== current?.syncCursor) {
+      preview = await retryUnavailable(
+        () =>
+          readHistoryPage(maxBytes =>
+            transport.previewPiSession(sessionId, { limit: BRANCH_PAGE_LIMIT, maxBytes }, signal), undefined, signal),
+        signal,
+        true,
+      )
+      if (serverStore.getActiveServerGeneration() !== serverGeneration) return
+    }
+    signal?.throwIfAborted()
     const stateCurrent = piSessionStateStore.isRequestCurrent(sessionId, requestVersion)
     const { liveToolOutput, ...state } = preview.state ?? {}
     piSessionStateStore.setStateIfCurrent(sessionId, state, requestVersion)
+    const firstPage = !current && preview.branch.items.length > 0 && piBranchStore.isRequestCurrent(sessionId, branchVersion)
     piBranchStore.setDataIfCurrent(
       sessionId,
       mergeLatestBranchPage(piBranchStore.getData(sessionId), preview.branch),
       branchVersion,
     )
     reconcilePiSessionSnapshot(sessionId, stateCurrent ? liveToolOutput : undefined)
+    // A quick reload can close the page before the delayed IndexedDB write starts.
+    if (firstPage && serverStore.getActiveServerGeneration() === serverGeneration) void flushPiBranchCache(sessionId)
   } catch (error) {
     if (serverStore.getActiveServerGeneration() !== serverGeneration) return
+    // 调用者自身 abort 只结束其等待，不写 store 错误，防止末窗断开污染另一个首屏读。
+    if (signal?.aborted) throw error
     if (isMissingPiSession(error) && piBranchStore.isRequestCurrent(sessionId, branchVersion)) {
       markPiSessionUnavailable(sessionId, error)
     } else {
@@ -360,6 +424,8 @@ async function loadPiSessionDataOnce(sessionId: string, signal?: AbortSignal): P
       if (piBranchStore.isRequestCurrent(sessionId, branchVersion)) piBranchStore.setError(sessionId, error as Error)
     }
     throw error
+  } finally {
+    releaseStartup?.()
   }
 }
 
@@ -572,15 +638,17 @@ export async function loadMorePiBranchEntries(sessionId: string, signal?: AbortS
  * Refresh branch with the latest page, merging local pagination history.
  * Used by the event stream when head revision changes.
  */
-const branchRefreshFlights = sessionRefreshFlights
+// 预览（state+branch）与纯分支刷新分表：同类并发才合流，跨类不互相吞字段/includeLive。
+const branchRefreshFlights = branchOnlyFlights
 
-export async function returnToLatestPiBranch(sessionId: string): Promise<void> {
+export async function returnToLatestPiBranch(sessionId: string, signal?: AbortSignal): Promise<void> {
   const generation = serverStore.getActiveServerGeneration()
   const version = piBranchStore.beginRequest(sessionId)
   const latest = await readHistoryPage(maxBytes => transport.getPiBranchPage(sessionId, {
     limit: BRANCH_PAGE_LIMIT,
     maxBytes,
-  }))
+  }, signal), undefined, signal)
+  signal?.throwIfAborted()
   if (serverStore.getActiveServerGeneration() !== generation) return
   const current = piBranchStore.getData(sessionId)
   const merged = mergeLatestBranchPage(current ? { ...current, items: [], client: { ...current.client, historyWindowed: false } } : null, latest)
@@ -600,7 +668,7 @@ export function refreshPiBranch(
     }
   })()
   const generation = serverStore.getActiveServerGeneration()
-  const key = `${serverStore.getActiveServerGeneration()}:${sessionId}`
+  const key = `${generation}:${sessionId}`
   const existing = branchRefreshFlights.get(key)
   if (existing) {
     existing.dirty = true
@@ -963,9 +1031,11 @@ export async function setPiThinkingLevel(sessionId: string, level: string, signa
  * Rename a Pi session.
  */
 export async function renamePiSession(sessionId: string, name: string, signal?: AbortSignal): Promise<void> {
+  const generation = serverStore.getActiveServerGeneration()
   // 序列化命令，等它真正执行完——否则调用方紧接着刷新列表读到的还是旧名字
   const submitted = await transport.setPiSessionName(sessionId, name, signal)
   await transport.waitHostCommand(submitted.id, signal)
+  if (serverStore.getActiveServerGeneration() === generation) invalidatePiSessionList()
 }
 
 /**

@@ -43,6 +43,7 @@ export function ompTooOldError(version: string): Error {
 
 // 同一 worker 生命周期内 omp 版本不会变（升级后 worker 会被重启），按 bin 缓存
 const detected = new Map<string, string | null>()
+const detecting = new Map<string, Promise<string | null>>()
 
 /**
  * 版本探测与 RPC 客户端共用入口解析：npm shim 只用于定位入口脚本，脚本由
@@ -85,7 +86,9 @@ export function detectOmpVersion(bin?: string, timeoutMs = 10_000): Promise<stri
   const key = bin?.trim() || "omp"
   const cached = detected.get(key)
   if (cached !== undefined) return Promise.resolve(cached)
-  return new Promise<string | null>(resolve => {
+  const pending = detecting.get(key)
+  if (pending) return pending
+  const flight = new Promise<string | null>(resolve => {
     let child: ReturnType<typeof spawn>
     try {
       const invocation = versionInvocation(bin)
@@ -119,7 +122,9 @@ export function detectOmpVersion(bin?: string, timeoutMs = 10_000): Promise<stri
       detected.set(key, version)
       resolve(version)
     })
-  })
+  }).finally(() => detecting.delete(key))
+  detecting.set(key, flight)
+  return flight
 }
 
 /** 当前已探测到的版本；未探测/探测失败时回退到标定值 */

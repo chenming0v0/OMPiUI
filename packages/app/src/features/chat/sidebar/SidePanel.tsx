@@ -1,8 +1,6 @@
-import { useCallback, useMemo, useState, useEffect, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useState, useEffect, useRef, useSyncExternalStore, type ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SessionList } from '../../sessions'
-import { FolderRecentList } from './FolderRecentList'
-import { WorktreeManager } from '../../sessions/WorktreeManager'
 import { getProjectGroupIdentity } from './projectGrouping'
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog'
 import { ActiveSessionItem } from './ActiveSessionItem'
@@ -24,9 +22,11 @@ import {
   ListFilterIcon,
   FolderMinusIcon,
   CheckIcon,
+  RetryIcon,
   SpinnerIcon,
 } from '../../../components/Icons'
 import { useDirectory, useKeybindingLabel, useGitWorkspaceCatalog, useVcsInfo } from '../../../hooks'
+import { useDeferredModule } from '../../../hooks/useDeferredModule'
 import { useSessionContext } from '../../../contexts/useSessionContext'
 import { useLayoutStore } from '../../../store'
 import { useBusySessions, useBusyCount } from '../../../store/activeSessionStore'
@@ -42,6 +42,51 @@ import { getDirectoryName, isSameDirectory, normalizeToForwardSlash } from '../.
 import { uiErrorHandler } from '../../../utils'
 import { openSubagentSession, renamePiSession } from '../../../omp/controllers/index.js'
 import { usePiCapabilities } from '../../../omp/capabilities'
+
+function RecentsLoading() {
+  const { t } = useTranslation('common')
+  return (
+    <div role="status" aria-label={t('loading')} className="flex h-full items-center justify-center text-text-400/70">
+      <SpinnerIcon size={14} className="animate-spin" />
+    </div>
+  )
+}
+
+const loadWorktreeManager = () => import('../../sessions/WorktreeManager')
+
+function SidebarWorktrees({ directory }: { directory: string }) {
+  const { t } = useTranslation(['components', 'common'])
+  const { view, failed, retry } = useDeferredModule(loadWorktreeManager, 'load worktree manager')
+  if (view) return <view.WorktreeManager directory={directory} variant="sidebar" />
+  return (
+    <button type="button" className="flex h-8 w-full items-center gap-2 px-1.5 text-[length:var(--fs-base)] text-text-300" disabled={!failed} onClick={retry}>
+      {failed ? <RetryIcon size={16} /> : <SpinnerIcon size={16} className="animate-spin" />}
+      {t('worktrees.title')}{failed && ` · ${t('common:retry')}`}
+    </button>
+  )
+}
+
+const loadFolderRecents = () => import('./FolderRecentList')
+type FolderRecentModule = Awaited<ReturnType<typeof loadFolderRecents>>
+
+// Only grouped recents and multi-workspace projects need the folder tree.
+function FolderRecentList(props: ComponentProps<FolderRecentModule['FolderRecentList']>) {
+  const { t } = useTranslation(['chat', 'common'])
+  const { view, failed, retry } = useDeferredModule(loadFolderRecents, 'load folder recents')
+
+  if (view) return <view.FolderRecentList {...props} />
+  if (failed) {
+    return (
+      <div role="alert" className="flex h-full flex-col items-center justify-center gap-2 text-[length:var(--fs-xs)] text-text-400">
+        {t('chatArea.historyLoadFailed')}
+        <button type="button" className="flex items-center gap-1 text-text-200 hover:text-text-100" onClick={retry}>
+          <RetryIcon size={14} />{t('common:retry')}
+        </button>
+      </div>
+    )
+  }
+  return <RecentsLoading />
+}
 
 // 侧边栏设计模式：
 // - 按钮结构统一，不因 expanded/collapsed 改变 DOM
@@ -1045,7 +1090,7 @@ export function SidePanel({
           />
         </button>
         {!selectedSessionId && currentDirectory && showLabels && (
-          <WorktreeManager directory={currentDirectory} variant="sidebar" />
+          <SidebarWorktrees directory={currentDirectory} />
         )}
 
         {/* Projects Dropdown */}
@@ -1336,9 +1381,7 @@ export function SidePanel({
                   inlineChildSessions={childrenByParent}
                 />
               ) : shouldWaitForWorkspaceResolution ? (
-                <div className="flex h-full items-center justify-center text-text-400/70">
-                  <SpinnerIcon size={14} className="animate-spin" />
-                </div>
+                <RecentsLoading />
               ) : (
                 <SessionList
                   sessions={orderedSessions}

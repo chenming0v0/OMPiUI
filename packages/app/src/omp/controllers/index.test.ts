@@ -3,8 +3,9 @@ import { afterEach,describe,expect,it,vi } from 'vitest'
 import type { JsonObject } from '@ompiui/protocol'
 import type { PiBranchPage } from '../domain/index.js'
 import * as transport from '../transport/index.js'
-import { loadPiSessionTools,loadPiSessionRegistry,loadPiSessionData,refreshPiSessionState,refreshPiBranch,returnToLatestPiBranch,forkPiSession,navigatePiTree } from './index.js'
+import { loadPiSessionTools,loadPiSessionRegistry,loadPiSessionData,refreshPiSessionState,refreshPiBranch,returnToLatestPiBranch,forkPiSession,navigatePiTree,deletePiSession,loadPiSessions } from './index.js'
 import { piSessionStateStore,piBranchStore } from '../state/index.js'
+import { piSessionInfoStore } from '../ompSessionInfoStore.js'
 import { ompSubagentStore } from '../ompSubagentStore'
 import { liveToolOutputStore } from '../liveToolOutput'
 import { composerDraftKey,getComposerDraft,updateComposerDraft } from '../../features/chat/input/composerDraftStore'
@@ -247,5 +248,93 @@ describe('committed native navigation drafts', () => {
     await navigatePiTree('draft-source', { entryId: 'user', summarize: true })
     expect(getComposerDraft(key).text).toBe('keep current draft')
     expect(notifications).toHaveBeenCalledWith('warning', expect.any(String), '', 'draft-source')
+  })
+})
+
+describe('concurrent read coalescing', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    piSessionStateStore.clearAll()
+    piBranchStore.clear('session-a')
+  })
+
+  it('coalesces duplicate previews without a dirty follow-up read', async () => {
+    const preview = deferred<Awaited<ReturnType<typeof transport.previewPiSession>>>()
+    const read = vi.spyOn(transport, 'previewPiSession').mockReturnValue(preview.promise)
+    const first = loadPiSessionData('session-a')
+    const joined = loadPiSessionData('session-a')
+    preview.resolve({
+      state: { model: { provider: 'test', id: 'm' }, thinkingLevel: 'high' },
+      branch: { head: { sdkVersion: 'test', revision: 1, header: null, leafId: null, entryCount: 0, epoch: 'test' }, items: [], hasMore: false },
+    })
+    await Promise.all([first, joined])
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a signalled preview on its own cancellable path', async () => {
+    piBranchStore.setData('session-a', { head: { sdkVersion: 'test', revision: 1, header: null, leafId: null, entryCount: 0, epoch: 'test' }, items: [], hasMore: false })
+    const branch = { head: { sdkVersion: 'test', revision: 1, header: null, leafId: null, entryCount: 0, epoch: 'test' }, items: [], hasMore: false } as PiBranchPage
+    const read = vi.spyOn(transport, 'previewPiSession').mockImplementation((_sessionId, _params, signal) => new Promise((resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true })
+      if (signal) return
+      resolve({ state: { model: { provider: 'test', id: 'm' }, thinkingLevel: 'high' }, branch })
+    }))
+    const controller = new AbortController()
+    const waiter = loadPiSessionData('session-a', controller.signal)
+    const shared = loadPiSessionData('session-a')
+    controller.abort()
+    await expect(waiter).rejects.toMatchObject({ name: 'AbortError' })
+    await shared
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(piBranchStore.getData('session-a')).not.toBeNull()
+  })
+
+  it('starts a fresh preview instead of rejoining a superseded no-signal flight', async () => {
+    // 预置空分支跳过 IDB 冷路径；A 无信号挂起，随后 B 带信号启动并取消，
+    // 切回的 C 不得合流到已被 B beginRequest 失效的 A。
+    piBranchStore.setData('session-a', { head: { sdkVersion: 'test', revision: 1, header: null, leafId: null, entryCount: 0, epoch: 'test' }, items: [], hasMore: false })
+    const stale = deferred<Awaited<ReturnType<typeof transport.previewPiSession>>>()
+    const freshBranch = { head: { sdkVersion: 'test', revision: 2, header: null, leafId: null, entryCount: 1, epoch: 'test' }, items: [], hasMore: false } as PiBranchPage
+    const staleBranch = { head: { sdkVersion: 'test', revision: 1, header: null, leafId: null, entryCount: 0, epoch: 'test' }, items: [], hasMore: false } as PiBranchPage
+    let signalledReads = 0
+    const read = vi.spyOn(transport, 'previewPiSession').mockImplementation((_sessionId, _params, signal) => {
+      if (signal) return new Promise<never>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true })
+      })
+      // 首个无信号读挂起为 A；之后（C）返回新快照。计数与 read 引用解耦，避免闭包时序问题。
+      signalledReads += 1
+      return signalledReads === 1
+        ? stale.promise
+        : Promise.resolve({ state: { model: { provider: 'test', id: 'fresh' }, thinkingLevel: 'high' }, branch: freshBranch })
+    })
+    const first = loadPiSessionData('session-a')
+    const controller = new AbortController()
+    const superseding = loadPiSessionData('session-a', controller.signal)
+    controller.abort()
+    await expect(superseding).rejects.toMatchObject({ name: 'AbortError' })
+    await loadPiSessionData('session-a')
+    expect(read).toHaveBeenCalledTimes(3)
+    expect(piBranchStore.getData('session-a')?.head.revision).toBe(2)
+    stale.resolve({ state: { model: { provider: 'test', id: 'stale' }, thinkingLevel: 'low' }, branch: staleBranch })
+    await first
+    expect(piBranchStore.getData('session-a')?.head.revision).toBe(2)
+    expect(piSessionStateStore.getState('session-a')).toMatchObject({ model: { provider: 'test', id: 'fresh' } })
+  })
+
+  it('does not write back a deleted session from a stale in-flight list', async () => {
+    const listing = deferred<Awaited<ReturnType<typeof transport.listAllPiSessions>>>()
+    const staleSessions = [{ id: 'gone', path: 'C:/work/gone.jsonl', cwd: 'C:/work', created: new Date(0), modified: new Date(0), messageCount: 0, firstMessage: '', allMessagesText: '' }] as Awaited<ReturnType<typeof transport.listAllPiSessions>>
+    const read = vi.spyOn(transport, 'listAllPiSessions')
+      .mockReturnValueOnce(listing.promise)
+      .mockResolvedValue([])
+    const infoStore = piSessionInfoStore
+    vi.spyOn(transport, 'deletePiSession').mockResolvedValue(null)
+    const firstList = loadPiSessions()
+    await deletePiSession('C:/work', 'C:\\work\\gone.jsonl')
+    listing.resolve(staleSessions)
+    await firstList
+    expect(infoStore.getAll().some(item => item.id === 'gone')).toBe(false)
+    await loadPiSessions()
+    expect(read).toHaveBeenCalledTimes(2)
   })
 })

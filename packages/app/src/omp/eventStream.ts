@@ -12,6 +12,12 @@ import {
   type CommandRecord,
   type JsonObject,
   type PackageProgress,
+  createToolUpdateDeltaDecoder,
+  ToolDeltaGapError,
+  type ToolUpdateDeltaDecoder,
+  createMessagePatchDeltaDecoder,
+  MessagePatchDeltaGapError,
+  type MessagePatchDeltaDecoder,
 } from '@ompiui/protocol'
 import type { AgentMessage, AgentSessionEvent, PiLiveMessage, ToolResultMessage } from './domain/index.js'
 import type { ProviderAuthEvent, SessionsActivitySnapshot, SessionActivityStatus } from '@ompiui/protocol'
@@ -60,6 +66,9 @@ import { getOptionalTerminalSecret } from './terminalIdentity'
 const PING_INTERVAL_MS = 25_000
 const PONG_TIMEOUT_MS = 10_000
 const SOCKET_STALE_MS = 2 * PING_INTERVAL_MS
+const ACTIVITY_WATCHDOG_INTERVAL_MS = 1000
+const IDLE_ACTIVITY_WATCHDOG_INTERVAL_MS = 8_000
+const STATE_REFRESH_DEDUPE_WINDOW_MS = 250
 const RECONNECT_DELAY_MS = 1_000
 const MAX_RECONNECT_ATTEMPTS = 10
 const RECONNECT_PROBE_MS = 60_000
@@ -152,6 +161,8 @@ class PiEventStream {
   }
 
   private ws: PiSocket | null = null
+  private readonly toolDeltaDecoder: ToolUpdateDeltaDecoder = createToolUpdateDeltaDecoder()
+  private readonly patchDeltaDecoder: MessagePatchDeltaDecoder = createMessagePatchDeltaDecoder()
   private readonly diagnostics = new BrowserDiagnostics(message => this.send(message))
   private lastCloseCode: number | undefined
   private lastProblemCode: string | undefined
@@ -164,17 +175,24 @@ class PiEventStream {
   private pingTimer: ReturnType<typeof setInterval> | null = null
   private pongTimer: ReturnType<typeof setTimeout> | null = null
   private pongDeadline: number | null = null
+  private pongGeneration = 0
+  /** Time of the last protocol-valid inbound frame (also drives the hard stale deadline). */
   private lastInboundAt = 0
   private readonly activityWatchdog = new SessionActivityWatchdog(
     () => this.refCounts.keys(),
     async (sessionId, signal) => {
-      await refreshPiSessionState(sessionId, signal)
-      this.reconcileActivityFromState(sessionId)
+      await this.refreshSessionState(sessionId, signal, true)
     },
+    ACTIVITY_WATCHDOG_INTERVAL_MS,
+    3000,
+    sessionId => this.activityWatchdogIntervalMs(sessionId),
   )
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private branchRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private stateRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private stateRefreshFlights = new Map<string, Promise<void>>()
+  private pendingStateRefresh = new Set<string>()
+  private lastStateRefreshAt = new Map<string, number>()
   private diskRefreshTimers = new Map<string, { timer: number; delay: number; running: boolean; schedule(): void }>()
   private reconnectAttempts = 0
   private stableTimer: ReturnType<typeof setTimeout> | null = null
@@ -253,6 +271,10 @@ class PiEventStream {
     if (count <= 1) {
       this.refCounts.delete(sessionId)
       const resyncKey = eventStreamKey({ kind: 'session', id: sessionId })
+      this.activityWatchdog.forget(sessionId)
+      this.stateRefreshFlights.delete(sessionId)
+      this.pendingStateRefresh.delete(sessionId)
+      this.lastStateRefreshAt.delete(sessionId)
       this.pendingResync.delete(resyncKey)
       this.incompleteResync.delete(resyncKey)
       this.clearResyncRetry(resyncKey)
@@ -326,6 +348,9 @@ class PiEventStream {
     for (const sessionId of new Set([...this.refCounts.keys(), ...this.stateRefreshTimers.keys(), ...this.branchRefreshTimers.keys(), ...this.diskRefreshTimers.keys()])) this.clearRefreshTimers(sessionId)
     this.refCounts.clear()
     this.activityWatchdog.stop()
+    this.stateRefreshFlights.clear()
+    this.pendingStateRefresh.clear()
+    this.lastStateRefreshAt.clear()
     piBranchStore.clearAll()
     clearSubagentTranscripts()
     this.subagentSeen.clear()
@@ -389,10 +414,11 @@ class PiEventStream {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
     this.reconnectTimer = null
     const stale = this.ws && (
-      (this.pongDeadline !== null && Date.now() >= this.pongDeadline) ||
+      this.isPongExpired() ||
       Date.now() - this.lastInboundAt >= SOCKET_STALE_MS
     )
-    this.clearPing()
+    // Resuming the same socket must not restart an outstanding ping's deadline.
+    this.clearPing(this.ws?.readyState === PI_SOCKET_OPEN)
     if (stale) this.reconnectSocket('heartbeat_timeout')
     else {
       this.ensureSocket()
@@ -420,7 +446,7 @@ class PiEventStream {
     this.resyncTimer = null
     this.drainResync()
     for (const sessionId of new Set([...this.stateRefreshTimers.keys(), ...this.refCounts.keys()]))
-      this.scheduleStateRefresh(sessionId, true)
+      this.scheduleStateRefresh(sessionId)
   }
 
   private ensureSocket(): void {
@@ -430,6 +456,11 @@ class PiEventStream {
   }
 
   private closeSocket(reason = 'unsubscribe'): void {
+    // Manual close nulls this.ws before onclose fires, so reset here too:
+    // every socket teardown (reconnect/server switch/unsubscribe) clears
+    // decoder bases that the next connection's server encoder will not have.
+    this.toolDeltaDecoder.reset()
+    this.patchDeltaDecoder.reset()
     if (reason !== 'protocol_problem') this.lastProblemCode = undefined
     if (!this.hasSubscriptions()) {
       this.resyncGeneration++
@@ -463,6 +494,10 @@ class PiEventStream {
   }
 
   private openSocket(): void {
+    // A closing socket can be replaced before its onclose callback clears its heartbeat.
+    if (this.ws) this.clearPing()
+    this.toolDeltaDecoder.reset()
+    this.patchDeltaDecoder.reset()
     setEventStreamState('connecting', this.reconnectAttempts)
     const url = new URL(wsEventsUrl())
     const token = getPiAuthToken()
@@ -506,11 +541,12 @@ class PiEventStream {
       // swapped this.ws (server switch). Ignore messages from any socket that
       // is no longer the active one, mirroring the onclose identity check.
       if (this.ws !== ws) return
-      this.lastInboundAt = Date.now()
       this.handleRaw(String(e.data), e.annotateTraffic)
     }
     ws.onclose = event => {
       if (this.ws !== ws) return
+      this.toolDeltaDecoder.reset()
+      this.patchDeltaDecoder.reset()
       faultSocketClosed(event.code)
       setEventStreamState('disconnected', this.reconnectAttempts)
       if (this.stableTimer) clearTimeout(this.stableTimer)
@@ -577,16 +613,13 @@ class PiEventStream {
       const cursor = this.cursors.get(eventStreamKey(stream))
       if (cursor) cursors[eventStreamKey(stream)] = cursor
     }
-    this.send({ type: 'subscribe', protocolVersion: PROTOCOL_VERSION, streams, cursors, terminalSecret: getOptionalTerminalSecret() })
+    this.send({ type: 'subscribe', protocolVersion: PROTOCOL_VERSION, streams, cursors, terminalSecret: getOptionalTerminalSecret(), toolUpdateDelta: 1, messagePatchDelta: 1 })
 
-    // 主动把订阅中 session 的运行时 state 拿回来：页面刷新 / ws 重连后
-    // state store 是空的，而它只依赖“新事件到达后被动拉取” —— 活跃中的
-    // worker 不推新事件（等待权限 / 单条消息在队列里）时 isStreaming、队列、
-    // 上下文用量永远不恢复。每次订阅建立都主动 pull 一次（有防抖合并），
-    // 让打开/刷新会话时立即拿到正在工作的 runtime 的真实状态。
+    // Subscribe-time reads are debounced on a fresh socket; after a reconnect,
+    // pull immediately so active state is restored before the next heartbeat cycle.
     for (const sessionId of this.refCounts.keys()) {
       if (!this.sentStreams.has(eventStreamKey({ kind: 'session', id: sessionId }))) {
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, this.lastCloseCode === undefined ? 'subscribe' : 'recovery')
         uiHistory.refreshFeedback(sessionId)
       }
     }
@@ -610,26 +643,64 @@ class PiEventStream {
       return
     }
     annotateTraffic?.(message)
+    try {
+      message = this.toolDeltaDecoder.decode(message)
+    } catch (error) {
+      if (!(error instanceof ToolDeltaGapError)) throw error
+      const stream = (message as unknown as { event?: EventEnvelope }).event?.stream
+      this.toolDeltaDecoder.reset()
+      if (stream?.kind === 'session') {
+        this.scheduleBranchRefresh(stream.id)
+        this.scheduleStateRefresh(stream.id)
+      }
+      if (stream) this.queueResync(eventStreamKey(stream), (message as unknown as { event?: EventEnvelope }).event?.cursor)
+      // A decoder-only reset cannot clear the server encoder's base for this
+      // connection; reconnect so both sides restart from a full frame.
+      this.closeSocket('tool_delta_gap')
+      this.scheduleReconnect()
+      return
+    }
+    try {
+      message = this.patchDeltaDecoder.decode(message)
+    } catch (error) {
+      if (!(error instanceof MessagePatchDeltaGapError)) throw error
+      const stream = (message as unknown as { event?: EventEnvelope }).event?.stream
+      this.patchDeltaDecoder.reset()
+      if (stream?.kind === 'session') {
+        this.scheduleBranchRefresh(stream.id)
+        this.scheduleStateRefresh(stream.id)
+      }
+      if (stream) this.queueResync(eventStreamKey(stream), (message as unknown as { event?: EventEnvelope }).event?.cursor)
+      // Mirror the tool-delta gap above: the server encoder still holds a
+      // base this connection can no longer match, so reconnect to restart
+      // both sides from a full frame.
+      this.closeSocket('patch_delta_gap')
+      this.scheduleReconnect()
+      return
+    }
     if ('type' in message && message.type === 'hello' && message.protocolVersion === PROTOCOL_VERSION) {
+      this.noteValidInboundFrame()
       serverStore.applyServerConnectedTimestamp(serverStore.getActiveServerId(), message.timestamp)
       this.liveHistoryAfter = serverStore.getActiveCalibratedNow() ?? Date.now()
       return
     }
     if ('type' in message && message.type === 'pong' && message.protocolVersion === PROTOCOL_VERSION) {
-      if (this.pongTimer) clearTimeout(this.pongTimer)
-      this.pongTimer = null
-      this.pongDeadline = null
+      this.noteValidInboundFrame()
+      this.clearPongWait()
       return
     }
     if ('channel' in message && message.channel === 'control' && message.type === 'payload_omitted') {
+      this.noteValidInboundFrame()
       this.handleOmittedPayload(message)
       return
     }
     if ('channel' in message && message.channel === 'event') {
+      this.noteValidInboundFrame()
       this.handleEvent(message.event)
       return
     }
     if ('channel' in message && message.channel === 'control' && message.type === 'resync_required') {
+      this.noteValidInboundFrame()
       for (const key of Object.keys(message.streams)) {
         const { cursor, reason } = message.streams[key as EventStreamKey] ?? {}
         const stream = parseEventStreamKey(key)
@@ -643,6 +714,7 @@ class PiEventStream {
       return
     }
     if ('channel' in message && message.channel === 'control' && message.type === 'problem') {
+      this.noteValidInboundFrame()
       this.closeSocket('protocol_problem')
       this.lastCloseCode = 1002
       this.reconnectAttempts = MAX_RECONNECT_ATTEMPTS
@@ -791,7 +863,7 @@ class PiEventStream {
         // redo 计划都感知不到别处的导航，双向联动就断了
         if (sessionId) {
           this.scheduleBranchRefresh(sessionId)
-          this.scheduleStateRefresh(sessionId)
+          this.scheduleStateRefresh(sessionId, 'event')
         }
         break
       case 'sessions.updated':
@@ -1065,7 +1137,7 @@ class PiEventStream {
           // idle snapshot can outlive a missed per-session completion event, so
           // refresh the branch too; otherwise a finished reply stays invisible
           // until another user action happens to refresh history.
-          this.scheduleStateRefresh(sessionId)
+          this.scheduleStateRefresh(sessionId, 'event')
           this.scheduleBranchRefresh(sessionId, 'activity_idle')
         }
         activeSessionStore.updateStatus(sessionId, { type: 'idle' })
@@ -1244,7 +1316,7 @@ class PiEventStream {
         if (feedback) notificationStore.push(feedback.status === 'ok' ? 'completed' : feedback.status, feedback.source ?? 'Native command', feedback.message, sessionId, activeSessionStore.getSessionMeta(sessionId)?.directory, { target: 'extensions' })
         // Manual native commands can enter compaction without auto-compaction
         // lifecycle events; read the native state instead of inferring activity.
-        if (event.type === 'prompt_result' || event.type === 'command_output') this.scheduleStateRefresh(sessionId)
+        if (event.type === 'prompt_result' || event.type === 'command_output') this.scheduleStateRefresh(sessionId, 'event')
         break
       }
       case 'notice':
@@ -1267,7 +1339,7 @@ class PiEventStream {
         if (isJsonObject(event.model)) patch.model = event.model
         if (typeof event.thinkingLevel === 'string') patch.thinkingLevel = event.thinkingLevel
         piSessionStateStore.patchState(sessionId, patch)
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, 'event')
         break
       }
       case 'message_start':
@@ -1325,7 +1397,7 @@ class PiEventStream {
           }
         }
         this.scheduleBranchRefresh(sessionId)
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, 'event')
         break
       case 'tool_execution_update': {
         if ('toolCallId' in event && typeof event.toolCallId === 'string') {
@@ -1364,7 +1436,7 @@ class PiEventStream {
         activeSessionStore.updateStatus(sessionId, { type: 'idle' })
         this.knownActiveSessions.delete(sessionId)
         this.scheduleBranchRefresh(sessionId)
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, 'event')
         notifySessionIdle(sessionId)
         break
       case 'agent_end':
@@ -1373,7 +1445,7 @@ class PiEventStream {
         } else if (patch.isTerminal !== false) piSessionStateStore.patchState(sessionId, { isStreaming: false })
         this.pendingLiveMessages.delete(sessionId)
         this.scheduleBranchRefresh(sessionId)
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, 'event')
         if (patch.isTerminal !== false && patch.awaitingAsyncWork !== true) notifySessionIdle(sessionId)
         break
       case 'agent_start':
@@ -1382,7 +1454,7 @@ class PiEventStream {
         activeSessionStore.updateStatus(sessionId, { type: 'busy' })
         this.knownActiveSessions.add(sessionId)
         notifySessionStarted(sessionId)
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, 'event')
         break
       case 'queue_update': {
         // 其他客户端也要立即把已受理条目从队列移到对话，不能等完整状态回读。
@@ -1397,7 +1469,7 @@ class PiEventStream {
           queue,
           ...(Array.isArray(patch.submittedMessages) ? { submittedMessages: patch.submittedMessages } : {}),
         })
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, 'event')
         break
       }
       case 'turn_start':
@@ -1409,7 +1481,7 @@ class PiEventStream {
       case 'compaction_start':
       case 'compaction_end':
         piSessionStateStore.beginRequest(sessionId)
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, 'event')
         if (event.type === 'session_info_update' || event.type === 'session_info_changed') {
           window.dispatchEvent(new CustomEvent('ompiui:sessions-changed'))
         }
@@ -1424,7 +1496,7 @@ class PiEventStream {
       case 'summarization_retry_attempt_start':
       case 'summarization_retry_finished':
       case 'goal_updated':
-        this.scheduleStateRefresh(sessionId)
+        this.scheduleStateRefresh(sessionId, 'event')
         break
     }
   }
@@ -1629,7 +1701,10 @@ class PiEventStream {
       .finally(() => this.liveRecoveryFlights.delete(sessionId))
   }
 
-  private scheduleStateRefresh(sessionId: string, immediate = false): void {
+  private scheduleStateRefresh(sessionId: string, reason: 'recovery' | 'event' | 'subscribe' = 'recovery'): void {
+    // Recovery must supersede a queued subscribe read and retain a follow-up if a read is in flight.
+    const immediate = reason === 'recovery'
+    const deduplicateInFlight = reason === 'subscribe'
     const existing = this.stateRefreshTimers.get(sessionId)
     if (existing && !immediate) return
     if (existing) {
@@ -1638,17 +1713,57 @@ class PiEventStream {
     }
     const refresh = () => {
       this.stateRefreshTimers.delete(sessionId)
-      const serverGeneration = serverStore.getActiveServerGeneration()
-      void refreshPiSessionState(sessionId)
-        .then(() => {
-          if (serverStore.getActiveServerGeneration() !== serverGeneration) return
-          this.reconcileActivityFromState(sessionId)
-          this.diagnostics.state(sessionId, piSessionStateStore.getState(sessionId))
-        })
-        .catch(error => this.diagnostics.error('state_error', sessionId, error))
+      const refreshedAt = this.lastStateRefreshAt.get(sessionId) ?? 0
+      if (deduplicateInFlight && Date.now() - refreshedAt <= STATE_REFRESH_DEDUPE_WINDOW_MS) return
+      void this.refreshSessionState(sessionId, undefined, deduplicateInFlight)
     }
     if (immediate) refresh()
     else this.stateRefreshTimers.set(sessionId, setTimeout(refresh, REFRESH_DEBOUNCE_MS))
+  }
+
+  private refreshSessionState(sessionId: string, signal?: AbortSignal, deduplicateInFlight = false): Promise<void> {
+    const existing = this.stateRefreshFlights.get(sessionId)
+    if (existing) {
+      if (deduplicateInFlight) return Promise.resolve()
+      this.pendingStateRefresh.add(sessionId)
+      return existing
+    }
+    const serverGeneration = serverStore.getActiveServerGeneration()
+    const flight = refreshPiSessionState(sessionId, signal)
+      .then(() => {
+        if (serverStore.getActiveServerGeneration() !== serverGeneration) return
+        this.lastStateRefreshAt.set(sessionId, Date.now())
+        this.reconcileActivityFromState(sessionId)
+        this.diagnostics.state(sessionId, piSessionStateStore.getState(sessionId))
+      })
+      .catch(error => {
+        if (!signal?.aborted) this.diagnostics.error('state_error', sessionId, error)
+      })
+      .finally(() => {
+        if (this.stateRefreshFlights.get(sessionId) !== flight) return
+        this.stateRefreshFlights.delete(sessionId)
+        if (!this.refCounts.has(sessionId)) this.lastStateRefreshAt.delete(sessionId)
+        if (this.pendingStateRefresh.delete(sessionId) && this.refCounts.has(sessionId))
+          this.scheduleStateRefresh(sessionId)
+      })
+    this.stateRefreshFlights.set(sessionId, flight)
+    return flight
+  }
+
+  private activityWatchdogIntervalMs(sessionId: string): number {
+    if (
+      !navigator.onLine || document.visibilityState === 'hidden' || this.ws?.readyState !== PI_SOCKET_OPEN ||
+      this.isPongExpired() || Date.now() - this.lastInboundAt >= SOCKET_STALE_MS
+    ) return ACTIVITY_WATCHDOG_INTERVAL_MS
+
+    const state = piSessionStateStore.getState(sessionId)
+    const queuedMessages = Number(state?.pendingMessageCount ?? state?.queuedMessageCount ?? 0)
+    if (
+      !state || (state.isIdle !== true && state.isSettled !== true) || this.knownActiveSessions.has(sessionId) ||
+      state.isStreaming === true || state.isCompacting === true || state.isRetrying === true ||
+      state.isBashRunning === true || state.hasPendingAsyncWork === true || queuedMessages > 0
+    ) return ACTIVITY_WATCHDOG_INTERVAL_MS
+    return IDLE_ACTIVITY_WATCHDOG_INTERVAL_MS
   }
 
   private reconnectSocket(reason: string): void {
@@ -1666,19 +1781,31 @@ class PiEventStream {
     this.ping()
   }
 
+  private noteValidInboundFrame(): void {
+    // Inbound events can still arrive when the server never received our ping.
+    this.lastInboundAt = Date.now()
+  }
+
+  private isPongExpired(): boolean {
+    return this.pongDeadline !== null && Date.now() >= this.pongDeadline
+  }
+
   private ping(): void {
-    if (!navigator.onLine || document.visibilityState === 'hidden' || this.ws?.readyState !== PI_SOCKET_OPEN) return
+    const ws = this.ws
+    if (!navigator.onLine || document.visibilityState === 'hidden' || !ws || ws.readyState !== PI_SOCKET_OPEN) return
     if (this.pongDeadline !== null) {
-      if (Date.now() >= this.pongDeadline) this.reconnectSocket('heartbeat_timeout')
+      if (this.isPongExpired()) this.reconnectSocket('heartbeat_timeout')
+      else if (this.pongTimer === null) this.armPongTimeout(ws, this.pongDeadline - Date.now(), this.pongGeneration)
       return
     }
-    const ws = this.ws
-    this.pongDeadline = Date.now() + PONG_TIMEOUT_MS
-    this.pongTimer = setTimeout(() => {
-      this.pongTimer = null
-      if (this.ws === ws && document.visibilityState !== 'hidden' && navigator.onLine && this.pongDeadline !== null)
-        this.reconnectSocket('heartbeat_timeout')
-    }, PONG_TIMEOUT_MS)
+    const generation = ++this.pongGeneration
+    const now = Date.now()
+    this.pongDeadline = Math.min(now + PONG_TIMEOUT_MS, this.lastInboundAt + SOCKET_STALE_MS)
+    if (this.pongDeadline <= now) {
+      this.reconnectSocket('heartbeat_timeout')
+      return
+    }
+    this.armPongTimeout(ws, this.pongDeadline - now, generation)
     try {
       this.send({ type: 'ping', protocolVersion: PROTOCOL_VERSION })
     } catch {
@@ -1686,10 +1813,29 @@ class PiEventStream {
     }
   }
 
-  private clearPing(preserveDeadline = false): void {
+  private armPongTimeout(ws: PiSocket, timeoutMs: number, generation: number): void {
+    this.pongTimer = setTimeout(() => {
+      if (this.pongGeneration !== generation) return
+      this.pongTimer = null
+      if (this.ws !== ws || document.visibilityState === 'hidden' || !navigator.onLine || this.pongDeadline === null) return
+      const remainingMs = this.pongDeadline - Date.now()
+      if (remainingMs > 0) {
+        this.armPongTimeout(ws, remainingMs, generation)
+        return
+      }
+      this.reconnectSocket('heartbeat_timeout')
+    }, Math.max(0, timeoutMs))
+  }
+
+  private clearPongWait(preserveDeadline = false): void {
     if (this.pongTimer) clearTimeout(this.pongTimer)
     this.pongTimer = null
     if (!preserveDeadline) this.pongDeadline = null
+    this.pongGeneration++
+  }
+
+  private clearPing(preserveDeadline = false): void {
+    this.clearPongWait(preserveDeadline)
     if (this.pingTimer) {
       clearInterval(this.pingTimer)
       this.pingTimer = null

@@ -44,8 +44,12 @@ export function isManagedSessionFile(file: string): boolean {
 }
 
 function isWithinRoot(file: string, root: string): boolean {
+  return isWithinRealRoot(file, root);
+}
+
+function isWithinRealRoot(file: string, root: string, realFile?: string): boolean {
   try {
-    const relative = path.relative(realpathSync(root), realpathSync(file))
+    const relative = path.relative(realpathSync(root), realFile ?? realpathSync(file))
     return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
   } catch {
     return false
@@ -54,7 +58,13 @@ function isWithinRoot(file: string, root: string): boolean {
 
 /** 同时允许原生 OMP 与旧版 OMPiUI 目录，realpath 校验防止链接越界。 */
 export function isOmpSessionFile(file: string): boolean {
-  return ompSessionRoots().some(root => isWithinRoot(file, root)) || isWithinRoot(file, managedSessionsRoot())
+  let realFile: string;
+  try {
+    realFile = realpathSync(file);
+  } catch {
+    return false;
+  }
+  return ompSessionRoots().some(root => isWithinRealRoot(file, root, realFile)) || isWithinRealRoot(file, managedSessionsRoot(), realFile)
 }
 
 export function assertOmpSessionFile(file: string): void {

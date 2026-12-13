@@ -14,6 +14,7 @@ import type {
 import { isJsonObject, jsonByteSize, LIVE_TOOL_OUTPUT_MAX_BYTES, utf8Prefix, utf8Suffix } from "@ompiui/protocol";
 import {
   entriesPageFromEntries,
+  HistorySnapshot,
   imageAttachmentFromEntry,
   projectEntryAttachments,
   sessionHeadFromParts,
@@ -195,9 +196,21 @@ export class OmpRpcSession implements SessionRuntime {
   private outputPaused = false;
 
   // 历史条目（append 顺序）+ 活跃分支缓存
-  private entries: EntryRecord[] = [];
+  private history = new HistorySnapshot<EntryRecord>([]);
+  private activeBranch?: { leafId: string | null; snapshot: HistorySnapshot<EntryRecord> };
+
+  private get entries(): readonly EntryRecord[] {
+    return this.history.entries;
+  }
+
+  private set entries(entries: EntryRecord[]) {
+    this.history = new HistorySnapshot(entries);
+    this.activeBranch = undefined;
+  }
+
   private readonly branchPages = new BranchPageReader<EntryRecord>();
   private readonly stableEntryAliases = new StableEntryAliases();
+  private branchAliasFingerprint?: string;
   private leafId: string | null = null;
   private entriesSeeded = false;
   private syncInFlight: Promise<void> = Promise.resolve();
@@ -1107,21 +1120,20 @@ export class OmpRpcSession implements SessionRuntime {
         this.entries = rawEntries.map((entry) => this.recordEntry(entry));
         this.entriesSeeded = true;
       } else if (rawEntries.length > 0) {
-        const known = new Set(this.entries.map((entry) => entry.id));
+        const appended = new Map<string, EntryRecord>();
         for (const raw of rawEntries) {
           const record = this.recordEntry(raw);
-          if (!known.has(record.id)) {
-            this.entries.push(record);
-            known.add(record.id);
-          }
+          if (this.history.indexOf(record.id) < 0 && !appended.has(record.id))
+            appended.set(record.id, record);
         }
+        if (appended.size) this.entries = this.entries.concat([...appended.values()]);
       }
       this.stableEntryAliases.observe(this.sessionId, this.entries as unknown as JsonObject[]);
       if (typeof data.leafId === "string" || data.leafId === null) {
         const previousLeaf = this.leafId;
         this.leafId = data.leafId as string | null;
         if (previousLeaf && previousLeaf !== this.leafId &&
-          !this.branchEntries().some(entry => entry.id === previousLeaf)) {
+          this.branchSnapshot().indexOf(previousLeaf) < 0) {
           this.entryContentRevision += 1;
           this.branchPages.clear();
         }
@@ -1163,26 +1175,24 @@ export class OmpRpcSession implements SessionRuntime {
     } as EntryRecord;
   }
 
-  private branchEntries(): EntryRecord[] {
-    if (!this.leafId) return [];
-    const byId = new Map(this.entries.map((entry) => [entry.id, entry]));
-    const path: EntryRecord[] = [];
+  private branchSnapshot(): HistorySnapshot<EntryRecord> {
+    if (this.activeBranch?.leafId === this.leafId) return this.activeBranch.snapshot;
+    const positions: number[] = [];
+    const seen = new Set<number>();
     let cursor: string | null = this.leafId;
-    const seen = new Set<string>();
-    while (cursor && !seen.has(cursor)) {
-      seen.add(cursor);
-      const entry = byId.get(cursor);
-      if (!entry) break;
-      path.push(entry);
-      cursor = entry.parentId;
+    while (cursor) {
+      const index = this.history.indexOf(cursor, true);
+      if (index < 0 || seen.has(index)) break;
+      seen.add(index);
+      positions.push(index);
+      cursor = this.entries[index]!.parentId;
     }
-    path.reverse();
-    // append 顺序对齐（叶子链可能与 append 顺序不同，按 entries 里的位置排序）
-    const position = new Map(
-      this.entries.map((entry, index) => [entry.id, index]),
-    );
-    path.sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
-    return path;
+    // A linear history can share all its indexes. Other branches retain native append order.
+    const snapshot = positions.length === this.entries.length
+      ? this.history
+      : new HistorySnapshot(positions.sort((a, b) => a - b).map(index => this.entries[index]!));
+    this.activeBranch = { leafId: this.leafId, snapshot };
+    return snapshot;
   }
 
   private getNativeFingerprint(): string {
@@ -1233,8 +1243,8 @@ export class OmpRpcSession implements SessionRuntime {
     return entriesPageFromEntries(
       this.getHead(),
       this.entries,
-      { cursor, limit, maxBytes },
-      (entry) => entry as unknown as JsonObject,
+      { cursor, limit, maxBytes, snapshot: this.history },
+      entry => entry,
     );
   }
 
@@ -1261,22 +1271,26 @@ export class OmpRpcSession implements SessionRuntime {
       checkpoint.liveMessage = undefined;
       checkpoint.liveMessageOmitted = true;
     }
-    const page = this.branchPages.read(
+    const stableEntryIds = this.stableEntryAliases.snapshot(this.sessionId);
+    const aliasFingerprint = `${this.sessionId}\0${JSON.stringify(stableEntryIds)}`;
+    if (this.branchAliasFingerprint !== undefined && this.branchAliasFingerprint !== aliasFingerprint)
+      this.branchPages.clear();
+    this.branchAliasFingerprint = aliasFingerprint;
+    const snapshot = this.branchSnapshot();
+    return this.branchPages.read(
       this.getHead(),
-      this.branchEntries(),
-      { cursor, limit, maxBytes, checkpoint, ...sync, stableEntryIds: this.stableEntryAliases.snapshot(this.sessionId) },
-      (entry) => entry as unknown as JsonObject,
+      snapshot.entries,
+      { cursor, limit, maxBytes, checkpoint, ...sync, snapshot, stableEntryIds },
+      entry => entry,
     );
-    return page;
   }
 
   async getEntryContent(entryId: string, offset = 0, etag?: string): Promise<JsonObject> {
     await this.ensureSynced();
-    const entry = this.entries.find((item) => item.id === entryId);
+    const entry = this.entries[this.history.indexOf(entryId)];
     if (!entry)
       throw Object.assign(new Error("entry not found"), { code: "NOT_FOUND" });
-    const serialized = entry as unknown as JsonObject;
-    return entryContentChunk(serialized, projectEntryAttachments(serialized, this.getHead()), offset, etag);
+    return entryContentChunk(entry, () => projectEntryAttachments(entry, this.getHead()), offset, etag);
   }
 
   async getTree(params?: { cursor?: string; limit?: number; maxBytes?: number }): Promise<JsonValue> {
@@ -1297,11 +1311,10 @@ export class OmpRpcSession implements SessionRuntime {
     source: "content" | "details" = "content",
   ): Promise<JsonObject> {
     await this.ensureSynced();
-    const entry = this.entries.find((item) => item.id === entryId);
+    const entry = this.entries[this.history.indexOf(entryId)];
     if (!entry)
       throw Object.assign(new Error("entry not found"), { code: "NOT_FOUND" });
-    const serialized = entry as unknown as JsonObject;
-    return imageAttachmentFromEntry(serialized, blockIndex, offset, source);
+    return imageAttachmentFromEntry(entry, blockIndex, offset, source);
   }
 
   private stateFlight: Promise<JsonObject> | undefined;

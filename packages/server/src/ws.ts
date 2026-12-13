@@ -23,6 +23,10 @@ import {
   type ToolInteractionClientFrame,
   type ToolInteractionLease,
   type ToolInteractionRead,
+  createToolUpdateDeltaEncoder,
+  type ToolUpdateDeltaEncoder,
+  createMessagePatchDeltaEncoder,
+  type MessagePatchDeltaEncoder,
 } from "@ompiui/protocol";
 import type { EventHub } from "./event-hub.ts";
 import { eventWireFrame, omittedEventWireFrame } from "./event-hub.ts";
@@ -56,6 +60,12 @@ const sendBudget = new WebSocketSendBudget<WebSocket>();
 const discardConnectionQueues = new WeakMap<WebSocket, () => void>();
 const connectionCloseReporters = new WeakMap<WebSocket, (code: number, reason: string) => void>();
 const deliveryTimers = new WeakMap<WebSocket, { pending: number; timer: NodeJS.Timeout }>();
+// 每连接一个 delta 编码器（仅 subscribe 声明 toolUpdateDelta===1 时创建）。
+// 弱引用随连接释放；本文件唯一编码点是下方 send()。
+const toolDeltaEncoders = new WeakMap<WebSocket, ToolUpdateDeltaEncoder>();
+// 每连接一个 message_patch 紧凑编码器（仅 subscribe 声明 messagePatchDelta===1 时创建，
+// 与 toolUpdateDelta 独立协商，互不影响）。弱引用随连接释放；唯一编码点同为 send()。
+const patchDeltaEncoders = new WeakMap<WebSocket, MessagePatchDeltaEncoder>();
 const subscribeGlobalBudget = new RateBudget(240, 120);
 const ingressGlobalFrames = new RateBudget(4096, 2048);
 const ingressGlobalBytes = new RateBudget(32 * 1024 * 1024, 16 * 1024 * 1024);
@@ -88,6 +98,19 @@ export function attachEventWebSocket(
     // 浏览器业务消息使用单帧，禁止 continuation 重组绕过入站帧率预算。
     maxFragments: 1,
     autoPong: false,
+    // permessage-deflate：协商到该扩展的客户端（浏览器原生 WS 自动提议）才压缩；
+    // 同一 WSS 承载 events/terminal/tool-interaction 三路，出站帧共用此配置。
+    // 双向逐帧独立字典（noContextTakeover），level 3 压缩（zlib 快速等级）；
+    // threshold 只决定服务端发送侧，windowBits 用库默认。原生桥客户端不提议该扩展。
+    // CI 实测（#21）：level 3 与 level 6 字节几乎无差（汇总 5.01x vs 5.03x），
+    // level 3 在正常网络上 CPU 远低、延迟不回归；弱网字节靠 delta 编解码而非 deflate 等级。
+    perMessageDeflate: {
+      threshold: 256,
+      serverNoContextTakeover: true,
+      clientNoContextTakeover: true,
+      zlibDeflateOptions: { level: 3, memLevel: 7 },
+      concurrencyLimit: 4,
+    },
     // 服务端不主动 ping：保活靠客户端每 25s 的应用层 ping，半开连接由 sendReserved 的
     // 5s 停滞看门狗在第一条事件上回收。不要按"没有心跳 ⇒ 连接永不回收"上报。
     // 只协商本服务声明的子协议;未声明子协议的客户端照常握手(不带协议头)
@@ -292,6 +315,11 @@ function attachConnection(
   let sessionIds: string[] = [];
   let diagnosticWindow = Date.now();
   let diagnosticCount = 0;
+  // delta 编码器经 toolDeltaEncoders 按连接登记（subscribe 声明 toolUpdateDelta===1
+  // 时创建，见 tool-update-delta-codec 说明）；编码状态只在 send 准入成功后 commit。
+  // subscribe 只替换订阅集、不重置编码器：已退订 stream 的状态按编解码器相同的
+  // 有界 LRU 规则自然淘汰（至多 64 keys / 256KiB，随连接释放），重订同 stream 时
+  // 若状态已被淘汰则回退完整帧、由首帧重新播种，两端规则一致、不需每 subscribe 重置。
   let closed = false;
   let pendingSubscription: Map<string, SubscriptionState> | undefined;
   let subscribeTimer: NodeJS.Timeout | undefined;
@@ -367,6 +395,13 @@ function attachConnection(
       helloPending = false;
     }
     if (!sendResync()) return;
+    // pong 只证明连接存活，不依赖回放进度：先于事件回放交付，避免大回放
+    // 批次（64 帧/256KiB）把心跳推迟到批间隙、被客户端误判为半开连接。
+    while (pendingPongs > 0) {
+      if (!writeFrame({ type: "pong", protocolVersion: PROTOCOL_VERSION, t: Date.now() }))
+        return;
+      pendingPongs--;
+    }
     let batchBytes = 0;
     let batchFrames = 0;
     for (const [key, state] of [...subscribed]) {
@@ -396,11 +431,6 @@ function attachConnection(
       if (!complete) break;
     }
     if (!sendResync()) return;
-    while (pendingPongs > 0) {
-      if (!writeFrame({ type: "pong", protocolVersion: PROTOCOL_VERSION, t: Date.now() }))
-        return;
-      pendingPongs--;
-    }
     if (snapshotPending && ![...subscribed.values()].some((state) => state.dirty)) {
       snapshotPending = false;
       onSubscribe?.((message) => {
@@ -451,11 +481,13 @@ function attachConnection(
       return;
     }
     // 游标已追上时可直接发送实时事件，包括 hub 无法保留的大事件；
-    // 否则只保留游标工作，不复制事件正文。
+    // 直发成功后游标已到最新序号，只需在序号真正落后时才置 dirty 走回放，
+    // 避免每次实时事件都触发一趟全历史 filter 的空重放。
     if (!state.dirty && !helloPending && !Object.keys(resync).length &&
         (!pendingSends || eventWireFrame(event).bytes > 2 * 1024 * 1024) &&
         writeFrame({ channel: "event", event })) {
       state.cursor = event.cursor;
+      return;
     }
     state.dirty = true;
     schedulePump();
@@ -537,6 +569,14 @@ function attachConnection(
     }
     terminalOwner = principal;
     terminalOwnerBound = true;
+    // subscribe 是唯一能力门：严格等于数值 1 才启用 delta。
+    // 降级为未声明即丢弃编码器：此后帧全部走完整帧路径，状态不跨代残留。
+    if (message.toolUpdateDelta === 1) { if (!toolDeltaEncoders.has(ws)) toolDeltaEncoders.set(ws, createToolUpdateDeltaEncoder()); }
+    else toolDeltaEncoders.delete(ws);
+    // messagePatchDelta 独立能力门：严格等于数值 1 才启用 patch 紧凑，
+    // 未声明即丢弃编码器，与 toolUpdateDelta 互不干扰。
+    if (message.messagePatchDelta === 1) { if (!patchDeltaEncoders.has(ws)) patchDeltaEncoders.set(ws, createMessagePatchDeltaEncoder()); }
+    else patchDeltaEncoders.delete(ws);
     // subscribe 表示替换后的目标状态，而非可丢弃的通知；
     // 即使共享预算紧张，也要保留最新的已校验目标。
     pendingSubscription = desired;
@@ -610,16 +650,48 @@ function send(ws: WebSocket, message: EventServerMessage, delivered?: () => void
   const wire = "event" in message ? eventWireFrame(message.event) : undefined;
   let data = wire?.data ?? JSON.stringify(message);
   let bytes = wire?.bytes ?? Buffer.byteLength(data);
+  let commitDelta: (() => void) | undefined;
   if ("event" in message && bytes > MAX_OUTBOUND_MESSAGE_BYTES) {
     const omitted = omittedEventWireFrame(message.event);
     data = omitted.data;
     bytes = omitted.bytes;
+  } else if ("event" in message && toolDeltaEncoders.get(ws)) {
+    // 仅未超限完整帧进入编码器；prepare 只读状态，commit 仅在准入成功后执行
+    //（超限帧走 payload_omitted 分支、prepare 不执行、状态不推进）。
+    // tool_delta 与 patch_delta 形状互斥（tool_execution_update vs message_patch），
+    // 同一帧至多命中其一；tool 编码器优先，未命中时再试 patch 编码器。
+    const prepared = toolDeltaEncoders.get(ws)!.prepare({ channel: "event", event: message.event });
+    if ((prepared.frame as { channel: string }).channel === "tool_delta") {
+      data = JSON.stringify(prepared.frame);
+      bytes = Buffer.byteLength(data);
+      commitDelta = prepared.commit;
+    } else if (patchDeltaEncoders.get(ws)) {
+      // tool 形状未命中（完整帧）时 commit 只是播种 tool 状态；改由 patch
+      // 编码器决定本帧。二者状态独立、互不污染。
+      const patchPrepared = patchDeltaEncoders.get(ws)!.prepare({ channel: "event", event: message.event });
+      if ((patchPrepared.frame as { channel: string }).channel === "patch_delta") {
+        data = JSON.stringify(patchPrepared.frame);
+        bytes = Buffer.byteLength(data);
+      }
+      commitDelta = () => { prepared.commit(); patchPrepared.commit(); };
+    } else {
+      commitDelta = prepared.commit;
+    }
+  } else if ("event" in message && patchDeltaEncoders.get(ws)) {
+    const prepared = patchDeltaEncoders.get(ws)!.prepare({ channel: "event", event: message.event });
+    if ((prepared.frame as { channel: string }).channel === "patch_delta") {
+      data = JSON.stringify(prepared.frame);
+      bytes = Buffer.byteLength(data);
+    }
+    commitDelta = prepared.commit;
   }
   if (bytes > MAX_OUTBOUND_MESSAGE_BYTES) return "connection_full";
   bytes += 10; // The largest unmasked WS frame header is part of the budget.
   const admission = reserveWire(ws, bytes);
-  if (admission === "accepted")
+  if (admission === "accepted") {
+    commitDelta?.();
     sendReserved(ws, bytes, (done) => ws.send(data, done), delivered);
+  }
   return admission;
 }
 

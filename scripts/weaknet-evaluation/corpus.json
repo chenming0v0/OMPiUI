@@ -1,0 +1,30 @@
+{
+  "version": 7,
+  "sha256": "e18f6f5e99113abd5e4209eb5194e6412cdfcdd58419a4b14298a6be1254da0c",
+  "cases": [
+    {
+      "id": "issues",
+      "records": 3412,
+      "messages": 1974,
+      "activeRecords": 3406,
+      "activeMessages": 1971,
+      "sourceBytes": 17853184,
+      "fixtureBytes": 17481909,
+      "opaqueFields": 4212,
+      "imageReferences": 19,
+      "replacements": 5145
+    },
+    {
+      "id": "ask",
+      "records": 1180,
+      "messages": 698,
+      "activeRecords": 1163,
+      "activeMessages": 694,
+      "sourceBytes": 7291686,
+      "fixtureBytes": 7002075,
+      "opaqueFields": 1089,
+      "imageReferences": 35,
+      "replacements": 7056
+    }
+  ]
+}

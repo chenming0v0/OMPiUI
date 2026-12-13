@@ -10,15 +10,18 @@ import App from './App.tsx'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { DirectoryProvider, FullscreenProvider, SessionProvider } from './contexts'
 import { themeStore } from './store/themeStore'
-import { applyUrlTokenParam, serverStore } from './store/serverStore'
+import { applyUrlTokenParam, LOCAL_SERVER_ID, serverStore } from './store/serverStore'
 import type { OpenDirectoryRequest } from './contexts/DirectoryContext.shared'
 import { isTauri, isTauriMobile } from './utils/tauri'
 import { globalErrorHandler } from './utils/errorHandling'
 import { serviceStore } from './store/serviceStore'
 import { startDesktopServiceIfAllowed } from './services/desktopService'
+import { DSH_PENDING_URL } from './store/dshServerSelection'
+import { paneLayoutStore } from './store/paneLayoutStore'
 import { restorePaneRoute } from './store/restorePaneRoute'
 import { startAndroidTailscaleRecovery } from './services/androidTailscaleRecovery'
-import { restoreDshServer } from './services/dshServerConnection'
+import { initializePiBackend, installPiBackendServerSwitch } from './omp/bootstrapMockChat'
+import { prioritizeStartupPreview } from './omp/startupPreview'
 
 // Polyfill: randomUUID 在非 HTTPS 环境可能缺失（如局域网 HTTP）
 // 统一补齐，避免业务层 scattered fallback。
@@ -41,11 +44,23 @@ function ensureRandomUUID() {
 
 ensureRandomUUID()
 
-// 服务器托管页面的入口链接带 ?token=（局域网/纯网页访问），落进 serverStore
-// 后立刻从地址栏抹掉，token 不留在历史和书签里
-if (applyUrlTokenParam(window.location.search, window.location.origin)) {
-  window.history.replaceState(null, '', window.location.pathname)
+const isNativeTauri = isTauri()
+// 仅保留路由器生成的首页、会话和可选目录，不把其它参数留在历史和书签里。
+const startupRoute = /^#\/(?:session\/([\w.-]+))?(?:\?dir=[^&#?=]*)?$/
+
+function applyStartupToken() {
+  const { search, origin, pathname, hash } = window.location
+  if (!new URLSearchParams(search).get('token')) return
+  // 写入 token 会切到 local 并清除旧租约标记，必须先排除过期隧道路由。
+  const webRoute = !isNativeTauri && !serverStore.consumeExpiredRuntimeRoute() && startupRoute.test(hash)
+  if (applyUrlTokenParam(search, origin)) {
+    // 旧配置可能没有 local 条目；未切到链接目标时不能把路由交给原服务器。
+    const keepRoute = webRoute && serverStore.getActiveServer()?.id === LOCAL_SERVER_ID
+    window.history.replaceState(null, '', pathname + (keepRoute ? hash : ''))
+  }
 }
+
+applyStartupToken()
 
 // 禁用浏览器的 scroll restoration（刷新时不恢复旧 scrollTop），
 // 由 ChatArea 自行控制定位
@@ -63,8 +78,6 @@ if (document.readyState === 'loading') {
   // DOM 已就绪（defer script 或者 module）
   requestAnimationFrame(initOverlayScrollbars)
 }
-
-const isNativeTauri = isTauri()
 
 function configureNativeShell() {
   if (!isNativeTauri) return
@@ -124,6 +137,15 @@ async function startNativeOmpiUiService(): Promise<void> {
   console.info(`[OMPiUI] local server ${result.started ? 'started by app' : 'already running'} at ${result.url}`)
 }
 
+async function restoreNativeDshServer() {
+  if (!isNativeTauri) return
+  const server = serverStore.getActiveServer()
+  if (server?.source !== 'dsh' || server.url !== DSH_PENDING_URL) return
+  const generation = serverStore.getActiveServerGeneration()
+  const { restoreDshServer } = await import('./services/dshServerConnection')
+  if (generation === serverStore.getActiveServerGeneration()) await restoreDshServer()
+}
+
 async function startApp() {
   // 手机远程扫码入口：先兑换一次性配对码（失败也不阻塞启动），再渲染，
   // 避免先闪一次未授权状态。兑换成功后地址栏参数已被抹掉。
@@ -149,11 +171,17 @@ async function startApp() {
     serverStore.setActiveServer(startupDirectory.serverId, 'window')
   }
   restorePaneRoute()
+  // 首次挂载即订阅链接目标，避免先预览旧焦点会话再由 App 的 effect 切换。
+  const route = startupRoute.exec(window.location.hash)
+  if (route && !startupDirectory) paneLayoutStore.setFocusedSession(route[1] ?? null)
+  if (!isNativeTauri && !pairParam && route?.[1] &&
+      paneLayoutStore.getFocusedSessionId() === route[1] && serverStore.getActiveServer()) {
+    prioritizeStartupPreview(route[1])
+  }
   bootstrap(startupDirectory)
 
-  const { initializePiBackend, installPiBackendServerSwitch } = await import('./omp/bootstrapMockChat')
   installPiBackendServerSwitch()
-  void restoreDshServer()
+  void restoreNativeDshServer().catch(error => globalErrorHandler('restore DSH server', error))
   startAndroidTailscaleRecovery()
 
   if (isNativeTauri && !isTauriMobile()) {
