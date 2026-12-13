@@ -121,18 +121,18 @@ function sharedSessionList(
   load: () => Promise<SessionInfo[]>,
   signal?: AbortSignal,
 ): Promise<SessionInfo[]> {
+  if (signal) return retryUnavailable(load, signal)
   const flightKey = JSON.stringify([serverStore.getActiveServerGeneration(), key])
   const current = listFlights.get(flightKey)
   if (current) {
-    if (current.revision === sessionListRevision) return signal ? raceWithSignal(current.promise, signal) : current.promise
-    const joined = current.promise.catch(() => undefined).then(() => sharedSessionList(key, load))
-    return signal ? raceWithSignal(joined, signal) : joined
+    if (current.revision === sessionListRevision) return current.promise
+    return current.promise.catch(() => undefined).then(() => sharedSessionList(key, load))
   }
   const entry = { revision: sessionListRevision, promise: retryUnavailable(load).finally(() => {
     if (listFlights.get(flightKey) === entry) listFlights.delete(flightKey)
   }) }
   listFlights.set(flightKey, entry)
-  return signal ? raceWithSignal(entry.promise, signal) : entry.promise
+  return entry.promise
 }
 
 /**
@@ -281,7 +281,6 @@ const BRANCH_PAGE_MAX_BYTES = 128 * 1024
 const BRANCH_LARGE_ENTRY_MAX_BYTES = 4 * 1024 * 1024
 const sessionRefreshFlights = new Map<string, { promise: Promise<void>; dirty: boolean; includeLive: boolean }>()
 const branchOnlyFlights = new Map<string, { promise: Promise<void>; dirty: boolean; includeLive: boolean }>()
-const sessionStateFlights = new Map<string, { promise: Promise<void>; dirty: boolean }>()
 
 /** 普通历史使用小页；单条正文超限时扩大预算，不把原生记录截断或跳过。 */
 async function readHistoryPage<T>(
@@ -640,13 +639,20 @@ export function refreshPiBranch(
   signal?: AbortSignal,
   options: { includeLiveMessage?: boolean } = {},
 ): Promise<void> {
+  if (signal) return (async () => {
+    const invalidatedBySettlement = await refreshPiBranchOnce(sessionId, signal, options.includeLiveMessage)
+    if (invalidatedBySettlement) {
+      signal.throwIfAborted()
+      await refreshPiBranchOnce(sessionId, signal, options.includeLiveMessage)
+    }
+  })()
   const generation = serverStore.getActiveServerGeneration()
   const key = `${generation}:${sessionId}`
   const existing = branchRefreshFlights.get(key)
   if (existing) {
     existing.dirty = true
     existing.includeLive ||= Boolean(options.includeLiveMessage)
-    return signal ? raceWithSignal(existing.promise, signal) : existing.promise
+    return existing.promise
   }
   const entry = { promise: Promise.resolve(), dirty: false, includeLive: Boolean(options.includeLiveMessage) }
   const flight = (async () => {
@@ -665,8 +671,7 @@ export function refreshPiBranch(
   })
   entry.promise = flight
   branchRefreshFlights.set(key, entry)
-  // 调用者的 signal 只门控其自身等待；已有信号版的结算重读由 dirty 轮次覆盖。
-  return signal ? raceWithSignal(flight, signal) : flight
+  return flight
 }
 
 export function settlePiLiveMessage(sessionId: string): void {
@@ -718,34 +723,14 @@ async function refreshPiBranchOnce(sessionId: string, signal?: AbortSignal, incl
  */
 export async function refreshPiSessionState(sessionId: string, signal?: AbortSignal): Promise<void> {
   const serverGeneration = serverStore.getActiveServerGeneration()
-  const key = `${serverGeneration}:${sessionId}`
-  const existing = sessionStateFlights.get(key)
-  if (existing) {
-    // 合流等待者请求追读一轮：期间到来的状态事件不能被在途快照吞掉。
-    existing.dirty = true
-    return signal ? raceWithSignal(existing.promise, signal) : existing.promise
-  }
-  const entry = { promise: Promise.resolve(), dirty: false }
-  const flight = (async () => {
-    do {
-      entry.dirty = false
-      const requestVersion = piSessionStateStore.beginRequest(sessionId)
-      const snapshot = await transport.getPiSessionState(sessionId)
-      if (serverStore.getActiveServerGeneration() !== serverGeneration) return
-      const currentRequest = piSessionStateStore.isRequestCurrent(sessionId, requestVersion)
-      const { liveToolOutput, ...state } = isJsonObject(snapshot) ? snapshot : {}
-      if (!piSessionStateStore.setStateIfCurrent(sessionId, state, requestVersion)) continue
-      if (!currentRequest) continue
-      reconcilePiSessionSnapshot(sessionId, liveToolOutput)
-    } while (entry.dirty && serverStore.getActiveServerGeneration() === serverGeneration)
-  })()
-  entry.promise = flight
-  sessionStateFlights.set(key, entry)
-  try {
-    await (signal ? raceWithSignal(flight, signal) : flight)
-  } finally {
-    if (sessionStateFlights.get(key) === entry) sessionStateFlights.delete(key)
-  }
+  const requestVersion = piSessionStateStore.beginRequest(sessionId)
+  const snapshot = await transport.getPiSessionState(sessionId, signal)
+  if (serverStore.getActiveServerGeneration() !== serverGeneration) return
+  const currentRequest = piSessionStateStore.isRequestCurrent(sessionId, requestVersion)
+  const { liveToolOutput, ...state } = isJsonObject(snapshot) ? snapshot : {}
+  if (!piSessionStateStore.setStateIfCurrent(sessionId, state, requestVersion)) return
+  if (!currentRequest) return
+  reconcilePiSessionSnapshot(sessionId, liveToolOutput)
 }
 
 function reconcilePiSessionSnapshot(sessionId: string, output?: JsonValue): void {
@@ -1233,8 +1218,6 @@ const modelFlights = new Map<string, Promise<Model<Api>[]>>()
 
 export async function loadPiModels(signal?: AbortSignal): Promise<Model<Api>[]> {
   const serverGeneration = serverStore.getActiveServerGeneration()
-  // 已同步同服同版本直接复用；providerRevision 变化由管理事件先 bump syncVersion 再触发本函数。
-  if (piModelsStore.isSynced()) return piModelsStore.getModels() as Model<Api>[]
   const syncVersion = piModelsStore.getSyncVersion()
   const key = `${serverGeneration}:${syncVersion}`
   const existing = modelFlights.get(key)

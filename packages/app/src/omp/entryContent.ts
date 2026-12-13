@@ -37,30 +37,34 @@ export async function hydrateEntryContent(page: PiBranchPage, read: ReadChunk, s
       const item = original as unknown as JsonObject
       if (item.type !== 'ompiui.entry_ref' || !isJsonObject(item.contentRef)) return original
       const ref = item.contentRef
+      const entryId = item.id
+      const etag = ref.etag
+      const totalChars = ref.totalChars
+      if (typeof entryId !== 'string' || typeof etag !== 'string' || typeof totalChars !== 'number') throw new Error('Invalid entry content reference')
       if (cacheScope) {
-        const cached = hydratedEntryCache.get(hydratedCacheKey(cacheScope.generation, cacheScope.sessionId, item.id, ref.etag, ref.totalChars))
+        const cached = hydratedEntryCache.get(hydratedCacheKey(cacheScope.generation, cacheScope.sessionId, entryId, etag, totalChars))
         if (cached) { changed = true; return cached }
       }
       const chunks: string[] = []
       let offset = 0
-      while (offset < ref.totalChars) {
+      while (offset < totalChars) {
         signal?.throwIfAborted()
-        const chunk = await read(item.id, offset, ref.etag)
+        const chunk = await read(entryId, offset, etag)
         signal?.throwIfAborted()
-        if (chunk.entryId !== item.id || chunk.etag !== ref.etag || chunk.offset !== offset ||
-          chunk.totalChars !== ref.totalChars || typeof chunk.content !== 'string' ||
+        if (chunk.entryId !== entryId || chunk.etag !== etag || chunk.offset !== offset ||
+          chunk.totalChars !== totalChars || typeof chunk.content !== 'string' ||
           typeof chunk.nextOffset !== 'number' || chunk.nextOffset !== offset + chunk.content.length ||
-          chunk.nextOffset <= offset || chunk.nextOffset > ref.totalChars)
+          chunk.nextOffset <= offset || chunk.nextOffset > totalChars)
           throw new Error('Entry content changed or its chunks are incomplete')
         chunks.push(chunk.content)
         offset = chunk.nextOffset
       }
       const restored: unknown = JSON.parse(chunks.join(''))
-      if (!isJsonObject(restored) || restored.id !== item.id) throw new Error('Invalid restored entry identity')
+      if (!isJsonObject(restored) || restored.id !== entryId) throw new Error('Invalid restored entry identity')
       changed = true
       const restoredEntry = restored as unknown as PiBranchPage['items'][number]
       if (cacheScope) {
-        const key = hydratedCacheKey(cacheScope.generation, cacheScope.sessionId, item.id, ref.etag, ref.totalChars)
+        const key = hydratedCacheKey(cacheScope.generation, cacheScope.sessionId, entryId, etag, totalChars)
         hydratedEntryCache.delete(key)
         hydratedEntryCache.set(key, restoredEntry)
         while (hydratedEntryCache.size > HYDRATED_ENTRY_CACHE_MAX) hydratedEntryCache.delete(hydratedEntryCache.keys().next().value!)

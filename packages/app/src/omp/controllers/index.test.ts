@@ -3,7 +3,7 @@ import { afterEach,describe,expect,it,vi } from 'vitest'
 import type { JsonObject } from '@ompiui/protocol'
 import type { PiBranchPage } from '../domain/index.js'
 import * as transport from '../transport/index.js'
-import { loadPiSessionTools,loadPiSessionRegistry,loadPiSessionData,refreshPiSessionState,refreshPiBranch,returnToLatestPiBranch,forkPiSession,navigatePiTree,deletePiSession,invalidatePiSessionList } from './index.js'
+import { loadPiSessionTools,loadPiSessionRegistry,loadPiSessionData,refreshPiSessionState,refreshPiBranch,returnToLatestPiBranch,forkPiSession,navigatePiTree,deletePiSession,invalidatePiSessionList,loadPiSessions } from './index.js'
 import { piSessionStateStore,piBranchStore } from '../state/index.js'
 import { ompSubagentStore } from '../ompSubagentStore'
 import { liveToolOutputStore } from '../liveToolOutput'
@@ -289,16 +289,14 @@ describe('concurrent read coalescing', () => {
   })
 
   it('invalidates the session list before a deleted session can be written back', async () => {
-    const listing = deferred<Awaited<ReturnType<typeof transport.listAllPiSessions>>>()
-    const read = vi.spyOn(transport, 'listAllPiSessions').mockReturnValue(listing.promise)
+    const sessions = [{ id: 'gone', path: 'C:/work/gone.jsonl', directory: 'C:/work' }] as Awaited<ReturnType<typeof transport.listAllPiSessions>>
+    const read = vi.spyOn(transport, 'listAllPiSessions').mockResolvedValue(sessions)
     vi.spyOn(transport, 'deletePiSession').mockResolvedValue(null)
-    const stale = loadPiSessionData('session-a')
-    void stale
-    const firstList = import('./index.js').then(m => m.loadPiSessions())
-    void firstList
-    invalidatePiSessionList()
-    listing.resolve([])
-    await deletePiSession('C:/work', 'C:\\work\\gone.jsonl')
+    await loadPiSessions()
     expect(read).toHaveBeenCalledTimes(1)
+    invalidatePiSessionList()
+    await deletePiSession('C:/work', 'C:\\work\\gone.jsonl')
+    await loadPiSessions()
+    expect(read).toHaveBeenCalledTimes(2)
   })
 })
