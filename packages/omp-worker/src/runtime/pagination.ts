@@ -284,10 +284,8 @@ function buildEntriesPage<T>(
         throw Object.assign(new Error("entry exceeds the page byte limit"), {
           code: "FILE_TOO_LARGE",
         });
-      // Roll back this item's metadata activation; it was never selected.
-      if (addedAssocBytes) assocEntryBytes -= addedAssocBytes;
-      if (addedOwnerBytes) ownerJsonBytes -= addedOwnerBytes;
-      if (addedAliasBytes) aliasEntryBytes -= addedAliasBytes;
+      // The final metadata below is assembled from selected ids only, so a
+      // rejected candidate needs no rollback beyond its id.
       selectedIds.delete(String(item.id));
       break;
     }
