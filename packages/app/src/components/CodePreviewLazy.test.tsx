@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { CodePreviewFallback, LazyCodePreview } from './CodePreviewLazy'
+
+vi.mock('../store/themeStore', () => ({ themeStore: { subscribe: () => () => {}, getSnapshot: () => ({ codeWordWrap: false, codeFontScale: 0 }) } }))
 import {
   AVAILABLE_CODE_BLOCK_THEMES,
   DEFAULT_CODE_BLOCK_THEME_DARK,
@@ -38,9 +40,9 @@ describe('CodePreviewFallback', () => {
     expect(screen.getByText(/second line/)).toBeInTheDocument()
   })
 
-  it('keeps wordWrap=false from wrapping so the fallback does not jump width', () => {
+  it('uses the theme default (no wrap) when wordWrap is omitted', () => {
     const { container } = render(
-      <CodePreviewFallback code={'x'.repeat(200)} language="text" wordWrap={false} />,
+      <CodePreviewFallback code={'x'.repeat(200)} language="text" />,
     )
     const pre = container.querySelector('pre')
     expect(pre).not.toBeNull()
@@ -68,5 +70,16 @@ describe('codeBlockThemes (build-injected catalog)', () => {
     expect(normalizeCodeBlockTheme(DEFAULT_CODE_BLOCK_THEME_LIGHT, DEFAULT_CODE_BLOCK_THEME_DARK)).toBe(
       DEFAULT_CODE_BLOCK_THEME_LIGHT,
     )
+  })
+})
+
+describe('LazyCodePreview editable failure', () => {
+  it('offers an editable textarea when the editor chunk fails in edit mode', async () => {
+    editorLoad.fail = true
+    const onChange = vi.fn()
+    render(<LazyCodePreview code="draft text" language="text" readOnly={false} onChange={onChange} />)
+    const box = await screen.findByDisplayValue('draft text')
+    fireEvent.change(box, { target: { value: 'edited' } })
+    expect(onChange).toHaveBeenCalledWith('edited')
   })
 })

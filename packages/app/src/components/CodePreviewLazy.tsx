@@ -1,7 +1,8 @@
-import { Component, createElement, lazy, Suspense, useState, type ComponentProps, type ErrorInfo, type ReactNode } from 'react'
+import { Component, createElement, lazy, Suspense, useState, useSyncExternalStore, type ComponentProps, type ErrorInfo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CodePreview as CodePreviewComponent } from './CodePreview'
 import { globalErrorHandler } from '../utils/errorHandling'
+import { themeStore } from '../store/themeStore'
 
 type CodePreviewProps = ComponentProps<typeof CodePreviewComponent>
 
@@ -33,7 +34,8 @@ class LazyLoadBoundary extends Component<
  * 避免 chunk 到达前空白或高度跳动。只读文本盒，无 Codemirror 依赖。
  */
 export function CodePreviewFallback({ code, maxHeight, wordWrap }: CodePreviewProps) {
-  const wrap = wordWrap !== false
+  const { codeWordWrap } = useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot)
+  const wrap = wordWrap ?? codeWordWrap
   return createElement(
     'pre',
     {
@@ -55,10 +57,20 @@ const InnerCodePreview = lazy(() =>
 
 function CodePreviewFailedFallback(props: CodePreviewProps & { onRetry: () => void }) {
   const { t } = useTranslation(['components', 'common'])
-  const { onRetry, ...rest } = props
+  const { onRetry, code, onChange, readOnly, ...rest } = props
+  const editable = readOnly === false && typeof onChange === 'function'
   return (
     <div className="flex flex-col gap-2">
-      <CodePreviewFallback {...rest} />
+      {editable ? (
+        <textarea
+          value={code}
+          onChange={event => onChange(event.target.value)}
+          className="min-h-32 w-full resize-y overflow-auto p-3 font-mono text-sm leading-6 text-text-200 outline-none"
+          style={{ maxHeight: rest.maxHeight }}
+        />
+      ) : (
+        <CodePreviewFallback code={code} {...rest} />
+      )}
       <button
         type="button"
         onClick={onRetry}
