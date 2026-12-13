@@ -264,6 +264,7 @@ export function createStaticServer(root: string): StaticServer | undefined {
     if (servedEncoding) headers["content-encoding"] = servedEncoding;
     else if (streamGzip) headers["content-encoding"] = "gzip";
     else headers["content-length"] = Math.max(0, end - start + 1);
+    if (compressed) headers["content-length"] = compressed.length;
     res.writeHead(status, headers);
     if (headOnly) {
       res.end();
