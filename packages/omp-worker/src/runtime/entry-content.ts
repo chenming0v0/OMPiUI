@@ -87,7 +87,7 @@ export function entryContentChunk(entry: JsonObject, projected: JsonObject, offs
     throw Object.assign(new Error("entry changed during content read"), { code: "STALE_REVISION" })
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > value.text.length)
     throw Object.assign(new Error("invalid entry content offset"), { code: "INVALID_REQUEST" })
-  let nextOffset = Math.min(value.text.length, offset + 64 * 1024)
+  let nextOffset = Math.min(value.text.length, offset + 256 * 1024)
   if (nextOffset < value.text.length && value.text.charCodeAt(nextOffset) >= 0xdc00 && value.text.charCodeAt(nextOffset) <= 0xdfff)
     nextOffset--
   return {
