@@ -1,7 +1,7 @@
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest'
 import {
 clearPiQueue,
-createPiSession,fetchPiRegistry,getHostTerminalWebSocketUrl,mintPairInvite,
+createPiSession,getHostTerminalWebSocketUrl,mintPairInvite,
 promptPi,
 postHostCommand,
 readHostFile,
@@ -250,9 +250,16 @@ describe('transport retry and response contracts', () => {
 })
 
 describe('fetchPiRegistry ETag caching', () => {
-  beforeEach(() => {
+  let fetchPiRegistry: typeof import('./index.js').fetchPiRegistry
+  let serverStore: typeof import('../../store/serverStore').serverStore
+
+  beforeEach(async () => {
     vi.useRealTimers()
     nativeFetchMock.mockReset()
+    // Each case needs a fresh registry cache and spies on that transport's store.
+    vi.resetModules()
+    serverStore = (await import('../../store/serverStore')).serverStore
+    fetchPiRegistry = (await import('./index.js')).fetchPiRegistry
     vi.spyOn(serverStore, 'getActiveToken').mockReturnValue('registry-token')
     vi.spyOn(serverStore, 'getActiveServerGeneration').mockReturnValue(7)
   })
