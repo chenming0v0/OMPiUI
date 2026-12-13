@@ -1036,7 +1036,9 @@ function App() {
           {settingsEverOpened ? (
             <SettingsDialog isOpen={settingsDialogOpen} onClose={closeSettings} initialTab={settingsInitialTab} />
           ) : null}
-          <CloseServiceDialog isOpen={showCloseDialog} closeToTray={closeToTray} onConfirm={confirmClose} onCancel={cancelClose} />
+        </Suspense>
+        <CloseServiceDialog isOpen={showCloseDialog} closeToTray={closeToTray} onConfirm={confirmClose} onCancel={cancelClose} />
+        <Suspense fallback={null}>
           {commandPaletteEverOpened ? (
             <CommandPalette
               isOpen={commandPaletteOpen}

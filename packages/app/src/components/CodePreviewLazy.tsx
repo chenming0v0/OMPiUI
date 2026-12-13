@@ -1,7 +1,27 @@
-import { createElement, lazy, Suspense, type ComponentProps } from 'react'
+import { Component, createElement, lazy, Suspense, type ComponentProps, type ErrorInfo, type ReactNode } from 'react'
 import type { CodePreview as CodePreviewComponent } from './CodePreview'
+import { globalErrorHandler } from '../utils/errorHandling'
 
 type CodePreviewProps = ComponentProps<typeof CodePreviewComponent>
+
+class LazyLoadBoundary extends Component<
+  { children: ReactNode; fallback: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false }
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    globalErrorHandler('lazy code preview failed', error, false, info.componentStack)
+  }
+
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children
+  }
+}
 
 /**
  * CodeMirror 加载前的静态文本兜底：与编辑器共用 maxHeight 与等宽回退，
@@ -30,9 +50,11 @@ const InnerCodePreview = lazy(() =>
 
 export function LazyCodePreview(props: CodePreviewProps) {
   return (
-    <Suspense fallback={<CodePreviewFallback {...props} />}>
-      <InnerCodePreview {...props} />
-    </Suspense>
+    <LazyLoadBoundary fallback={<CodePreviewFallback {...props} />}>
+      <Suspense fallback={<CodePreviewFallback {...props} />}>
+        <InnerCodePreview {...props} />
+      </Suspense>
+    </LazyLoadBoundary>
   )
 }
 

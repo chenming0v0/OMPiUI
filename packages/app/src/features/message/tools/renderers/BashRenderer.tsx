@@ -8,7 +8,7 @@
  * - exit code 内联在输出末尾
  */
 
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { MaximizeIcon, MinimizeIcon } from '../../../../components/Icons'
 import { CopyButton } from '../../../../components/ui'
@@ -25,6 +25,23 @@ import { serverStore } from '../../../../store/serverStore'
 import { descriptorFromDetails, listToolInteractions } from '../../../../omp/toolInteraction'
 import { toolInteractionStore, useToolInteractionDescriptor } from '../../../../omp/toolInteractionStore'
 import { FullOutputControl } from './FullOutputControl'
+
+class LazyTerminalBoundary extends Component<
+  { children: ReactNode; fallback: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false }
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true }
+  }
+
+  componentDidCatch() {}
+
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children
+  }
+}
 
 const ToolInteractionTerminal = lazy(() =>
   import('./ToolInteractionTerminal').then(module => ({ default: module.ToolInteractionTerminal })),
@@ -78,9 +95,11 @@ export function BashRenderer(props: ToolRendererProps) {
   // an effect-driven extra render.
   if (showTerminal && identity && attachedIdentity !== identity) setAttachedIdentity(identity)
   if (showTerminal && descriptor) return <>
-    <Suspense fallback={<StaticBashRenderer {...props} onFullscreenChange={undefined} />}>
-      <ToolInteractionTerminal descriptor={descriptor} serverId={serverId} readOnly={completed} onFullscreenChange={onFullscreenChange} />
-    </Suspense>
+    <LazyTerminalBoundary fallback={<StaticBashRenderer {...props} onFullscreenChange={undefined} />}>
+      <Suspense fallback={completed ? null : <StaticBashRenderer {...props} onFullscreenChange={undefined} />}>
+        <ToolInteractionTerminal descriptor={descriptor} serverId={serverId} readOnly={completed} onFullscreenChange={onFullscreenChange} />
+      </Suspense>
+    </LazyTerminalBoundary>
     {completed && <StaticBashRenderer {...props} onFullscreenChange={undefined} />}
   </>
   return <>
