@@ -388,6 +388,13 @@ function attachConnection(
       helloPending = false;
     }
     if (!sendResync()) return;
+    // pong 只证明连接存活，不依赖回放进度：先于事件回放交付，避免大回放
+    // 批次（64 帧/256KiB）把心跳推迟到批间隙、被客户端误判为半开连接。
+    while (pendingPongs > 0) {
+      if (!writeFrame({ type: "pong", protocolVersion: PROTOCOL_VERSION, t: Date.now() }))
+        return;
+      pendingPongs--;
+    }
     let batchBytes = 0;
     let batchFrames = 0;
     for (const [key, state] of [...subscribed]) {
@@ -417,11 +424,6 @@ function attachConnection(
       if (!complete) break;
     }
     if (!sendResync()) return;
-    while (pendingPongs > 0) {
-      if (!writeFrame({ type: "pong", protocolVersion: PROTOCOL_VERSION, t: Date.now() }))
-        return;
-      pendingPongs--;
-    }
     if (snapshotPending && ![...subscribed.values()].some((state) => state.dirty)) {
       snapshotPending = false;
       onSubscribe?.((message) => {
@@ -472,11 +474,13 @@ function attachConnection(
       return;
     }
     // 游标已追上时可直接发送实时事件，包括 hub 无法保留的大事件；
-    // 否则只保留游标工作，不复制事件正文。
+    // 直发成功后游标已到最新序号，只需在序号真正落后时才置 dirty 走回放，
+    // 避免每次实时事件都触发一趟全历史 filter 的空重放。
     if (!state.dirty && !helloPending && !Object.keys(resync).length &&
         (!pendingSends || eventWireFrame(event).bytes > 2 * 1024 * 1024) &&
         writeFrame({ channel: "event", event })) {
       state.cursor = event.cursor;
+      return;
     }
     state.dirty = true;
     schedulePump();

@@ -50,6 +50,7 @@ export type ToolDeltaServerMessage = {
 type ToolTextState = {
   text: string;
   sequence: number;
+  bytes: number;
 };
 
 function stateKey(envelope: EventEnvelope, toolCallId: string): string {
@@ -137,16 +138,16 @@ class BoundedToolStates {
 
   /** LRU touch on commit; evict least-recently-used until the bounds hold. */
   commit(key: string, state: ToolTextState): boolean {
-    const bytes = utf8Bytes(state.text);
+    const bytes = state.bytes;
     if (bytes > MAX_TOTAL_BYTES) return false;
     const previous = this.states.get(key);
-    if (previous) this.totalBytes -= utf8Bytes(previous.text);
+    if (previous) this.totalBytes -= previous.bytes;
     this.states.delete(key);
     while (this.states.size >= MAX_KEYS || this.totalBytes + bytes > MAX_TOTAL_BYTES) {
       const oldest = this.states.keys().next().value;
       if (oldest === undefined) break;
       const evicted = this.states.get(oldest)!;
-      this.totalBytes -= utf8Bytes(evicted.text);
+      this.totalBytes -= evicted.bytes;
       this.states.delete(oldest);
     }
     this.states.set(key, state);
@@ -157,7 +158,7 @@ class BoundedToolStates {
   delete(key: string): void {
     const previous = this.states.get(key);
     if (!previous) return;
-    this.totalBytes -= utf8Bytes(previous.text);
+    this.totalBytes -= previous.bytes;
     this.states.delete(key);
   }
 
@@ -168,7 +169,7 @@ class BoundedToolStates {
 }
 
 function seed(text: string, sequence: number): ToolTextState {
-  return { text, sequence };
+  return { text, sequence, bytes: utf8Bytes(text) };
 }
 
 /** Monotonic commit: never roll state backward on replayed older frames. */
@@ -211,10 +212,11 @@ export function createToolUpdateDeltaEncoder(): ToolUpdateDeltaEncoder {
       }
       const appended = shape.text.slice(previous.text.length);
       if (!appended && !isEnd) return { frame: full, commit: seedCommit };
-      if (utf8Bytes(shape.text) > MAX_TOTAL_BYTES) {
+      const shapeBytes = previous.bytes + utf8Bytes(appended);
+      if (shapeBytes > MAX_TOTAL_BYTES) {
         return { frame: full, commit: clearCommit };
       }
-      if (appended && utf8Bytes(appended) >= utf8Bytes(shape.text)) {
+      if (appended && utf8Bytes(appended) >= shapeBytes) {
         return { frame: full, commit: isEnd ? clearCommit : seedCommit };
       }
       const frame: ToolDeltaServerMessage = {
@@ -283,7 +285,8 @@ export function createToolUpdateDeltaDecoder(): ToolUpdateDeltaDecoder {
         throw new ToolDeltaGapError(`tool delta base mismatch for ${shape.toolCallId}`);
       }
       const text = previous.text + shape.text;
-      if (utf8Bytes(text) > MAX_TOTAL_BYTES) {
+      const textBytes = previous.bytes + utf8Bytes(shape.text);
+      if (textBytes > MAX_TOTAL_BYTES) {
         states.delete(key);
         throw new ToolDeltaGapError(`tool delta exceeds retained bound for ${shape.toolCallId}`);
       }
@@ -291,7 +294,7 @@ export function createToolUpdateDeltaDecoder(): ToolUpdateDeltaDecoder {
       // Reconstruct first, then clear/update state: an end delta consumes the
       // base and must not retain it; an update delta advances the base.
       if (shape.kind === "end") states.delete(key);
-      else if (!states.commit(key, { text, sequence: envelope.cursor.sequence })) {
+      else if (!states.commit(key, { text, sequence: envelope.cursor.sequence, bytes: textBytes })) {
         states.delete(key);
         throw new ToolDeltaGapError(`tool delta state bound exceeded for ${shape.toolCallId}`);
       }

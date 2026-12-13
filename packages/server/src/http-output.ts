@@ -28,8 +28,8 @@ export function selectHttpEncoding(header: string | undefined): HttpContentEncod
   return undefined;
 }
 
-export function compressHttpJson(data: string, encoding: HttpContentEncoding): Promise<Buffer> {
-  const input = Buffer.from(data);
+export function compressHttpJson(data: string | Buffer, encoding: HttpContentEncoding): Promise<Buffer> {
+  const input = Buffer.isBuffer(data) ? data : Buffer.from(data);
   return new Promise((resolve, reject) => {
     const callback = (error: Error | null, compressed: Buffer) => {
       if (error) reject(error);
@@ -82,6 +82,11 @@ export function reserveHttpOutput(res: ServerResponse, bytes: number): { hold():
       };
     },
   };
+}
+
+/** Buffer 载荷的 UTF-8 字节数即其长度；字符串载荷才需要编码测量。 */
+export function httpPayloadBytes(payload: string | Buffer): number {
+  return typeof payload === "string" ? Buffer.byteLength(payload) : payload.length;
 }
 
 export function writeHttpOutput(res: ServerResponse, payload: string | Buffer): void {

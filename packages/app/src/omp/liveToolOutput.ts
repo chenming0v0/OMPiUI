@@ -54,8 +54,14 @@ export const liveToolOutputStore = {
     }
     outputs.delete(toolCallId)
     outputs.set(toolCallId, { sessionId, text, position, updated: Date.now() })
-    for (const [id, entry] of outputs) {
-      if (outputs.size > MAX_OUTPUTS || Date.now() - entry.updated > 10 * 60 * 1000) outputs.delete(id)
+    // 超限才全量清扫：每次 set 都遍历全部输出（含未到期条目）纯属重复工作；
+    // 到期条目由下一次超限 set 或 clearSession/delete 清理，get 路径不依赖清扫。
+    if (outputs.size > MAX_OUTPUTS) {
+      const now = Date.now()
+      for (const [id, entry] of outputs) {
+        if (outputs.size <= MAX_OUTPUTS && now - entry.updated <= 10 * 60 * 1000) break
+        outputs.delete(id)
+      }
     }
     notify()
   },

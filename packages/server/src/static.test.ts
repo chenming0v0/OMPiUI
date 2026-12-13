@@ -203,6 +203,34 @@ test("range responses preserve multipart, suffix, HEAD, and cache metadata", asy
   });
 });
 
+test("conditional requests short-circuit before reading or compressing a cold cached file", async () => {
+  await withWebRootAsync(async (root) => {
+    // >1KiB compressible body so the encoding path is taken.
+    writeFileSync(join(root, "assets", "big-a1b2c3d4.js"), "console.log(1);\n".repeat(200));
+    const server = createStaticServer(root)!;
+    const first = await collect((res) =>
+      server.serve(
+        { method: "GET", headers: { "accept-encoding": "br" } } as never,
+        res as never,
+        "/assets/big-a1b2c3d4.js",
+      ),
+    );
+    assert.equal(first.status, 200);
+    assert.equal(first.headers["content-encoding"], "br");
+    const etag = first.headers.etag!;
+    assert.ok(etag.includes("-br"));
+    const second = await collect((res) =>
+      server.serve(
+        { method: "GET", headers: { "accept-encoding": "br", "if-none-match": etag } } as never,
+        res as never,
+        "/assets/big-a1b2c3d4.js",
+      ),
+    );
+    assert.equal(second.status, 304);
+    assert.equal(second.body, "");
+  });
+});
+
 test("redundant ranges transfer each byte once and ignore unsatisfiable members", async () => {
   await withWebRootAsync(async root => {
     const server = createStaticServer(root)!

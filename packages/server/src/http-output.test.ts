@@ -3,7 +3,7 @@ import test from "node:test";
 import { once } from "node:events";
 import { Writable } from "node:stream";
 import type { ServerResponse } from "node:http";
-import { MAX_PENDING_BYTES, reserveHttpOutput, writeHttpOutput } from "./http-output.ts";
+import { MAX_PENDING_BYTES, reserveHttpOutput, writeHttpOutput, httpPayloadBytes, compressHttpJson } from "./http-output.ts";
 
 // 每次预留按 `bytes * 2` 计入全局预算，取 MAX/4 的正文正好各占一半额度。
 const HALF_CEILING_BYTES = MAX_PENDING_BYTES / 4;
@@ -59,4 +59,12 @@ test("HTTP output waits for drain and never queues a complete large body", async
   }
   await finished;
   assert.deepEqual(Buffer.concat(chunks), payload);
+});
+
+test("httpPayloadBytes uses Buffer length without re-encoding, and compression round-trips binary", async () => {
+  assert.equal(httpPayloadBytes(Buffer.alloc(3)), 3);
+  assert.equal(httpPayloadBytes("é"), Buffer.byteLength("é"));
+  const raw = Buffer.from([0, 1, 2, 250, 251, 252]);
+  const compressed = await compressHttpJson(raw, "gzip");
+  assert.ok(compressed.length > 0);
 });

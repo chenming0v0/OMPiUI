@@ -2,9 +2,9 @@ import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { brotliCompress, constants, createGzip, gzip } from "node:zlib";
+import { createGzip } from "node:zlib";
 import { pipeline } from "node:stream";
-import { selectHttpEncoding, type HttpContentEncoding } from "./http-output.js";
+import { selectHttpEncoding, compressHttpJson, type HttpContentEncoding } from "./http-output.js";
 
 /**
  * Static hosting for the web client — lets a browser (desktop or phone) hit
@@ -70,20 +70,6 @@ function cachePutCompressed(key: string, value: Buffer): void {
   }
   compressedCache.set(key, value);
   compressedCacheBytes += value.length;
-}
-
-function compressBuffer(raw: Buffer, encoding: HttpContentEncoding): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const callback = (error: Error | null, result: Buffer) => {
-      if (error) reject(error);
-      else resolve(result);
-    };
-    if (encoding === "br") {
-      brotliCompress(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }, callback);
-    } else {
-      gzip(raw, callback);
-    }
-  });
 }
 
 /** Resolve a URL path inside root; returns undefined for traversal attempts. */
@@ -302,8 +288,30 @@ export function createStaticServer(root: string): StaticServer | undefined {
       finish(undefined, undefined);
       return true;
     }
+    // 条件请求先行短路：压缩变体的 ETag 只由 size+mtime+encoding 确定，
+    // 与 finish 内的 304 判断同源。命中时跳过整文件读盘与压缩飞行。
+    // 仅当将要服务的正是该编码变体时短路；flight 溢出降级 gzip 的情形
+    // 仍走 finish 的流式路径核对真实变体，不在此误判。
+    {
+      const expectedEtag = `W/"${stat.size.toString(16)}-${stat.mtimeMs.toString(16)}-${encoding === "br" ? "br" : "gzip"}"`;
+      const ifNoneMatch = String(req.headers["if-none-match"] ?? "")
+        .split(",")
+        .map((value) => value.trim());
+      const notModified =
+        ifNoneMatch.some((value) => value === "*" || value === expectedEtag) ||
+        (!req.headers["if-none-match"] &&
+          req.headers["if-modified-since"] &&
+          stat.mtimeMs < Date.parse(req.headers["if-modified-since"]) + 1000);
+      if (notModified) {
+        finish(undefined, encoding);
+        return true;
+      }
+    }
     const hit = compressedCache.get(cacheKey);
     if (hit) {
+      // FIFO 命中刷新序：热点条目不因插入序淘汰而被误逐（键/字节预算不变）。
+      compressedCache.delete(cacheKey);
+      compressedCache.set(cacheKey, hit);
       finish(hit, encoding);
       return true;
     }
@@ -326,7 +334,7 @@ export function createStaticServer(root: string): StaticServer | undefined {
       flight = (async (): Promise<Buffer | undefined> => {
         try {
           const raw = await readFile(path);
-          const result = await compressBuffer(raw, encoding);
+          const result = await compressHttpJson(raw, encoding);
           if (result.length < stat.size) {
             cachePutCompressed(cacheKey, result);
             return result;
@@ -354,19 +362,27 @@ export function createStaticServer(root: string): StaticServer | undefined {
     serve(req, res, urlPath) {
       const headOnly = req.method === "HEAD";
       const resolved = resolveStaticPath(root, urlPath);
-      if (resolved && existsSync(resolved) && statSync(resolved).isFile()) {
-        let physicalPath: string;
+      if (resolved) {
+        let isFile = false;
         try {
-          physicalPath = realpathSync.native(resolved);
+          isFile = statSync(resolved).isFile();
         } catch {
-          return false;
+          isFile = false;
         }
-        if (!isInsideRoot(physicalPath)) return false;
-        const fingerprinted =
-          /[.-][0-9a-zA-Z_-]{8,}\.(js|css|woff2?|png|jpg|svg|webp)$/.test(
-            physicalPath,
-          );
-        return sendFile(req, res, physicalPath, headOnly, fingerprinted);
+        if (isFile) {
+          let physicalPath: string;
+          try {
+            physicalPath = realpathSync.native(resolved);
+          } catch {
+            return false;
+          }
+          if (!isInsideRoot(physicalPath)) return false;
+          const fingerprinted =
+            /[.-][0-9a-zA-Z_-]{8,}\.(js|css|woff2?|png|jpg|svg|webp)$/.test(
+              physicalPath,
+            );
+          return sendFile(req, res, physicalPath, headOnly, fingerprinted);
+        }
       }
       // SPA fallback：客户端路由的路径都回 index.html
       if (!extname(urlPath)) {

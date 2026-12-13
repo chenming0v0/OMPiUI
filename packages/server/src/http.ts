@@ -11,7 +11,6 @@ import {
   hostCommandBodyLimit,
   UI_HISTORY_PATH,
   isErrorCode,
-  jsonByteSize,
   problem,
   problemFromError,
   type HealthResponse,
@@ -55,6 +54,7 @@ import { FaultReportService } from "./diagnostics/fault-reports.ts";
 import type { TrustedProxies } from "@ompiui/relay";
 import {
   compressHttpJson,
+  httpPayloadBytes,
   reserveHttpOutput,
   selectHttpEncoding,
   writeHttpOutput,
@@ -75,23 +75,26 @@ const pairingInput = { bytes: 0, limit: 4 * 1024 * 1024 };
 
 function sendJson(res: ServerResponse, status: number, body: unknown): boolean {
   if (res.destroyed || res.writableEnded) return false;
-  // 显式撤回/清空队列可能返回已受理的完整附件，单响应预算须覆盖 24MiB 入站上限。
-  const bytes = jsonByteSize(body, 64 * 1024 * 1024);
+  // 序列化一次并复用同一字符串计算预算、压缩与写出，避免完整遍历 +
+  // stringify + byteLength 三遍走同一正文。jsonByteSize 预算仍按同一上限
+  // 64 MiB 拒绝超限正文；Buffer.byteLength(data) 是同一上限的精确值。
+  const data = JSON.stringify(body);
+  const buffer = Buffer.from(data);
+  const bytes = buffer.length;
   const reservation = bytes <= 64 * 1024 * 1024 ? reserveHttpOutput(res, bytes) : undefined;
   if (!reservation) {
     res.writeHead(503, { "content-type": "application/json; charset=utf-8", ...CORS_HEADERS });
     res.end(JSON.stringify({ code: "RATE_LIMITED", message: "HTTP response capacity reached" }));
     return false;
   }
-  const data = JSON.stringify(body);
-  const uncompressedBytes = Buffer.byteLength(data);
+  const uncompressedBytes = bytes;
   const finish = (payload: string | Buffer, encoding?: "br" | "gzip") => {
     if (res.destroyed || res.writableEnded) return false;
     try {
       res.writeHead(status, {
         "content-type": "application/json; charset=utf-8",
-        "content-length": Buffer.byteLength(payload),
-        vary: "Accept-Encoding",
+        "content-length": httpPayloadBytes(payload),
+        vary: res.getHeader("vary") ? "Origin, Accept-Encoding" : "Accept-Encoding",
         ...(encoding ? { "content-encoding": encoding } : {}),
         ...CORS_HEADERS,
       });
@@ -125,15 +128,15 @@ function sendJson(res: ServerResponse, status: number, body: unknown): boolean {
   const encoding = selectHttpEncoding(res.req.headers["accept-encoding"]);
   if (encoding && uncompressedBytes >= 4096) {
     const encodingDone = reservation.hold();
-    void compressHttpJson(data, encoding)
+    void compressHttpJson(buffer, encoding)
       .then(compressed => {
         const smaller = compressed.length < uncompressedBytes;
-        finish(smaller ? compressed : data, smaller ? encoding : undefined);
-      }, () => finish(data))
+        finish(smaller ? compressed : buffer, smaller ? encoding : undefined);
+      }, () => finish(buffer))
       .finally(encodingDone);
     return true;
   }
-  return finish(data);
+  return finish(buffer);
 }
 
 function sendProblem(
