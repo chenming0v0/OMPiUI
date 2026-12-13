@@ -15,6 +15,9 @@ import {
   createToolUpdateDeltaDecoder,
   ToolDeltaGapError,
   type ToolUpdateDeltaDecoder,
+  createMessagePatchDeltaDecoder,
+  MessagePatchDeltaGapError,
+  type MessagePatchDeltaDecoder,
 } from '@ompiui/protocol'
 import type { AgentMessage, AgentSessionEvent, PiLiveMessage, ToolResultMessage } from './domain/index.js'
 import type { ProviderAuthEvent, SessionsActivitySnapshot, SessionActivityStatus } from '@ompiui/protocol'
@@ -159,6 +162,7 @@ class PiEventStream {
 
   private ws: PiSocket | null = null
   private readonly toolDeltaDecoder: ToolUpdateDeltaDecoder = createToolUpdateDeltaDecoder()
+  private readonly patchDeltaDecoder: MessagePatchDeltaDecoder = createMessagePatchDeltaDecoder()
   private readonly diagnostics = new BrowserDiagnostics(message => this.send(message))
   private lastCloseCode: number | undefined
   private lastProblemCode: string | undefined
@@ -457,6 +461,7 @@ class PiEventStream {
     // every socket teardown (reconnect/server switch/unsubscribe) clears
     // decoder bases that the next connection's server encoder will not have.
     this.toolDeltaDecoder.reset()
+    this.patchDeltaDecoder.reset()
     if (reason !== 'protocol_problem') this.lastProblemCode = undefined
     if (!this.hasSubscriptions()) {
       this.resyncGeneration++
@@ -491,6 +496,7 @@ class PiEventStream {
 
   private openSocket(): void {
     this.toolDeltaDecoder.reset()
+    this.patchDeltaDecoder.reset()
     setEventStreamState('connecting', this.reconnectAttempts)
     const url = new URL(wsEventsUrl())
     const token = getPiAuthToken()
@@ -539,6 +545,7 @@ class PiEventStream {
     ws.onclose = event => {
       if (this.ws !== ws) return
       this.toolDeltaDecoder.reset()
+      this.patchDeltaDecoder.reset()
       faultSocketClosed(event.code)
       setEventStreamState('disconnected', this.reconnectAttempts)
       if (this.stableTimer) clearTimeout(this.stableTimer)
@@ -605,7 +612,7 @@ class PiEventStream {
       const cursor = this.cursors.get(eventStreamKey(stream))
       if (cursor) cursors[eventStreamKey(stream)] = cursor
     }
-    this.send({ type: 'subscribe', protocolVersion: PROTOCOL_VERSION, streams, cursors, terminalSecret: getOptionalTerminalSecret(), toolUpdateDelta: 1 })
+    this.send({ type: 'subscribe', protocolVersion: PROTOCOL_VERSION, streams, cursors, terminalSecret: getOptionalTerminalSecret(), toolUpdateDelta: 1, messagePatchDelta: 1 })
 
     // Subscribe-time reads are debounced on a fresh socket; after a reconnect,
     // pull immediately so active state is restored before the next heartbeat cycle.
@@ -650,6 +657,24 @@ class PiEventStream {
       // A decoder-only reset cannot clear the server encoder's base for this
       // connection; reconnect so both sides restart from a full frame.
       this.closeSocket('tool_delta_gap')
+      this.scheduleReconnect()
+      return
+    }
+    try {
+      message = this.patchDeltaDecoder.decode(message)
+    } catch (error) {
+      if (!(error instanceof MessagePatchDeltaGapError)) throw error
+      const stream = (message as unknown as { event?: EventEnvelope }).event?.stream
+      this.patchDeltaDecoder.reset()
+      if (stream?.kind === 'session') {
+        this.scheduleBranchRefresh(stream.id)
+        this.scheduleStateRefresh(stream.id, true)
+      }
+      if (stream) this.queueResync(eventStreamKey(stream), (message as unknown as { event?: EventEnvelope }).event?.cursor)
+      // Mirror the tool-delta gap above: the server encoder still holds a
+      // base this connection can no longer match, so reconnect to restart
+      // both sides from a full frame.
+      this.closeSocket('patch_delta_gap')
       this.scheduleReconnect()
       return
     }

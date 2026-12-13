@@ -1,7 +1,7 @@
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest'
 import {
 clearPiQueue,
-createPiSession,getHostTerminalWebSocketUrl,mintPairInvite,
+createPiSession,fetchPiRegistry,getHostTerminalWebSocketUrl,mintPairInvite,
 promptPi,
 postHostCommand,
 readHostFile,
@@ -246,5 +246,79 @@ describe('transport retry and response contracts', () => {
     }
     nativeFetchMock.mockResolvedValueOnce(Response.json({ data: snapshot }))
     expect(await clearPiQueue('session-1')).toEqual(snapshot)
+  })
+})
+
+describe('fetchPiRegistry ETag caching', () => {
+  beforeEach(() => {
+    vi.useRealTimers()
+    nativeFetchMock.mockReset()
+    vi.spyOn(serverStore, 'getActiveToken').mockReturnValue('registry-token')
+    vi.spyOn(serverStore, 'getActiveServerGeneration').mockReturnValue(7)
+  })
+  afterEach(() => { vi.restoreAllMocks(); nativeFetchMock.mockReset() })
+
+  const registryOf = (revision: number) => ({ revision, globalCommands: [], sessionCommands: [], tools: [] })
+
+  it('sends If-None-Match after the first 200 and returns the cached snapshot on 304', async () => {
+    const etag = 'W/"abc123"'
+    nativeFetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify(registryOf(1)), { status: 200, headers: { etag } }))
+      .mockResolvedValueOnce(new Response(null, { status: 304, headers: { etag } }))
+    const first = await fetchPiRegistry()
+    expect(first.revision).toBe(1)
+    const [, firstInit] = nativeFetchMock.mock.calls[0]
+    expect(new Headers(firstInit.headers).has('if-none-match')).toBe(false)
+    const second = await fetchPiRegistry()
+    expect(second).toBe(first)
+    const [, secondInit] = nativeFetchMock.mock.calls[1]
+    expect(new Headers(secondInit.headers).get('if-none-match')).toBe(etag)
+  })
+
+  it('replaces the cached snapshot and ETag when the server returns a fresh 200', async () => {
+    nativeFetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify(registryOf(1)), { status: 200, headers: { etag: 'W/"one"' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(registryOf(2)), { status: 200, headers: { etag: 'W/"two"' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 304, headers: { etag: 'W/"two"' } }))
+    const first = await fetchPiRegistry()
+    const second = await fetchPiRegistry()
+    expect(second.revision).toBe(2)
+    expect(second).not.toBe(first)
+    const third = await fetchPiRegistry()
+    expect(third).toBe(second)
+    const calls = nativeFetchMock.mock.calls.map(([, init]) => new Headers(init.headers).get('if-none-match'))
+    expect(calls).toEqual([null, 'W/"one"', 'W/"two"'])
+  })
+
+  it('does not send a stale ETag after the server generation changes', async () => {
+    const generation = vi.mocked(serverStore.getActiveServerGeneration)
+    nativeFetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify(registryOf(1)), { status: 200, headers: { etag: 'W/"gen7"' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(registryOf(9)), { status: 200, headers: { etag: 'W/"gen8"' } }))
+    await fetchPiRegistry()
+    generation.mockReturnValue(8)
+    const fresh = await fetchPiRegistry()
+    expect(fresh.revision).toBe(9)
+    const [, secondInit] = nativeFetchMock.mock.calls[1]
+    expect(new Headers(secondInit.headers).has('if-none-match')).toBe(false)
+  })
+
+  it('throws on a stray 304 with no cached snapshot instead of returning empty data', async () => {
+    vi.mocked(serverStore.getActiveServerGeneration).mockReturnValue(99)
+    nativeFetchMock.mockResolvedValueOnce(new Response(null, { status: 304 }))
+    await expect(fetchPiRegistry()).rejects.toMatchObject({ status: 304 })
+  })
+
+  it('clears the cached snapshot on an auth failure so a retry sends no stale tag', async () => {
+    nativeFetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify(registryOf(1)), { status: 200, headers: { etag: 'W/"secret"' } }))
+      .mockResolvedValueOnce(new Response('unauthorized', { status: 401 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(registryOf(3)), { status: 200, headers: { etag: 'W/"fresh"' } }))
+    await fetchPiRegistry()
+    await expect(fetchPiRegistry()).rejects.toMatchObject({ status: 401 })
+    const third = await fetchPiRegistry()
+    expect(third.revision).toBe(3)
+    const [, thirdInit] = nativeFetchMock.mock.calls[2]
+    expect(new Headers(thirdInit.headers).has('if-none-match')).toBe(false)
   })
 })

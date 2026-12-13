@@ -208,8 +208,60 @@ export async function disconnectTailscale(): Promise<void> {
   await readJson<{ ok: boolean }>(`${getApiBase()}/api/v1/host/tailscale/disconnect`, { method: 'POST', body: '{}' })
 }
 
+// Registry ETag cache: keyed by (serverGeneration, baseUrl, tokenDigest) so a
+// server switch / generation bump / credential change never reuses another
+// server's snapshot. The server answers If-None-Match with a bodiless 304.
+let piRegistryCache: {
+  key: string
+  etag: string
+  registry: PiRegistrySnapshot
+} | null = null
+
 export async function fetchPiRegistry(signal?: AbortSignal): Promise<PiRegistrySnapshot> {
-  return readJson<PiRegistrySnapshot>(`${getApiBase()}/api/v1/pi/registry`, { signal })
+  const baseUrl = getApiBase()
+  const key = JSON.stringify([
+    serverStore.getActiveServerGeneration(),
+    baseUrl,
+    subagentDigest(getPiAuthToken() ?? ''),
+  ])
+  if (piRegistryCache && piRegistryCache.key !== key) piRegistryCache = null
+  const cached = piRegistryCache
+  const response = await piFetch(`${baseUrl}/api/v1/pi/registry`, {
+    signal,
+    headers: cached ? { 'if-none-match': cached.etag } : undefined,
+  })
+  if (response.status === 304) {
+    // 304 has no body and `ok` is false, so this must short-circuit before
+    // any readJson-style `!response.ok` throw. Only a cache we sent a
+    // matching tag for can be returned; a stray 304 without one is an error.
+    if (cached && piRegistryCache === cached) return cached.registry
+    throw Object.assign(new Error('registry unchanged without a cached snapshot'), { status: 304 })
+  }
+  if (!response.ok) {
+    // Auth failures invalidate the cached snapshot: a later retry may carry
+    // different credentials against the same server generation.
+    if (response.status === 401 || response.status === 403) piRegistryCache = null
+    const message = await response.text().catch(() => '')
+    throw Object.assign(new Error(`${baseUrl}/api/v1/pi/registry ${response.status}${message ? ` ${message}` : ''}`), {
+      status: response.status,
+    })
+  }
+  const registry = (await response.json()) as PiRegistrySnapshot
+  // Re-derive the key at store time: if the active server switched while the
+  // request was in flight, this snapshot belongs to the old server and must
+  // not be cached under the new server's identity.
+  const etag = response.headers.get('etag')
+  const currentKey = JSON.stringify([
+    serverStore.getActiveServerGeneration(),
+    getApiBase(),
+    subagentDigest(getPiAuthToken() ?? ''),
+  ])
+  if (currentKey === key) {
+    piRegistryCache = etag ? { key, etag, registry } : null
+  } else if (piRegistryCache?.key === key) {
+    piRegistryCache = null
+  }
+  return registry
 }
 
 function commandBody(params: unknown, schema?: JsonObject): string {

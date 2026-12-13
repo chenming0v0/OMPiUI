@@ -10,6 +10,7 @@
 import { describe,expect,it,vi,beforeEach,afterEach } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 import { PROTOCOL_VERSION,type JsonObject } from '@ompiui/protocol'
+import { createMessagePatchDeltaEncoder } from '@ompiui/protocol'
 import { piEventStream } from './eventStream'
 import { piBranchStore,piSessionStateStore,piCommandStore } from './state/index.js'
 import { ompSubagentStore } from './ompSubagentStore'
@@ -1186,4 +1187,103 @@ describe('native notices and protocol feedback', () => {
     expect(commandFeedbackStore.getSnapshot().sessions['stream-owner']?.map(entry => entry.status)).toEqual(['info', 'error'])
   })
 
+})
+
+describe('messagePatchDelta wiring', () => {
+  afterEach(() => {
+    piEventStream.disconnectAll()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  function patchEnvelope(sequence: number, delta: string, offset: number) {
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      stream: { kind: 'session', id: 'patch-session' },
+      cursor: { epoch: 'patch-epoch', sequence },
+      eventId: `patch-ev-${sequence}`,
+      timestamp: '2026-01-01T00:00:00.000Z',
+      channel: 'pi.event',
+      payload: {
+        event: {
+          type: 'message_patch',
+          metadata: { role: 'assistant', timestamp: 1000, model: 'test-model', usage: { input: 10 } },
+          index: 0,
+          block: { type: 'text' },
+          field: 'text',
+          offset,
+          delta,
+          blockCount: 1,
+        },
+        meta: { epoch: 'patch-epoch', sequence, liveMessage: { id: 'patch-live', revision: sequence } },
+      },
+    }
+  }
+
+  it('advertises messagePatchDelta: 1 in the subscribe payload', () => {
+    const send = vi.fn()
+    const internal = piEventStream as unknown as {
+      ws: sockets.PiSocket | null
+      refCounts: Map<string, number>
+      flushSubscribe(): void
+    }
+    internal.ws = { readyState: sockets.PI_SOCKET_OPEN, onopen: null, onmessage: null, onclose: null, onerror: null, send, close: vi.fn() }
+    internal.refCounts.set('patch-session', 1)
+    try {
+      internal.flushSubscribe()
+      const subscribe = JSON.parse(send.mock.calls.at(-1)![0])
+      expect(subscribe).toMatchObject({ type: 'subscribe', toolUpdateDelta: 1, messagePatchDelta: 1 })
+    } finally {
+      internal.refCounts.delete('patch-session')
+    }
+  })
+
+  it('decodes a server patch_delta frame back to the full event frame', () => {
+    const encoder = createMessagePatchDeltaEncoder()
+    const first = patchEnvelope(1, 'hello ', 0)
+    const second = patchEnvelope(2, 'world', 6)
+    const prepared1 = encoder.prepare({ channel: 'event', event: first as never })
+    prepared1.commit()
+    const prepared2 = encoder.prepare({ channel: 'event', event: second as never })
+    prepared2.commit()
+    expect(prepared2.frame.channel).toBe('patch_delta')
+    const decoded: unknown[] = []
+    const internal = piEventStream as unknown as { handleRaw(raw: string): void; handleEvent(envelope: unknown): void }
+    vi.spyOn(internal, 'handleEvent').mockImplementation((envelope: unknown) => { decoded.push(envelope) })
+    // A fresh stream seeds its decoder from the full frame first.
+    internal.handleRaw(JSON.stringify(prepared1.frame))
+    internal.handleRaw(JSON.stringify(prepared2.frame))
+    expect(decoded).toHaveLength(2)
+    expect(decoded[1]).toMatchObject({
+      channel: 'pi.event',
+      payload: { event: { type: 'message_patch', field: 'text', offset: 6, delta: 'world', metadata: first.payload.event.metadata, block: { type: 'text' } } },
+    })
+  })
+
+  it('recovers from a patch delta gap by resetting and closing the socket', () => {
+    const encoder = createMessagePatchDeltaEncoder()
+    const first = patchEnvelope(1, 'hello ', 0)
+    const second = patchEnvelope(2, 'world', 6)
+    const prepared1 = encoder.prepare({ channel: 'event', event: first as never })
+    prepared1.commit()
+    const prepared2 = encoder.prepare({ channel: 'event', event: second as never })
+    prepared2.commit()
+    expect(prepared2.frame.channel).toBe('patch_delta')
+    const close = vi.fn()
+    const internal = piEventStream as unknown as {
+      ws: sockets.PiSocket | null
+      handleRaw(raw: string): void
+      closeSocket(reason?: string): void
+      patchDeltaDecoder: { reset(): void }
+    }
+    internal.ws = { readyState: sockets.PI_SOCKET_OPEN, onopen: null, onmessage: null, onclose: null, onerror: null, send: vi.fn(), close }
+    const reset = vi.spyOn(internal.patchDeltaDecoder, 'reset')
+    const closeSocket = vi.spyOn(internal, 'closeSocket')
+    // No full frame was decoded on this stream, so the compact frame has
+    // no base and must trigger the gap recovery path, not a silent guess.
+    expect(() => internal.handleRaw(JSON.stringify(prepared2.frame))).not.toThrow()
+    expect(reset).toHaveBeenCalled()
+    expect(closeSocket).toHaveBeenCalledWith('patch_delta_gap')
+    expect(internal.ws).toBeNull()
+  })
 })
