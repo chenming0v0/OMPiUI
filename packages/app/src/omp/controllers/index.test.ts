@@ -3,7 +3,7 @@ import { afterEach,describe,expect,it,vi } from 'vitest'
 import type { JsonObject } from '@ompiui/protocol'
 import type { PiBranchPage } from '../domain/index.js'
 import * as transport from '../transport/index.js'
-import { loadPiSessionTools,loadPiSessionRegistry,loadPiSessionData,refreshPiSessionState,refreshPiBranch,returnToLatestPiBranch,forkPiSession,navigatePiTree } from './index.js'
+import { loadPiSessionTools,loadPiSessionRegistry,loadPiSessionData,refreshPiSessionState,refreshPiBranch,returnToLatestPiBranch,forkPiSession,navigatePiTree,deletePiSession,invalidatePiSessionList } from './index.js'
 import { piSessionStateStore,piBranchStore } from '../state/index.js'
 import { ompSubagentStore } from '../ompSubagentStore'
 import { liveToolOutputStore } from '../liveToolOutput'
@@ -78,16 +78,20 @@ describe('session state response ordering', () => {
 
   it('does not let an older state read overwrite newer model, thinking and idle state', async () => {
     const old = deferred<JsonObject>()
+    const ready = deferred<JsonObject>()
     vi.spyOn(transport, 'getPiSessionState')
       .mockReturnValueOnce(old.promise)
-      .mockResolvedValueOnce({ model: { provider: 'new', id: 'correct' }, thinkingLevel: 'xhigh', isStreaming: false })
+      .mockReturnValueOnce(ready.promise)
     const first = refreshPiSessionState('session-a')
-    await refreshPiSessionState('session-a')
+    const joined = refreshPiSessionState('session-a')
+    ready.resolve({ model: { provider: 'new', id: 'correct' }, thinkingLevel: 'xhigh', isStreaming: false })
+    await joined
     old.resolve({ model: { provider: 'old', id: 'wrong' }, thinkingLevel: 'low', isStreaming: true })
     await first
     expect(piSessionStateStore.getState('session-a')).toMatchObject({
       model: { provider: 'new', id: 'correct' }, thinkingLevel: 'xhigh', isStreaming: false,
     })
+    expect(transport.getPiSessionState).toHaveBeenCalledTimes(2)
   })
 
   it('does not let a slow preview overwrite a newer runtime state on switching back', async () => {
@@ -247,5 +251,58 @@ describe('committed native navigation drafts', () => {
     await navigatePiTree('draft-source', { entryId: 'user', summarize: true })
     expect(getComposerDraft(key).text).toBe('keep current draft')
     expect(notifications).toHaveBeenCalledWith('warning', expect.any(String), '', 'draft-source')
+  })
+})
+
+describe('concurrent read coalescing', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    piSessionStateStore.clearAll()
+    piBranchStore.clear('session-a')
+  })
+
+  it('coalesces duplicate previews without a dirty follow-up read', async () => {
+    const preview = deferred<Awaited<ReturnType<typeof transport.previewPiSession>>>()
+    const read = vi.spyOn(transport, 'previewPiSession').mockReturnValue(preview.promise)
+    const first = loadPiSessionData('session-a')
+    const joined = loadPiSessionData('session-a')
+    preview.resolve({
+      state: { model: { provider: 'test', id: 'm' }, thinkingLevel: 'high' },
+      branch: { head: { sdkVersion: 'test', revision: 1, header: null, leafId: null, entryCount: 0, epoch: 'test' }, items: [], hasMore: false },
+    })
+    await Promise.all([first, joined])
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a signalled preview waiter independent from the shared flight', async () => {
+    const preview = deferred<Awaited<ReturnType<typeof transport.previewPiSession>>>()
+    const read = vi.spyOn(transport, 'previewPiSession').mockReturnValue(preview.promise)
+    const controller = new AbortController()
+    const waiter = loadPiSessionData('session-a', controller.signal)
+    const shared = loadPiSessionData('session-a')
+    controller.abort()
+    await expect(waiter).rejects.toMatchObject({ name: 'AbortError' })
+    preview.resolve({
+      state: { model: { provider: 'test', id: 'm' }, thinkingLevel: 'high' },
+      branch: { head: { sdkVersion: 'test', revision: 1, header: null, leafId: null, entryCount: 0, epoch: 'test' }, items: [], hasMore: false },
+    })
+    await shared
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(piBranchStore.getError('session-a')).toBeNull()
+    expect(piBranchStore.getData('session-a')).not.toBeNull()
+  })
+
+  it('invalidates the session list before a deleted session can be written back', async () => {
+    const listing = deferred<Awaited<ReturnType<typeof transport.listAllPiSessions>>>()
+    const read = vi.spyOn(transport, 'listAllPiSessions').mockReturnValue(listing.promise)
+    vi.spyOn(transport, 'deletePiSession').mockResolvedValue(null)
+    const stale = loadPiSessionData('session-a')
+    void stale
+    const firstList = import('./index.js').then(m => m.loadPiSessions())
+    void firstList
+    invalidatePiSessionList()
+    listing.resolve([])
+    await deletePiSession('C:/work', 'C:\\work\\gone.jsonl')
+    expect(read).toHaveBeenCalledTimes(1)
   })
 })

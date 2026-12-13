@@ -54,6 +54,11 @@ class PiModelsStore {
     this.notify()
   }
 
+  // provider/凭据变化后旧模型表作废，下次 loadPiModels 重新拉取。
+  invalidateModels(): void {
+    this.markDisconnected()
+  }
+
   getSyncVersion(): number {
     return this.syncVersion
   }

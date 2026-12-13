@@ -71,7 +71,7 @@ import { readSubagentTranscript } from '../subagentTranscript'
 import { retryDelay, waitNetworkDelay } from '../networkRetry'
 import { getHttpFetch } from '../../utils/tauri'
 import { auditHttpRequest } from '../trafficAudit/http'
-import { hydrateEntryContent } from '../entryContent'
+import { clearHydratedEntryCache, hydrateEntryContent } from '../entryContent'
 import { TERMINAL_STREAM_PROTOCOL_VERSION } from '@ompiui/protocol'
 import { resolveTailscaleUrl } from '../../utils/tailscaleRoute'
 import type { HostNetworkInfo, PairInviteInfo, PairRedeemResult, TunnelStatus } from '@ompiui/protocol'
@@ -804,7 +804,7 @@ function hydratePiEntryPage(sessionId: string, page: PiBranchPage, source: 'sess
     return source === 'disk'
       ? postPiGlobalCommand<JsonObject>('session.read', { sessionId, query: 'entry.get', params: { entryId, offset, etag } }, signal)
       : postPiSessionCommand<JsonObject>(sessionId, 'entry.get', { entryId, offset, etag }, signal)
-  }, signal)
+  }, signal, { generation, sessionId })
 }
 
 /** Tree pages contain previews only; selected details use bounded session entry reads. */
@@ -819,10 +819,13 @@ export async function getPiEntry(sessionId: string, entryId: string, signal?: Ab
 }
 
 export async function getPiTree(sessionId: string, signal?: AbortSignal): Promise<SessionTreeNode[]> {
+  const generation = serverStore.getActiveServerGeneration()
   const pages: SessionTreeNode[][] = []
   let cursor: string | undefined
   let pageCount = 0
   do {
+    signal?.throwIfAborted()
+    if (serverStore.getActiveServerGeneration() !== generation) throw new DOMException('Server changed', 'AbortError')
     const page = await postPiSessionCommand<SessionTreeNode[] | { items: SessionTreeNode[]; beforeCursor?: string; hasMore: boolean }>(
       sessionId, 'tree.get', { cursor, limit: 200, maxBytes: 1024 * 1024 }, signal,
     )
@@ -1032,7 +1035,7 @@ export function setSharedComposerDraft(sessionId: string, params: SetSharedCompo
 }
 
 const editorSyncs = new Map<string, { text: string; active: boolean; flight: Promise<JsonValue> }>()
-serverStore.onServerChange(() => editorSyncs.clear())
+serverStore.onServerChange(() => { editorSyncs.clear(); clearHydratedEntryCache() })
 
 export function setPiExtensionEditorState(sessionId: string, text: string, signal?: AbortSignal): Promise<JsonValue> {
   // 超限草稿仍留在本地，不为恢复镜像反复上传大段日志。
