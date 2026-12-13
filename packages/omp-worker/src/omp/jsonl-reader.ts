@@ -129,6 +129,15 @@ export async function scanJsonl(
         let readAt = previous.size;
         let fragments: Buffer[] = [];
         let lineBytesCount = 0;
+        if (previous.offset < previous.size) {
+          const pending = Buffer.alloc(previous.size - previous.offset);
+          const { bytesRead } = await file.read(pending, 0, pending.length, previous.offset);
+          if (bytesRead) {
+            fragments.push(pending.subarray(0, bytesRead));
+            lineBytesCount += bytesRead;
+            if (lineBytesCount > 64 * 1024 * 1024) throw Object.assign(new Error('session line exceeds 64 MiB'), { code: 'FILE_TOO_LARGE' });
+          }
+        }
         const flushTail = (newline: boolean): boolean => {
           if (!newline) {
             if (!lineBytesCount) return false;
@@ -165,12 +174,14 @@ export async function scanJsonl(
               if (at < chunk.length) {
                 fragments.push(Buffer.from(chunk.subarray(at)));
                 lineBytesCount += chunk.length - at;
+            if (lineBytesCount > 64 * 1024 * 1024) throw Object.assign(new Error('session line exceeds 64 MiB'), { code: 'FILE_TOO_LARGE' });
               }
               break;
             }
             const segment = chunk.subarray(at, newlineAt);
             fragments.push(segment.length ? Buffer.from(segment) : Buffer.alloc(0));
             lineBytesCount += segment.length;
+          if (lineBytesCount > 64 * 1024 * 1024) throw Object.assign(new Error('session line exceeds 64 MiB'), { code: 'FILE_TOO_LARGE' });
             flushTail(true);
             if (lines % 128 === 0 && lines) await yieldTurn();
             at = newlineAt + 1;
@@ -251,12 +262,14 @@ async function finishFullScan(
         if (at < chunk.length) {
           fragments.push(Buffer.from(chunk.subarray(at)));
           lineBytesCount += chunk.length - at;
+            if (lineBytesCount > 64 * 1024 * 1024) throw Object.assign(new Error('session line exceeds 64 MiB'), { code: 'FILE_TOO_LARGE' });
         }
         break;
       }
       const segment = chunk.subarray(at, newlineAt);
       fragments.push(segment.length ? Buffer.from(segment) : Buffer.alloc(0));
       lineBytesCount += segment.length;
+          if (lineBytesCount > 64 * 1024 * 1024) throw Object.assign(new Error('session line exceeds 64 MiB'), { code: 'FILE_TOO_LARGE' });
       flush(true);
       if (lines % 128 === 0 && lines) await yieldTurn();
       at = newlineAt + 1;
