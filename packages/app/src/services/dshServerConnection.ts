@@ -95,6 +95,8 @@ export async function connectDshServer(session: DshAppSession, hostId: string, n
     const tunnel = await openDshTunnelTransport(connection.grant, attempt.stop.signal)
     if (active !== attempt) { tunnel.close(); return }
     attempt.tunnel = tunnel
+    // cookie/origin/redirect 已在隧道交换（openDshTunnelTransport）中校验完毕；
+    // 先注册运行时服务器再探活，探针结果是本次连接是否可用的唯一依据。
     serverStore.registerRuntimeServer({ id: attempt.serverId, name, url: tunnel.url, source: 'dsh' }, attempt.previousServerId)
     const health = await serverStore.checkHealth(attempt.serverId)
     if (active !== attempt) return
