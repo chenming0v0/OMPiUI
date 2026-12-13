@@ -4,9 +4,6 @@ export * from './ui'
 // Re-export Icons
 export * from './Icons'
 
-// Re-export DiffView
-export { DiffView } from './DiffView'
-
 // Re-export Markdown
 export { MarkdownRenderer, HighlightedCode } from './MarkdownRenderer'
 
