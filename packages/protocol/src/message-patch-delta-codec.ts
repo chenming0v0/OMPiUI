@@ -212,7 +212,10 @@ function compactEnvelope(envelope: EventEnvelope): EventEnvelope {
 }
 
 export interface MessagePatchDeltaEncoder {
-  prepare(frame: { channel: "event"; event: EventEnvelope }): { frame: EventServerMessage; commit(): void };
+  prepare(frame: { channel: "event"; event: EventEnvelope }): {
+    frame: Extract<EventServerMessage, { channel: "event" | "patch_delta" }>;
+    commit(): void;
+  };
   reset(): void;
 }
 
