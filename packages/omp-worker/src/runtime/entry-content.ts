@@ -8,7 +8,10 @@ let retainedBytes = 0
 const MAX_CONTENT_BYTES = 64 * 1024 * 1024
 
 /** Canonical JSON with sorted object keys, byte-identical to the previous
- * replacer-based sort, but written directly without rebuilding every node. */
+ * replacer-based sort, but written directly without rebuilding every node.
+ * The old pipeline rebuilt each object via Object.fromEntries(sorted keys)
+ * and let JSON.stringify apply JS property order (integer indices first in
+ * numeric order), so keys are emitted in that same order here. */
 function canonicalJsonText(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value) as string;
   if (Array.isArray(value)) {
@@ -23,9 +26,16 @@ function canonicalJsonText(value: unknown): string {
   }
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record).sort();
+  const indices: string[] = [];
+  const rest: string[] = [];
+  for (const key of keys) {
+    if (/^(0|[1-9]\d*)$/.test(key) && Number(key) < 4294967295) indices.push(key);
+    else rest.push(key);
+  }
+  indices.sort((a, b) => Number(a) - Number(b));
   let text = "{";
   let first = true;
-  for (const key of keys) {
+  for (const key of [...indices, ...rest]) {
     const item: unknown = record[key];
     if (item === undefined || typeof item === "function" || typeof item === "symbol") continue;
     if (!first) text += ",";

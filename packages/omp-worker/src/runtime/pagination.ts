@@ -260,10 +260,13 @@ function buildEntriesPage<T>(
         aliasEntryBytes += ownerAliasBytes;
       }
     }
+    const metadataFieldCount = (activeOwners.size ? 1 : 0)
+      + (activeAssociations.size ? 1 : 0) + (activeAliases.size ? 1 : 0);
     const metadataBytes =
       metadataPartBytes(activeOwners.size, ownerJsonBytes, TOOL_OWNERS_PREFIX)
       + metadataPartBytes(activeAssociations.size, assocEntryBytes, TOOL_RESULT_OWNERS_PREFIX)
-      + metadataPartBytes(activeAliases.size, aliasEntryBytes, STABLE_ENTRY_IDS_PREFIX);
+      + metadataPartBytes(activeAliases.size, aliasEntryBytes, STABLE_ENTRY_IDS_PREFIX)
+      + Math.max(0, metadataFieldCount - 1);
     let candidateBytes =
       fixedBytes +
       itemsBytes +
@@ -285,6 +288,7 @@ function buildEntriesPage<T>(
       if (addedAssocBytes) assocEntryBytes -= addedAssocBytes;
       if (addedOwnerBytes) ownerJsonBytes -= addedOwnerBytes;
       if (addedAliasBytes) aliasEntryBytes -= addedAliasBytes;
+      selectedIds.delete(String(item.id));
       break;
     }
     selected.push(item);
@@ -293,7 +297,10 @@ function buildEntriesPage<T>(
     if (referenced) break;
   }
   const start = index + 1;
-  const metadata: PageToolMetadata = pageToolMetadata(selectedIds, ownerSources, projectOwner, options.stableEntryIds);
+  // Assemble from the selected ids only; a budget-rejected candidate must
+  // never leak into the returned metadata.
+  const metadata: PageToolMetadata = pageToolMetadata(
+    new Set(selected.map(item => String(item.id))), ownerSources, projectOwner, options.stableEntryIds);
   selected.reverse();
   return {
     head,
