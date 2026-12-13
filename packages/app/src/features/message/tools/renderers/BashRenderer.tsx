@@ -47,9 +47,11 @@ class LazyTerminalBoundary extends Component<
   }
 }
 
-const ToolInteractionTerminal = lazy(() =>
-  import('./ToolInteractionTerminal').then(module => ({ default: module.ToolInteractionTerminal })),
-)
+function loadToolInteractionTerminal() {
+  return import('./ToolInteractionTerminal').then(module => ({ default: module.ToolInteractionTerminal }))
+}
+
+const ToolInteractionTerminal = lazy(loadToolInteractionTerminal)
 
 // ============================================
 // Main
@@ -94,6 +96,10 @@ export function BashRenderer(props: ToolRendererProps) {
   // A terminal already attached while running may drain its exit replay without being remounted.
   const [attachedIdentity, setAttachedIdentity] = useState<string | null>(null)
   const [terminalAttempt, setTerminalAttempt] = useState(0)
+  const Terminal = useMemo(
+    () => (terminalAttempt === 0 ? ToolInteractionTerminal : lazy(loadToolInteractionTerminal)),
+    [terminalAttempt],
+  )
   const identity = descriptor ? `${serverId}:${descriptor.executionId}` : null
   const showTerminal = !!descriptor && (!completed || replay || attachedIdentity === identity)
   // Record the attach identity during render so the terminal survives without
@@ -110,13 +116,13 @@ export function BashRenderer(props: ToolRendererProps) {
             onClick={() => { setTerminalAttempt(value => value + 1); retry() }}
             className="mt-1 text-[length:var(--fs-xs)] text-text-500 hover:text-text-100"
           >
-            {t('errorBoundary.tryAgain')}
+            {t('components:errorBoundary.tryAgain')}
           </button>
         </>
       )}
     >
       <Suspense fallback={completed ? null : <StaticBashRenderer {...props} onFullscreenChange={undefined} />}>
-        <ToolInteractionTerminal descriptor={descriptor} serverId={serverId} readOnly={completed} onFullscreenChange={onFullscreenChange} />
+        <Terminal descriptor={descriptor} serverId={serverId} readOnly={completed} onFullscreenChange={onFullscreenChange} />
       </Suspense>
     </LazyTerminalBoundary>
     {completed && <StaticBashRenderer {...props} onFullscreenChange={undefined} />}

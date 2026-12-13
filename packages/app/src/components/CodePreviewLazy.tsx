@@ -1,4 +1,4 @@
-import { Component, createElement, lazy, Suspense, useState, useSyncExternalStore, type ComponentProps, type ErrorInfo, type ReactNode } from 'react'
+import { Component, createElement, lazy, Suspense, useMemo, useState, useSyncExternalStore, type ComponentProps, type ErrorInfo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CodePreview as CodePreviewComponent } from './CodePreview'
 import { globalErrorHandler } from '../utils/errorHandling'
@@ -51,9 +51,11 @@ export function CodePreviewFallback({ code, maxHeight, wordWrap }: CodePreviewPr
   )
 }
 
-const InnerCodePreview = lazy(() =>
-  import('./CodePreview').then(module => ({ default: module.CodePreview })),
-)
+function loadCodePreview() {
+  return import('./CodePreview').then(module => ({ default: module.CodePreview }))
+}
+
+const InnerCodePreview = lazy(loadCodePreview)
 
 function CodePreviewFailedFallback(props: CodePreviewProps & { onRetry: () => void }) {
   const { t } = useTranslation(['components', 'common'])
@@ -84,6 +86,10 @@ function CodePreviewFailedFallback(props: CodePreviewProps & { onRetry: () => vo
 
 export function LazyCodePreview(props: CodePreviewProps) {
   const [attempt, setAttempt] = useState(0)
+  const Editor = useMemo(
+    () => (attempt === 0 ? InnerCodePreview : lazy(loadCodePreview)),
+    [attempt],
+  )
   return (
     <LazyLoadBoundary
       key={attempt}
@@ -98,7 +104,7 @@ export function LazyCodePreview(props: CodePreviewProps) {
       )}
     >
       <Suspense fallback={<CodePreviewFallback {...props} />}>
-        <InnerCodePreview {...props} />
+        <Editor {...props} />
       </Suspense>
     </LazyLoadBoundary>
   )
