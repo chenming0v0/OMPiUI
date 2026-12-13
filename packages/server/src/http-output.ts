@@ -28,7 +28,7 @@ export function selectHttpEncoding(header: string | undefined): HttpContentEncod
   return undefined;
 }
 
-export function compressHttpJson(data: string | Buffer, encoding: HttpContentEncoding): Promise<Buffer> {
+export function compressHttpJson(data: string | Buffer, encoding: HttpContentEncoding, quality = BROTLI_QUALITY): Promise<Buffer> {
   const input = Buffer.isBuffer(data) ? data : Buffer.from(data);
   return new Promise((resolve, reject) => {
     const callback = (error: Error | null, compressed: Buffer) => {
@@ -37,7 +37,7 @@ export function compressHttpJson(data: string | Buffer, encoding: HttpContentEnc
     };
     if (encoding === "br") {
       brotliCompress(input, {
-        params: { [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY },
+        params: { [constants.BROTLI_PARAM_QUALITY]: quality },
       }, callback);
     } else {
       gzip(input, callback);
@@ -53,7 +53,7 @@ let pendingBytes = 0;
 export const MAX_PENDING_BYTES = 128 * 1024 * 1024;
 
 /** 压缩前预留正文和压缩工作区，直到响应交付或连接关闭才归还。 */
-export function reserveHttpOutput(res: ServerResponse, bytes: number): { hold(): () => void; touch(): void } | undefined {
+export function reserveHttpOutput(res: ServerResponse, bytes: number): { hold(): () => void } | undefined {
   const cost = bytes * 2;
   if (pendingBytes + cost > MAX_PENDING_BYTES) return undefined;
   pendingBytes += cost;
@@ -71,11 +71,9 @@ export function reserveHttpOutput(res: ServerResponse, bytes: number): { hold():
   };
   const timer = setTimeout(() => res.destroy(), 300_000);
   timer.unref();
-  const touch = () => { if (!released && !closed) timer.refresh(); };
   res.once("finish", release);
   res.once("close", release);
   return {
-    touch,
     hold() {
       holds++;
       return () => {
@@ -91,7 +89,7 @@ export function httpPayloadBytes(payload: string | Buffer): number {
   return typeof payload === "string" ? Buffer.byteLength(payload) : payload.length;
 }
 
-export function writeHttpOutput(res: ServerResponse, payload: string | Buffer, touch?: () => void): void {
+export function writeHttpOutput(res: ServerResponse, payload: string | Buffer): void {
   const buffer = typeof payload === "string" ? Buffer.from(payload) : payload;
   let offset = 0;
   const pump = () => {
@@ -100,7 +98,6 @@ export function writeHttpOutput(res: ServerResponse, payload: string | Buffer, t
       const end = Math.min(buffer.length, offset + 64 * 1024);
       const chunk = buffer.subarray(offset, end);
       offset = end;
-      touch?.();
       if (!res.write(chunk)) {
         res.once("drain", pump);
         return;

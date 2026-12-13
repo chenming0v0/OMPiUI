@@ -39,14 +39,6 @@ test("a closed response retains its budget until compression finishes", () => {
   }
 });
 
-test("reservation touch refreshes the stall deadline while output progresses", () => {
-  const output = new Writable({ write(_data, _encoding, done) { done() } });
-  const reservation = reserveHttpOutput(output as unknown as ServerResponse, 1024)!;
-  assert.equal(typeof reservation.touch, "function");
-  reservation.touch();
-  output.emit("close");
-});
-
 test("HTTP output waits for drain and never queues a complete large body", async () => {
   const chunks: Buffer[] = [];
   let release: (() => void) | undefined;

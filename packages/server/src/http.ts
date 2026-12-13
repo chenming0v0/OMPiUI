@@ -124,7 +124,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown): boolean {
         req.once("error", finish);
         res.once("close", cleanup);
         req.resume();
-      } else writeHttpOutput(res, payload, reservation.touch);
+      } else writeHttpOutput(res, payload);
       return true;
     } catch {
       return false;

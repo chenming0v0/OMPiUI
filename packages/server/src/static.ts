@@ -335,7 +335,7 @@ export function createStaticServer(root: string): StaticServer | undefined {
       flight = (async (): Promise<Buffer | undefined> => {
         try {
           const raw = await readFile(path);
-          const result = await compressHttpJson(raw, encoding);
+          const result = await compressHttpJson(raw, encoding, 5);
           if (result.length < stat.size) {
             cachePutCompressed(cacheKey, result);
             return result;

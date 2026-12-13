@@ -47,8 +47,7 @@ it('updates live tool output without polling state on every frame, then refreshe
     await vi.advanceTimersByTimeAsync(300)
   }
   // 16ms 合并：每 300ms 只提交最新一帧，34 帧至多提交 34 次且内容为最新文本。
-  expect(output.mock.calls.length).toBeGreaterThan(0)
-  expect(output.mock.calls.length).toBeLessThanOrEqual(34)
+  expect(output).toHaveBeenCalledTimes(34)
   expect(output).toHaveBeenLastCalledWith('traffic-tool', 'traffic-session', 'running 33', { epoch: 'events', sequence: 1 })
   expect(state).not.toHaveBeenCalled()
   expect(branch).not.toHaveBeenCalled()
