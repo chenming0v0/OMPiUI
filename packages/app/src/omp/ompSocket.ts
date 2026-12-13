@@ -15,7 +15,7 @@ export const PI_SOCKET_CLOSING = 2
 export const PI_SOCKET_CLOSED = 3
 
 /** 桥连接 open 看门狗：超时仍未收到 open 事件则主动失败让调用方重连 */
-const WS_BRIDGE_OPEN_TIMEOUT_MS = 8_000
+const WS_BRIDGE_OPEN_TIMEOUT_MS = 12_000
 
 export interface PiSocketMessage {
   data: unknown
