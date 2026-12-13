@@ -8,7 +8,7 @@
  * - exit code 内联在输出末尾
  */
 
-import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { MaximizeIcon, MinimizeIcon } from '../../../../components/Icons'
 import { CopyButton } from '../../../../components/ui'
@@ -27,7 +27,7 @@ import { toolInteractionStore, useToolInteractionDescriptor } from '../../../../
 import { FullOutputControl } from './FullOutputControl'
 
 class LazyTerminalBoundary extends Component<
-  { children: ReactNode; fallback: ReactNode },
+  { children: ReactNode; fallback: (retry: () => void) => ReactNode },
   { failed: boolean }
 > {
   state = { failed: false }
@@ -38,8 +38,12 @@ class LazyTerminalBoundary extends Component<
 
   componentDidCatch() {}
 
+  retry = () => {
+    this.setState({ failed: false })
+  }
+
   render() {
-    return this.state.failed ? this.props.fallback : this.props.children
+    return this.state.failed ? this.props.fallback(this.retry) : this.props.children
   }
 }
 
@@ -89,13 +93,28 @@ export function BashRenderer(props: ToolRendererProps) {
   // A result is static by default, even when its preserved descriptor describes a former PTY.
   // A terminal already attached while running may drain its exit replay without being remounted.
   const [attachedIdentity, setAttachedIdentity] = useState<string | null>(null)
+  const [terminalAttempt, setTerminalAttempt] = useState(0)
   const identity = descriptor ? `${serverId}:${descriptor.executionId}` : null
   const showTerminal = !!descriptor && (!completed || replay || attachedIdentity === identity)
   // Record the attach identity during render so the terminal survives without
   // an effect-driven extra render.
   if (showTerminal && identity && attachedIdentity !== identity) setAttachedIdentity(identity)
   if (showTerminal && descriptor) return <>
-    <LazyTerminalBoundary fallback={<StaticBashRenderer {...props} onFullscreenChange={undefined} />}>
+    <LazyTerminalBoundary
+      key={terminalAttempt}
+      fallback={retry => (
+        <>
+          {completed ? null : <StaticBashRenderer {...props} onFullscreenChange={undefined} />}
+          <button
+            type="button"
+            onClick={() => { setTerminalAttempt(value => value + 1); retry() }}
+            className="mt-1 text-[length:var(--fs-xs)] text-text-500 hover:text-text-100"
+          >
+            {t('errorBoundary.tryAgain')}
+          </button>
+        </>
+      )}
+    >
       <Suspense fallback={completed ? null : <StaticBashRenderer {...props} onFullscreenChange={undefined} />}>
         <ToolInteractionTerminal descriptor={descriptor} serverId={serverId} readOnly={completed} onFullscreenChange={onFullscreenChange} />
       </Suspense>

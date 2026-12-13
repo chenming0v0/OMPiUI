@@ -1,11 +1,12 @@
-import { Component, createElement, lazy, Suspense, type ComponentProps, type ErrorInfo, type ReactNode } from 'react'
+import { Component, createElement, lazy, Suspense, useState, type ComponentProps, type ErrorInfo, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { CodePreview as CodePreviewComponent } from './CodePreview'
 import { globalErrorHandler } from '../utils/errorHandling'
 
 type CodePreviewProps = ComponentProps<typeof CodePreviewComponent>
 
 class LazyLoadBoundary extends Component<
-  { children: ReactNode; fallback: ReactNode },
+  { children: ReactNode; fallback: (retry: () => void) => ReactNode },
   { failed: boolean }
 > {
   state = { failed: false }
@@ -18,8 +19,12 @@ class LazyLoadBoundary extends Component<
     globalErrorHandler('lazy code preview failed', error, false, info.componentStack)
   }
 
+  retry = () => {
+    this.setState({ failed: false })
+  }
+
   render() {
-    return this.state.failed ? this.props.fallback : this.props.children
+    return this.state.failed ? this.props.fallback(this.retry) : this.props.children
   }
 }
 
@@ -48,9 +53,38 @@ const InnerCodePreview = lazy(() =>
   import('./CodePreview').then(module => ({ default: module.CodePreview })),
 )
 
-export function LazyCodePreview(props: CodePreviewProps) {
+function CodePreviewFailedFallback(props: CodePreviewProps & { onRetry: () => void }) {
+  const { t } = useTranslation(['components', 'common'])
+  const { onRetry, ...rest } = props
   return (
-    <LazyLoadBoundary fallback={<CodePreviewFallback {...props} />}>
+    <div className="flex flex-col gap-2">
+      <CodePreviewFallback {...rest} />
+      <button
+        type="button"
+        onClick={onRetry}
+        className="self-start rounded border border-border-200 px-2 py-1 text-[length:var(--fs-xs)] text-text-200 hover:bg-bg-200"
+      >
+        {t('errorBoundary.tryAgain')}
+      </button>
+    </div>
+  )
+}
+
+export function LazyCodePreview(props: CodePreviewProps) {
+  const [attempt, setAttempt] = useState(0)
+  return (
+    <LazyLoadBoundary
+      key={attempt}
+      fallback={retry => (
+        <CodePreviewFailedFallback
+          {...props}
+          onRetry={() => {
+            setAttempt(value => value + 1)
+            retry()
+          }}
+        />
+      )}
+    >
       <Suspense fallback={<CodePreviewFallback {...props} />}>
         <InnerCodePreview {...props} />
       </Suspense>

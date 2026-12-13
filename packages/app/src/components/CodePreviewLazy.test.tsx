@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
-import { CodePreviewFallback } from './CodePreviewLazy'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { CodePreviewFallback, LazyCodePreview } from './CodePreviewLazy'
 import {
   AVAILABLE_CODE_BLOCK_THEMES,
   DEFAULT_CODE_BLOCK_THEME_DARK,
@@ -8,6 +8,28 @@ import {
   filterThemesByType,
   normalizeCodeBlockTheme,
 } from '../lib/codeBlockThemes'
+const editorLoad = vi.hoisted(() => ({ fail: true }))
+
+vi.mock('./CodePreview', () => ({
+  CodePreview: () => {
+    if (editorLoad.fail) throw new Error('chunk failed')
+    return <div data-testid="code-editor">editor ready</div>
+  },
+}))
+
+describe('LazyCodePreview', () => {
+  it('falls back to full text with a retry when the editor chunk fails, then recovers', async () => {
+    editorLoad.fail = true
+    render(<LazyCodePreview code="hello lazy world" language="text" />)
+
+    expect(await screen.findByText(/hello lazy world/)).toBeInTheDocument()
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+    editorLoad.fail = false
+    fireEvent.click(retry)
+    expect(await screen.findByTestId('code-editor')).toBeInTheDocument()
+  })
+})
+
 
 describe('CodePreviewFallback', () => {
   it('renders the full code text before the editor chunk arrives', () => {
