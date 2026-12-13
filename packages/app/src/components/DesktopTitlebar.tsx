@@ -14,12 +14,14 @@ import {
   SquareIcon,
   CopyIcon,
   CloseIcon,
+  RetryIcon,
+  SpinnerIcon,
 } from './Icons'
 import { useTranslation } from 'react-i18next'
 import { useTheme } from '../hooks/useTheme'
 import { getDesktopPlatform, isTauri, usesCustomDesktopTitlebar } from '../utils/tauri'
 import { useUpdateStore, hasUpdateAvailable } from '../store/updateStore'
-import { DesktopServiceStatus } from './DesktopServiceStatus'
+import { uiErrorHandler } from '../utils/errorHandling'
 import { serverStore } from '../store/serverStore'
 
 /* 标题栏图标按钮通用样式 — Windows 和 macOS 视觉节奏不同，按钮尺寸分开控制 */
@@ -29,6 +31,43 @@ const TB_BTN_MAC =
   'inline-flex h-7 w-7 items-center justify-center rounded-md text-text-300 transition-colors hover:bg-bg-200/70 hover:text-text-100'
 const TB_BTN_MAC_UPDATE =
   'inline-flex h-7 w-7 items-center justify-center rounded-md text-accent-main-100 transition-colors hover:bg-accent-main-100/10'
+
+// 只在桌面标题栏挂载时加载本地服务和运行时面板。加载失败仅重试这一处。
+function DesktopServiceStatus() {
+  const { t } = useTranslation('components')
+  const [view, setView] = useState<typeof import('./DesktopServiceStatus') | 'failed' | null>(null)
+
+  useEffect(() => {
+    if (view !== null) return
+    let active = true
+    void import('./DesktopServiceStatus').then(
+      module => { if (active) setView(module) },
+      error => {
+        if (!active) return
+        uiErrorHandler('load desktop service status', error)
+        setView('failed')
+      },
+    )
+    return () => { active = false }
+  }, [view])
+
+  if (view === null) {
+    return (
+      <span role="status" aria-label={t('common:loading')} className="mx-2 inline-flex h-7 w-7 items-center justify-center text-text-300">
+        <SpinnerIcon size={12} className="animate-spin" />
+      </span>
+    )
+  }
+  if (view === 'failed') {
+    const retry = `${t('desktopService.title')} · ${t('errorBoundary.tryAgain')}`
+    return (
+      <button type="button" className={`mx-2 ${TB_BTN_MAC}`} title={retry} aria-label={retry} onClick={() => setView(null)}>
+        <RetryIcon size={14} />
+      </button>
+    )
+  }
+  return <view.DesktopServiceStatus />
+}
 
 /**
  * Windows 窗口控制按钮（最小化 / 最大化还原 / 关闭）。
