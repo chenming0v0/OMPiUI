@@ -8,13 +8,16 @@ type CodePreviewProps = ComponentProps<typeof CodePreviewComponent>
  * 避免 chunk 到达前空白或高度跳动。只读文本盒，无 Codemirror 依赖。
  */
 export function CodePreviewFallback({ code, maxHeight, wordWrap }: CodePreviewProps) {
+  const wrap = wordWrap !== false
   return createElement(
     'pre',
     {
-      className: 'overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-sm leading-6 text-text-200',
+      className: 'overflow-auto p-3 font-mono text-sm leading-6 text-text-200',
       style: {
         maxHeight: maxHeight !== undefined ? Math.max(maxHeight, 0) : undefined,
-        overflowWrap: wordWrap === false ? 'normal' : undefined,
+        whiteSpace: wrap ? 'pre-wrap' : 'pre',
+        overflowWrap: wrap ? 'break-word' : 'normal',
+        wordBreak: wrap ? 'break-word' : undefined,
       },
     },
     code,

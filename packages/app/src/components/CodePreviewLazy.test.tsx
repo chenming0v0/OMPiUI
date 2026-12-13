@@ -18,11 +18,12 @@ describe('CodePreviewFallback', () => {
 
   it('keeps wordWrap=false from wrapping so the fallback does not jump width', () => {
     const { container } = render(
-      <CodePreviewFallback code="x".repeat(200) language="text" wordWrap={false} />,
+      <CodePreviewFallback code={'x'.repeat(200)} language="text" wordWrap={false} />,
     )
     const pre = container.querySelector('pre')
     expect(pre).not.toBeNull()
     expect(pre?.style.overflowWrap).toBe('normal')
+    expect(pre?.style.whiteSpace).toBe('pre')
   })
 })
 
