@@ -259,7 +259,20 @@ test("conditional 304 covers gzip-stream variant and HEAD skips compression flig
     assert.equal(second.status, 304);
     assert.equal(second.body, "");
     assert.equal(second.headers.etag, etag);
-    // HEAD 不启动压缩飞行但协商头与 GET 一致。
+    // br+gzip 客户端的 HEAD 未命中压缩缓存：流式 gzip 变体头与溢出 GET 一致。
+    const headOverflow = await collect((res) =>
+      server.serve(
+        { method: "HEAD", headers: { "accept-encoding": "br, gzip" } } as never,
+        res as never,
+        "/assets/big-a1b2c3d4.js",
+      ),
+    );
+    assert.equal(headOverflow.status, 200);
+    assert.equal(headOverflow.body, "");
+    assert.equal(headOverflow.headers["content-encoding"], "gzip");
+    assert.ok(headOverflow.headers.etag.includes("-gzip-gzip"), headOverflow.headers.etag);
+    // HEAD 不启动压缩飞行但协商头与 GET 一致（br-only 客户端走 identity
+    // 流式，与同条件 GET 的溢出降级头一致——不承诺 br 头）。
     writeFileSync(join(root, "assets", "head-a1b2c3d4.js"), "console.log(1);\n".repeat(200));
     const head = await collect((res) =>
       server.serve(
@@ -270,6 +283,7 @@ test("conditional 304 covers gzip-stream variant and HEAD skips compression flig
     );
     assert.equal(head.status, 200);
     assert.equal(head.body, "");
+    assert.equal(head.headers["content-encoding"], undefined);
     const headGet = await collect((res) =>
       server.serve(
         { method: "GET", headers: { "accept-encoding": "br" } } as never,

@@ -129,9 +129,12 @@ export function createStaticServer(root: string): StaticServer | undefined {
     // 304 预检（读盘/压缩前）：ETag 只由 size+mtime+变体确定，条件命中就
     // 直接跳过整文件读盘与压缩飞行。与 finish 内 304 判断同源，覆盖：首选
     // 编码（br/gzip 缓存变体）、gzip 流式变体（>8MiB 或航班溢出降级）与
-    // identity。之前只在可缓存编码路径预检且航班溢出会把 br 降级成 gzip
-    // 流式（ETag 多 -gzip 后缀），暖开条件请求永远对不上而全量重下（warm
-    // bytes +37%）；预检前移到任何读盘/压缩之前并遍历全部变体，杜绝回归。
+    // identity。航班溢出/HEAD 时 finish 以 servedEncoding=undefined +
+    // streamGzip=true 调用，其 ETag 恰是 `W/"size-mtime-gzip"`（即 gzip
+    // 变体裸标签），已含在首选 gzip 候选内；>8MiB 首选 gzip 则带双后缀
+    // `-gzip-gzip`（servedEncoding=gzip 叠加 streamGzip 后缀）。暖开
+    // 条件请求带任一曾服变体标签都应在此命中而非全量重下（warm bytes
+    // +37% 回归根因）。
     const etagFor = (variant: HttpContentEncoding | "gzip-stream" | undefined): string =>
       `W/"${stat.size.toString(16)}-${stat.mtimeMs.toString(16)}${variant === "gzip-stream" ? "-gzip-gzip" : variant ? `-${variant}` : ""}"`;
     {
@@ -159,22 +162,19 @@ export function createStaticServer(root: string): StaticServer | undefined {
           ims &&
           stat.mtimeMs < Date.parse(ims) + 1000);
       if (notModified) {
-        // 保留请求的 Content-Encoding 变体头（与 200 同名义），避免缓存把
-        // 压缩变体的 validators 配到 identity 上。identity 命中则不带编码头。
-        const matchEncoding = ifNoneMatch.includes(etagFor(encoding as HttpContentEncoding)) && encoding
-          ? encoding
-          : candidateEtags[1] === ifNoneMatch.find((v) => v === candidateEtags[1]) && candidateEtags[1]
-            ? ("gzip" as const)
-            : undefined;
+        // 命中 ETag 原样回填；Content-Encoding 仅在命中变体本身为编码变体
+        // 时携带。identity 命中不带编码头。IMS 命中回首选变体标签与编码。
+        const matched = candidateEtags.find((e) => e && ifNoneMatch.includes(e));
         const headers304: Record<string, string | number> = {
           "content-type": contentType(path),
           "cache-control": cache ? "public, max-age=31536000, immutable" : "no-cache",
-          etag: candidateEtags.find((e) => e && ifNoneMatch.includes(e)) ?? candidateEtags[0] ?? etagFor(undefined),
+          etag: matched ?? candidateEtags[0] ?? etagFor(undefined),
           "last-modified": lastModified,
           vary: "Accept-Encoding",
           "accept-ranges": "bytes",
         };
-        if (matchEncoding) headers304["content-encoding"] = matchEncoding;
+        if (matched && matched !== etagFor(undefined)) headers304["content-encoding"] = "gzip" === "gzip" && matched === etagFor("br" as HttpContentEncoding) ? "br" : "gzip";
+        else if (!matched && encoding) headers304["content-encoding"] = encoding;
         res.writeHead(304, headers304);
         res.end();
         return true;
@@ -351,8 +351,11 @@ export function createStaticServer(root: string): StaticServer | undefined {
       finish(hit, encoding);
       return true;
     }
-    // HEAD 未命中缓存：不启动整文件压缩飞行（只回头不回体）。可协商 gzip
-    // 时走既有流式路径，其余 identity；304 已由上方预检处理。
+    // HEAD 未命中缓存：不启动整文件压缩飞行——finish 的 HEAD 分支直接
+    // end 不发体，压缩纯浪费。请求-Encoding 一致性由流式变体保证：gzip
+    // 协商走 streamGzip（ETag 为裸 -gzip，与 GET 溢出变体同标签），br-only
+    // 客户端走 identity（ETag 无后缀），与同条件 GET 的溢出降级逐头一致。
+    // 304 已由上方预检处理。
     if (headOnly) {
       if (
         encoding === "gzip" ||
