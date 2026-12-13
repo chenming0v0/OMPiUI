@@ -644,7 +644,7 @@ class PiEventStream {
       this.toolDeltaDecoder.reset()
       if (stream?.kind === 'session') {
         this.scheduleBranchRefresh(stream.id)
-        this.scheduleStateRefresh(stream.id)
+        this.scheduleStateRefresh(stream.id, true)
       }
       if (stream) this.queueResync(eventStreamKey(stream), (message as unknown as { event?: EventEnvelope }).event?.cursor)
       // A decoder-only reset cannot clear the server encoder's base for this
@@ -737,8 +737,8 @@ class PiEventStream {
       } else if (eventChannel === 'omp.subagent') {
         // 实时子代理帧过大时服务端只发送控制帧；事件本身无法恢复，
         // 需要主动拉取权威 state（其中包含子代理快照），否则工具会永久停在旧状态。
-        if (stream.kind === 'session') this.scheduleStateRefresh(stream.id)
-        else for (const sessionId of this.refCounts.keys()) this.scheduleStateRefresh(sessionId)
+        if (stream.kind === 'session') this.scheduleStateRefresh(stream.id, true)
+        else for (const sessionId of this.refCounts.keys()) this.scheduleStateRefresh(sessionId, true)
       } else if (eventChannel === 'resources.updated') {
         if (stream.kind === 'session') this.checkSessionResourceVersion({ sessionId: stream.id })
         else if (stream.kind === 'workspace') {
@@ -1573,7 +1573,7 @@ class PiEventStream {
       this.resyncFlights.set(stream.id, flight)
       // 状态刷新不能挂在 branch 请求之后：branch 慢或挂起时，实时消息的
       // streaming→persisting 收敛会被无限推迟（恢复顺序契约要求 state 可以先落地）。
-      this.scheduleStateRefresh(stream.id)
+      this.scheduleStateRefresh(stream.id, true)
       return flight
     } else if (stream.kind === 'server') {
       invalidatePiSessionList()
