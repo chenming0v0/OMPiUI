@@ -21,6 +21,7 @@ import { paneLayoutStore } from './store/paneLayoutStore'
 import { restorePaneRoute } from './store/restorePaneRoute'
 import { startAndroidTailscaleRecovery } from './services/androidTailscaleRecovery'
 import { initializePiBackend, installPiBackendServerSwitch } from './omp/bootstrapMockChat'
+import { prioritizeStartupPreview } from './omp/startupPreview'
 
 // Polyfill: randomUUID 在非 HTTPS 环境可能缺失（如局域网 HTTP）
 // 统一补齐，避免业务层 scattered fallback。
@@ -173,6 +174,10 @@ async function startApp() {
   // 首次挂载即订阅链接目标，避免先预览旧焦点会话再由 App 的 effect 切换。
   const route = startupRoute.exec(window.location.hash)
   if (route && !startupDirectory) paneLayoutStore.setFocusedSession(route[1] ?? null)
+  if (!isNativeTauri && !pairParam && route?.[1] &&
+      paneLayoutStore.getFocusedSessionId() === route[1] && serverStore.getActiveServer()) {
+    prioritizeStartupPreview(route[1])
+  }
   bootstrap(startupDirectory)
 
   installPiBackendServerSwitch()

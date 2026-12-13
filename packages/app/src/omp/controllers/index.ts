@@ -26,6 +26,7 @@ import { imageInputToAttachment } from '../../features/pi-chat/attachmentToImage
 import { notificationStore } from '../../store/notificationStore'
 import { commandFeedbackStore } from '../commandFeedbackStore'
 import { flushPiBranchCache, loadCachedPiBranch, removeCachedPiBranch } from '../branchCache'
+import { beginStartupPreview, canReadBranchCache } from '../startupPreview'
 import { liveToolOutputStore } from '../liveToolOutput'
 import i18n from '../../i18n'
 
@@ -355,8 +356,10 @@ async function loadPiSessionDataOnce(sessionId: string, signal?: AbortSignal): P
   const serverGeneration = serverStore.getActiveServerGeneration()
   const requestVersion = piSessionStateStore.beginRequest(sessionId)
   let branchVersion = piBranchStore.beginRequest(sessionId)
+  let releaseStartup: (() => void) | undefined
   try {
-    if (!piBranchStore.getData(sessionId) && typeof indexedDB !== 'undefined') {
+    if (!piBranchStore.getData(sessionId) && canReadBranchCache()) {
+      if (!signal) releaseStartup = beginStartupPreview(sessionId, serverGeneration)
       const cached = await loadCachedPiBranch(sessionId)
       signal?.throwIfAborted()
       if (serverStore.getActiveServerGeneration() !== serverGeneration) return
@@ -366,7 +369,7 @@ async function loadPiSessionDataOnce(sessionId: string, signal?: AbortSignal): P
       }
     }
     const current = piBranchStore.getData(sessionId)
-    let preview = await retryUnavailable(
+    const previewRequest = retryUnavailable(
       () =>
         readHistoryPage(maxBytes => transport.previewPiSession(
           sessionId,
@@ -380,6 +383,10 @@ async function loadPiSessionDataOnce(sessionId: string, signal?: AbortSignal): P
       signal,
       true,
     )
+    // 首次预览已交给传输层，列表和模型现在即可发起，不等网络响应。
+    releaseStartup?.()
+    releaseStartup = undefined
+    let preview = await previewRequest
     if (serverStore.getActiveServerGeneration() !== serverGeneration) return
     // delta 失配时用无游标全页重 preview，避免 branchMerge 静默保留旧页。
     if (preview.branch.deltaFrom && preview.branch.deltaFrom !== current?.syncCursor) {
@@ -417,6 +424,8 @@ async function loadPiSessionDataOnce(sessionId: string, signal?: AbortSignal): P
       if (piBranchStore.isRequestCurrent(sessionId, branchVersion)) piBranchStore.setError(sessionId, error as Error)
     }
     throw error
+  } finally {
+    releaseStartup?.()
   }
 }
 
