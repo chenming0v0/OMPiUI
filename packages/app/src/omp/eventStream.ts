@@ -67,7 +67,6 @@ const RECONNECT_DELAY_MS = 1_000
 const MAX_RECONNECT_ATTEMPTS = 10
 const RECONNECT_PROBE_MS = 60_000
 const REFRESH_DEBOUNCE_MS = 150
-const LIVE_TOOL_FLUSH_MS = 16
 
 type PiEventPayload = {
   event:
@@ -150,7 +149,7 @@ class PiEventStream {
       this.resume()
     })
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') { this.flushLiveToolText(); this.clearPing(true) }
+      if (document.visibilityState === 'hidden') this.clearPing(true)
       else resume()
     })
   }
@@ -194,8 +193,6 @@ class PiEventStream {
   private resyncFlights = new Map<string, Promise<void>>()
   private resyncControllers = new Map<string, AbortController>()
   private incompleteResync = new Set<string>()
-  private pendingLiveToolText = new Map<string, { sessionId: string; text: string; meta: EventCursor }>()
-  private liveToolFlushTimer: ReturnType<typeof setTimeout> | null = null
   private resyncRetries = new Map<string, { attempts: number; timer?: ReturnType<typeof setTimeout> }>()
   private resyncActive = 0
   private resyncGeneration = 0
@@ -259,7 +256,6 @@ class PiEventStream {
     const count = this.refCounts.get(sessionId) ?? 0
     if (count <= 1) {
       this.refCounts.delete(sessionId)
-      for (const [toolCallId, pending] of this.pendingLiveToolText) if (pending.sessionId === sessionId) this.pendingLiveToolText.delete(toolCallId)
       const resyncKey = eventStreamKey({ kind: 'session', id: sessionId })
       this.pendingResync.delete(resyncKey)
       this.incompleteResync.delete(resyncKey)
@@ -341,8 +337,6 @@ class PiEventStream {
     this.cursors.clear()
     this.reconnectAttempts = 0
     this.pendingLiveMessages.clear()
-    this.pendingLiveToolText.clear()
-    if (this.liveToolFlushTimer) { clearTimeout(this.liveToolFlushTimer); this.liveToolFlushTimer = null }
     piCommandStore.clearAll()
     ompSubagentStore.clearAll()
     for (const sessionId of this.refCounts.keys()) extensionUiStore.remove(sessionId)
@@ -444,7 +438,6 @@ class PiEventStream {
     // every socket teardown (reconnect/server switch/unsubscribe) clears
     // decoder bases that the next connection's server encoder will not have.
     this.toolDeltaDecoder.reset()
-    this.flushLiveToolText()
     if (reason !== 'protocol_problem') this.lastProblemCode = undefined
     if (!this.hasSubscriptions()) {
       this.resyncGeneration++
@@ -1318,7 +1311,6 @@ class PiEventStream {
         if (event.message.role === 'toolResult') {
           piBranchStore.patchToolExecution(sessionId, event.message.toolCallId, { isRunning: false, result: event.message })
           piSessionStateStore.invalidateRequests(sessionId)
-          this.discardLiveToolText(event.message.toolCallId)
           liveToolOutputStore.delete(event.message.toolCallId)
           toolInteractionStore.delete(event.message.toolCallId, sessionId)
         }
@@ -1341,7 +1333,6 @@ class PiEventStream {
       case 'tool_execution_end':
         if ('toolCallId' in event && typeof event.toolCallId === 'string') {
           piSessionStateStore.invalidateRequests(sessionId)
-          this.discardLiveToolText(event.toolCallId)
           liveToolOutputStore.delete(event.toolCallId)
           toolInteractionStore.delete(event.toolCallId, sessionId)
           const timestamp = serverStore.getActiveCalibratedNow() ?? Date.now()
@@ -1378,7 +1369,7 @@ class PiEventStream {
             toolInteractionStore.set(event.toolCallId, sessionId, partial.details.toolInteraction)
           }
           const text = extractToolExecutionText(partial)
-          if (text) this.queueLiveToolText(event.toolCallId, sessionId, text, meta)
+          if (text) liveToolOutputStore.set(event.toolCallId, sessionId, text, meta)
         }
         // 输出进度由事件直接更新；状态在工具结束等边界刷新，避免每帧再拉完整快照。
         break
@@ -1696,36 +1687,6 @@ class PiEventStream {
     this.lastCloseCode = 1006
     markModelSettingsDisconnected()
     this.ensureSocket()
-  }
-
-  private queueLiveToolText(toolCallId: string, sessionId: string, text: string, meta: EventCursor): void {
-    const previous = this.pendingLiveToolText.get(toolCallId)
-    if (previous && previous.meta.epoch === meta.epoch && previous.meta.sequence >= meta.sequence)
-      return
-    this.pendingLiveToolText.set(toolCallId, { sessionId, text, meta })
-    if (!this.liveToolFlushTimer) {
-      this.liveToolFlushTimer = setTimeout(() => this.flushLiveToolText(), LIVE_TOOL_FLUSH_MS)
-    }
-  }
-
-  private discardLiveToolText(toolCallId: string): void {
-    this.pendingLiveToolText.delete(toolCallId)
-    if (!this.pendingLiveToolText.size && this.liveToolFlushTimer) {
-      clearTimeout(this.liveToolFlushTimer)
-      this.liveToolFlushTimer = null
-    }
-  }
-
-  private flushLiveToolText(): void {
-    if (this.liveToolFlushTimer) {
-      clearTimeout(this.liveToolFlushTimer)
-      this.liveToolFlushTimer = null
-    }
-    if (!this.pendingLiveToolText.size) return
-    const pending = this.pendingLiveToolText
-    this.pendingLiveToolText = new Map()
-    for (const [toolCallId, entry] of pending)
-      liveToolOutputStore.set(toolCallId, entry.sessionId, entry.text, entry.meta)
   }
 
   private startPing(): void {
