@@ -25,6 +25,8 @@ import {
 import type { CatalogProvider } from "../runtime.js";
 import {
   entriesPageFromEntries,
+  freezeJson,
+  HistorySnapshot,
   imageAttachmentFromEntry,
   sessionHeadFromParts,
   projectEntryAttachments,
@@ -217,8 +219,10 @@ type DiskPageParams = BranchSyncRequest & {
 type DiskBranchCache = {
   snapshot: SessionSummarySnapshot;
   entries: readonly DiskBranchEntry[];
+  branchSnapshot: HistorySnapshot<DiskBranchEntry>;
   reader: BranchPageReader<DiskBranchEntry>;
-  allEntries: JsonObject[];
+  allEntries: readonly JsonObject[];
+  allSnapshot: HistorySnapshot<JsonObject>;
   historyEpoch: string;
   config: ReturnType<typeof sessionConfigFromBranch>;
   goalState: ReturnType<typeof sessionGoalFromBranch>;
@@ -689,10 +693,14 @@ export class OmpCatalog implements CatalogProvider {
       );
       const extendsBranch = !reset && previous && previous.entries.length <= branchEntries.length &&
         previous.entries.every((entry, index) => entry === branchEntries[index]);
+      const allSnapshot = new HistorySnapshot(allEntries);
+      const branchSnapshot = new HistorySnapshot(branchEntries);
       cache = {
         snapshot,
-        allEntries,
-        entries: branchEntries,
+        allEntries: allSnapshot.entries,
+        allSnapshot,
+        entries: branchSnapshot.entries,
+        branchSnapshot,
         config: sessionConfigFromBranch(branchEntries),
         goalState: sessionGoalFromBranch(branchEntries),
         redoPlan: sessionRedoPlanFromBranch(branchEntries, snapshot.summary.id),
@@ -718,6 +726,49 @@ export class OmpCatalog implements CatalogProvider {
       this.diskBranchCaches.delete(key);
     }
     return cache;
+  }
+
+  private previewDiskBranch(
+    cache: DiskBranchCache,
+    params: DiskPageParams,
+    sdkVersion: string = OMP_SDK_VERSION,
+  ): JsonValue {
+    const summary = displaySummary(cache.snapshot);
+    const branch = cache.entries;
+    const header: JsonObject = {
+      version: 3,
+      id: summary.id,
+      cwd: summary.cwd,
+      name: summary.name,
+    };
+    const head = sessionHeadFromParts(
+      {
+        sdkVersion,
+        revision: summary.modified,
+        sessionFormatVersion: 3,
+        header,
+        leafId: cache.leafId,
+        entryCount: cache.allEntries.length,
+      },
+      [summary.id, summary.path, cache.historyEpoch],
+    );
+    const page = cache.reader.read(
+      head,
+      branch,
+      {
+        cursor: params.cursor,
+        syncCursor: params.syncCursor,
+        beforeId: params.beforeId,
+        limit: params.limit ?? 100,
+        maxBytes: params.maxBytes ?? 2 * 1024 * 1024,
+        snapshot: cache.branchSnapshot,
+      },
+      (entry) => entry,
+    );
+    // Branch records are read-only snapshots. Freeze shared source objects so
+    // returning the page directly cannot expose mutable cache aliases.
+    freezeJson(page as unknown as JsonValue);
+    return page as unknown as JsonValue;
   }
 
   private previewDisk(
@@ -748,20 +799,19 @@ export class OmpCatalog implements CatalogProvider {
       },
       [summary.id, summary.path, cache.historyEpoch],
     );
-    const page = stateOnly
-      ? undefined
-      : cache.reader.read(
-          head,
-          branch,
-          {
-            cursor: params.cursor,
-            syncCursor: params.syncCursor,
-            beforeId: params.beforeId,
-            limit: params.limit ?? 100,
-            maxBytes: params.maxBytes ?? 2 * 1024 * 1024,
-          },
-          (entry) => entry,
-        );
+    const page = stateOnly ? undefined : cache.reader.read(
+      head,
+      branch,
+      {
+        cursor: params.cursor,
+        syncCursor: params.syncCursor,
+        beforeId: params.beforeId,
+        limit: params.limit ?? 100,
+        maxBytes: params.maxBytes ?? 2 * 1024 * 1024,
+        snapshot: cache.branchSnapshot,
+      },
+      (entry) => entry,
+    );
     const state: JsonObject = {
       sessionId: summary.id,
       readOnly: false,
@@ -863,20 +913,21 @@ export class OmpCatalog implements CatalogProvider {
       maxBytes:
         typeof params.maxBytes === "number" ? params.maxBytes : 2 * 1024 * 1024,
     };
-    if (query === "state.get" || query === "branch.get") {
-      const preview = this.previewDisk(cache, pageParams, OMP_SDK_VERSION, query === "state.get");
+    if (query === "branch.get") return this.previewDiskBranch(cache, pageParams);
+    if (query === "state.get") {
+      const preview = this.previewDisk(cache, pageParams, OMP_SDK_VERSION, true);
       if (!isJsonObject(preview)) throw new Error("Invalid session preview");
-      return preview[query === "state.get" ? "state" : "branch"]!;
+      return preview.state!;
     }
     const entries = cache.allEntries;
     if (query === "entry.get") {
-      const entry = entries.find(item => item.id === params.entryId);
+      const entry = typeof params.entryId === "string" ? entries[cache.allSnapshot.indexOf(params.entryId)] : undefined;
       if (!entry) throw notFoundError("entry not found");
       const head = sessionHeadFromParts({
         sdkVersion: OMP_SDK_VERSION, revision: summary.modified, header: { id: summary.id },
         leafId: null, entryCount: entries.length,
       }, [summary.id, summary.path]);
-      return entryContentChunk(entry, projectEntryAttachments(entry, head),
+      return entryContentChunk(entry, () => projectEntryAttachments(entry, head),
         typeof params.offset === "number" ? params.offset : 0,
         typeof params.etag === "string" ? params.etag : undefined);
     }
@@ -885,7 +936,7 @@ export class OmpCatalog implements CatalogProvider {
       leafId: null, entryCount: entries.length,
     }, [summary.id, summary.path]), pageParams);
     if (query === "attachment.get") {
-      const entry = entries.find((item) => item.id === params.entryId);
+      const entry = typeof params.entryId === "string" ? entries[cache.allSnapshot.indexOf(params.entryId)] : undefined;
       if (!entry) throw notFoundError("entry not found");
       return imageAttachmentFromEntry(
         entry,
@@ -909,7 +960,7 @@ export class OmpCatalog implements CatalogProvider {
       return entriesPageFromEntries(
         head,
         entries,
-        pageParams,
+        { ...pageParams, snapshot: cache.allSnapshot },
         (entry) => entry,
       );
     }

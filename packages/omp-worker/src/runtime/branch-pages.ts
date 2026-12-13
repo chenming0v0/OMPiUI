@@ -9,7 +9,8 @@ import type {
 import {
   beforeEntryCursor,
   entriesPageFromEntries,
-  projectEntryAttachments,
+  projectPageEntry,
+  type HistorySnapshot,
 } from "./pagination.js";
 import { pageToolMetadata, pageToolOwnerSources } from "./tool-owners.js";
 import { entryContentReference } from "./entry-content.js";
@@ -20,6 +21,7 @@ type PageOptions = BranchSyncRequest & {
   maxBytes: number;
   checkpoint?: BranchCheckpoint;
   stableEntryIds?: Record<string, string>;
+  snapshot?: HistorySnapshot;
 };
 
 /** 原生历史可追加或原地清理；条目对象替换后自动退回完整分页。 */
@@ -53,15 +55,16 @@ export class BranchPageReader<T extends { id: string }> {
     if (options.cursor)
       return entriesPageFromEntries(head, entries, options, serialize);
 
+    const snapshot = Object.is(options.snapshot?.entries, entries) ? options.snapshot : undefined;
     const previous = options.syncCursor
       ? this.snapshots.get(options.syncCursor)
       : undefined;
     const extendsPrevious =
       previous &&
       previous.length <= entries.length &&
-      previous.every((entry, index) => entry === entries[index]);
+      (previous === entries || previous.every((entry, index) => entry === entries[index]));
     const before = options.beforeId
-      ? entries.findIndex((entry) => entry.id === options.beforeId)
+      ? snapshot?.indexOf(options.beforeId) ?? entries.findIndex((entry) => entry.id === options.beforeId)
       : 0;
     const canAppend =
       extendsPrevious &&
@@ -72,7 +75,7 @@ export class BranchPageReader<T extends { id: string }> {
     let syncCursor = [...this.snapshots].find(
       ([, snapshot]) =>
         snapshot.length === entries.length &&
-        snapshot.every((entry, index) => entry === entries[index]),
+        (snapshot === entries || snapshot.every((entry, index) => entry === entries[index])),
     )?.[0];
     syncCursor ??= randomUUID();
 
@@ -80,17 +83,18 @@ export class BranchPageReader<T extends { id: string }> {
       const added = entries.slice(previous.length);
       const metadata = pageToolMetadata(
         new Set(added.map(entry => entry.id)),
-        pageToolOwnerSources(entries, previous.length, entries.length, serialize),
+        snapshot?.ownerSources(previous.length, entries.length)
+          ?? pageToolOwnerSources(entries, previous.length, entries.length, serialize),
         source => {
-          const owner = projectEntryAttachments(source, head);
-          return Buffer.byteLength(JSON.stringify(owner)) > options.maxBytes / 4
+          const { item: owner, bytes } = projectPageEntry(source, head, snapshot);
+          return bytes > options.maxBytes / 4
             ? entryContentReference(source, owner) : owner;
         },
         options.stableEntryIds,
       );
       const page: EntriesPage = {
         head,
-        items: added.map((entry) => projectEntryAttachments(serialize(entry), head)),
+        items: [],
         ...metadata,
         checkpoint: options.checkpoint,
         beforeCursor:
@@ -99,7 +103,16 @@ export class BranchPageReader<T extends { id: string }> {
         syncCursor,
         deltaFrom: options.syncCursor,
       };
-      if (Buffer.byteLength(JSON.stringify(page), "utf8") <= options.maxBytes) {
+      // Include the complete envelope once, then only each projected body and
+      // its array separator. An oversized append falls back without encoding it twice.
+      let bytes = Buffer.byteLength(JSON.stringify(page), "utf8");
+      for (const entry of added) {
+        const projected = projectPageEntry(serialize(entry), head, snapshot);
+        bytes += projected.bytes + (page.items.length ? 1 : 0);
+        if (bytes > options.maxBytes) break;
+        page.items.push(projected.item);
+      }
+      if (bytes <= options.maxBytes) {
         this.remember(syncCursor, entries);
         return page;
       }
@@ -120,7 +133,7 @@ export class BranchPageReader<T extends { id: string }> {
     );
     // Only a contiguous fallback can preserve the client's older history window.
     if (canAppend && previous.length && page.items.some(item => item.id === previous.at(-1)!.id) &&
-      entries.findIndex(entry => entry.id === page.items[0]?.id) > before) {
+      (snapshot?.indexOf(String(page.items[0]?.id)) ?? entries.findIndex(entry => entry.id === page.items[0]?.id)) > before) {
       page.beforeCursor = renewedCursor;
       page.hasMore = before > 0;
     }
@@ -130,7 +143,7 @@ export class BranchPageReader<T extends { id: string }> {
 
   private remember(cursor: string, entries: readonly T[]): void {
     this.snapshots.delete(cursor);
-    this.snapshots.set(cursor, [...entries]);
+    this.snapshots.set(cursor, Object.isFrozen(entries) ? entries : [...entries]);
     if (this.snapshots.size > 4)
       this.snapshots.delete(this.snapshots.keys().next().value!);
   }

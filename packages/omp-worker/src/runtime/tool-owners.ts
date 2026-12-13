@@ -1,6 +1,42 @@
 import type { EntriesPage, JsonObject } from "@ompiui/protocol";
 import { isJsonObject } from "@ompiui/protocol";
 
+type ToolOwner = { index: number; part: number };
+
+/** Build once per immutable branch, never across branches. A result keeps the
+ * closest preceding call even when a later assistant reuses the call ID. */
+export function indexToolOwners(entries: readonly JsonObject[]) {
+  const calls = new Map<string, ToolOwner>();
+  const owners = new Map<number, ToolOwner>();
+  for (let index = 0; index < entries.length; index++) {
+    const message = entries[index]!.message;
+    if (!isJsonObject(message)) continue;
+    if (message.role === "assistant" && Array.isArray(message.content)) {
+      for (let part = message.content.length - 1; part >= 0; part--) {
+        const call = message.content[part];
+        if (isJsonObject(call) && call.type === "toolCall" && typeof call.id === "string")
+          calls.set(call.id, { index, part });
+      }
+    } else if (message.role === "toolResult" && typeof message.toolCallId === "string") {
+      const owner = calls.get(message.toolCallId);
+      if (owner) owners.set(index, owner);
+    }
+  }
+  return (start: number, end: number): Map<string, JsonObject> => {
+    const results: { id: string; owner: ToolOwner }[] = [];
+    for (let index = end - 1; index >= start; index--) {
+      const owner = owners.get(index);
+      const id = entries[index]!.id;
+      if (owner && typeof id === "string") results.push({ id, owner });
+    }
+    // Preserve the reverse scan's order: newest assistant, then call order.
+    results.sort((a, b) => b.owner.index - a.owner.index || a.owner.part - b.owner.part);
+    const sources = new Map<string, JsonObject>();
+    for (const { id, owner } of results) sources.set(id, entries[owner.index]!);
+    return sources;
+  };
+}
+
 /** Resolve only this page's results, retaining at most one owner per result.
  * Scan backwards so a reused call ID never binds to a later assistant. */
 export function pageToolOwnerSources<T>(

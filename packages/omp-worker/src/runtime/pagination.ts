@@ -12,7 +12,7 @@ import type {
   SessionHead,
 } from "@ompiui/protocol";
 import { entryContentReference } from "./entry-content.js";
-import { pageToolMetadata, pageToolOwnerSources, type PageToolMetadata } from "./tool-owners.js";
+import { indexToolOwners, pageToolMetadata, pageToolOwnerSources, type PageToolMetadata } from "./tool-owners.js";
 import { closeSync, openSync, readSync, fstatSync } from "node:fs";
 import path from "node:path";
 import { nativeOmpSessionsRoot } from "../omp/omp-directories.js";
@@ -20,6 +20,93 @@ import { nativeOmpSessionsRoot } from "../omp/omp-directories.js";
 export type { BranchCheckpoint, EntriesPage, LiveMessage, SessionHead };
 
 type NativeCursor = { v: 1; epoch: string; beforeId: string };
+
+type ProjectedEntry = { item: JsonObject; bytes: number };
+
+/** Native records are replaced on edit. Only these private, copy-on-write
+ * arrays opt into indexing. Generic serializers and mutable callers stay uncached. */
+export class HistorySnapshot<T extends JsonObject = JsonObject> {
+  readonly entries: readonly T[];
+  private positions?: Map<string, number>;
+  private duplicates?: Map<string, number>;
+  private owners?: ReturnType<typeof indexToolOwners>;
+  private readOwners = false;
+  private readonly projections = new WeakMap<JsonObject, ProjectedEntry & { sessionId: JsonValue | undefined }>();
+
+  constructor(entries: readonly T[]) {
+    this.entries = Object.isFrozen(entries) ? entries : Object.freeze([...entries]);
+  }
+
+  indexOf(id: string, last = false): number {
+    if (!this.positions) {
+      this.positions = new Map();
+      for (let index = 0; index < this.entries.length; index++) {
+        const key = this.entries[index]!.id;
+        if (typeof key !== "string") continue;
+        // Cursors and hydration use the first match, native ancestry the last.
+        if (this.positions.has(key)) (this.duplicates ??= new Map()).set(key, index);
+        else this.positions.set(key, index);
+      }
+    }
+    return (last ? this.duplicates?.get(id) : undefined) ?? this.positions.get(id) ?? -1;
+  }
+
+  ownerSources(start: number, end: number): Map<string, JsonObject> {
+    if (start >= end) return new Map();
+    // A cold preview or a single live append only needs the tail. Defer the
+    // whole-branch index until pagination actually reuses this snapshot.
+    if (!this.readOwners) {
+      this.readOwners = true;
+      return pageToolOwnerSources(this.entries, start, end, entry => entry);
+    }
+    this.owners ??= indexToolOwners(this.entries);
+    return this.owners(start, end);
+  }
+
+  project(source: JsonObject, head: SessionHead): ProjectedEntry {
+    // Only the session ID contributes to attachment projection. Limits, live
+    // checkpoints and stable aliases are applied afresh by each page builder.
+    const sessionId = head.header?.id;
+    const cached = this.projections.get(source);
+    if (cached && cached.sessionId === sessionId) {
+      this.projections.delete(source);
+      this.projections.set(source, cached);
+      return cached;
+    }
+    const item = projectEntryAttachments(source, head);
+    // Native records are replaced, never edited in place; freeze shared values
+    // so projected cache entries cannot expose mutable aliases to the history.
+    freezeJson(item);
+    const projected = { sessionId, item, bytes: Buffer.byteLength(JSON.stringify(item)) };
+    this.projections.set(source, projected);
+    return projected;
+  }
+}
+
+export function freezeJson(value: JsonValue | undefined): void {
+  if (!value || typeof value !== "object" || Object.isFrozen(value)) return;
+  Object.freeze(value);
+  if (Array.isArray(value)) {
+    for (const item of value) freezeJson(item);
+  } else {
+    for (const key of Object.keys(value)) freezeJson(value[key]);
+  }
+}
+
+export function projectPageEntry(source: JsonObject, head: SessionHead, snapshot?: HistorySnapshot): ProjectedEntry {
+  if (snapshot) return snapshot.project(source, head);
+  const item = projectEntryAttachments(source, head);
+  return { item, bytes: Buffer.byteLength(JSON.stringify(item)) };
+}
+
+type PageOptions = {
+  cursor?: string;
+  limit: number;
+  maxBytes: number;
+  checkpoint?: BranchCheckpoint;
+  stableEntryIds?: Record<string, string>;
+  snapshot?: HistorySnapshot;
+};
 
 /**
  * 光标 HMAC 密钥。优先用服务端注入的持久化密钥（OMPIUI_CURSOR_SECRET），
@@ -53,13 +140,7 @@ export function sessionHeadFromParts(
 export function entriesPageFromEntries<T>(
   head: SessionHead,
   entries: readonly T[],
-  options: {
-    cursor?: string;
-    limit: number;
-    maxBytes: number;
-    checkpoint?: BranchCheckpoint;
-    stableEntryIds?: Record<string, string>;
-  },
+  options: PageOptions,
   serialize: (entry: T) => JsonObject,
 ): EntriesPage {
   try {
@@ -77,7 +158,7 @@ export function entriesPageFromEntries<T>(
 function buildEntriesPage<T>(
   head: SessionHead,
   entries: readonly T[],
-  options: { cursor?: string; limit: number; maxBytes: number; checkpoint?: BranchCheckpoint; stableEntryIds?: Record<string, string> },
+  options: PageOptions,
   serialize: (entry: T) => JsonObject,
 ): EntriesPage {
   if (
@@ -98,8 +179,9 @@ function buildEntriesPage<T>(
   const decoded = options.cursor ? decodeCursor(options.cursor) : undefined;
   if (decoded && decoded.epoch !== head.epoch)
     throw staleCursor("cursor belongs to another session epoch");
+  const snapshot = Object.is(options.snapshot?.entries, entries) ? options.snapshot : undefined;
   const before = decoded
-    ? entries.findIndex((entry) => entryIdOf(entry) === decoded.beforeId)
+    ? snapshot?.indexOf(decoded.beforeId) ?? entries.findIndex((entry) => entryIdOf(entry) === decoded.beforeId)
     : entries.length;
   if (before < 0)
     throw staleCursor("cursor anchor is no longer in the session");
@@ -109,21 +191,23 @@ function buildEntriesPage<T>(
     checkpoint: options.checkpoint,
     hasMore: before > 0,
   };
-  if (Buffer.byteLength(JSON.stringify(emptyPage), "utf8") > options.maxBytes) {
+  const fixedBytes = Buffer.byteLength(JSON.stringify(emptyPage), "utf8");
+  if (fixedBytes > options.maxBytes) {
     throw Object.assign(new Error("page metadata exceeds the byte limit"), {
       code: "FILE_TOO_LARGE",
     });
   }
   const selected: JsonObject[] = [];
   const selectedIds = new Set<string>();
-  const ownerSources = pageToolOwnerSources(entries, Math.max(0, before - options.limit), before, serialize);
+  const ownerStart = Math.max(0, before - options.limit);
+  const ownerSources = snapshot?.ownerSources(ownerStart, before)
+    ?? pageToolOwnerSources(entries, ownerStart, before, serialize);
   const projectedOwners = new Map<string, { owner: JsonObject; bytes: number }>();
   const projectOwnerEntry = (source: JsonObject): { owner: JsonObject; bytes: number } => {
     const id = String(source.id);
     let projected = projectedOwners.get(id);
     if (!projected) {
-      let owner = projectEntryAttachments(source, head);
-      let bytes = Buffer.byteLength(JSON.stringify(owner));
+      let { item: owner, bytes } = projectPageEntry(source, head, snapshot);
       // Keep room for the result and envelope without dropping the owner's identity.
       if (bytes > options.maxBytes / 4) {
         owner = entryContentReference(source, owner);
@@ -157,25 +241,16 @@ function buildEntriesPage<T>(
     if (list) list.push(resultId);
     else resultsByOwner.set(source.id, [resultId]);
   }
-  const fixedBytes = Buffer.byteLength(
-    JSON.stringify({
-      head,
-      items: [],
-      checkpoint: options.checkpoint,
-      hasMore: true,
-    }),
-  );
   let itemsBytes = 0;
   let index = before - 1;
   while (index >= 0 && selected.length < options.limit) {
     const source = serialize(entries[index]!);
-    let item = projectEntryAttachments(source, head);
+    let { item, bytes: itemBytes } = projectPageEntry(source, head, snapshot);
     if (typeof item.id !== "string") {
       throw Object.assign(new Error("Pi session entry id is not a string"), {
         code: "NATIVE_DATA_NOT_JSON",
       });
     }
-    let itemBytes = Buffer.byteLength(JSON.stringify(item));
     const referenced = itemBytes > 4 * 1024 * 1024 - 64 * 1024;
     if (referenced) {
       if (selected.length) break;
@@ -190,12 +265,9 @@ function buildEntriesPage<T>(
           )
         : 0;
     const cursorLength = Math.ceil((cursorPayloadBytes * 4) / 3) + 44;
-    const cursorBytes =
-      index > 0
-        ? Buffer.byteLength(
-            JSON.stringify({ beforeCursor: "x".repeat(cursorLength) }),
-          ) - 1
-        : 1;
+    // base64url and the signature use unescaped ASCII. The last page
+    // replaces true with false (one extra byte) and has no cursor.
+    const cursorBytes = index > 0 ? ',"beforeCursor":""'.length + cursorLength : 1;
     // A normal native task aggregate can exceed the requested 128 KiB page
     // while remaining well below the absolute entry limit. Reference that
     // entry instead of stopping after a newer final message and losing its

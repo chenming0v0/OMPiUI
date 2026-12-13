@@ -5,6 +5,8 @@ type EncodedEntry = { text: string; etag: string; bytes: number }
 const snapshots = new Map<string, EncodedEntry>()
 const identities = new WeakMap<JsonObject, string>()
 let retainedBytes = 0
+type ProjectedEntry = JsonObject | (() => JsonObject)
+const MAX_CONTENT_ENTRIES = 16
 const MAX_CONTENT_BYTES = 64 * 1024 * 1024
 
 /** Canonical JSON with sorted object keys, byte-identical to the previous
@@ -45,7 +47,7 @@ function canonicalJsonText(value: unknown): string {
   return text + "}";
 }
 
-function encoded(entry: JsonObject, projected: JsonObject): EncodedEntry {
+function encoded(entry: JsonObject, projected: ProjectedEntry): EncodedEntry {
   const identity = identities.get(entry)
   const cached = identity ? snapshots.get(identity) : undefined
   if (cached) {
@@ -53,7 +55,7 @@ function encoded(entry: JsonObject, projected: JsonObject): EncodedEntry {
     snapshots.set(identity!, cached)
     return cached
   }
-  const text = canonicalJsonText(projected);
+  const text = canonicalJsonText(typeof projected === "function" ? projected() : projected);
   const bytes = Buffer.byteLength(text)
   if (bytes > MAX_CONTENT_BYTES)
     throw Object.assign(new Error("entry content exceeds the read limit"), { code: "FILE_TOO_LARGE" })
@@ -65,7 +67,7 @@ function encoded(entry: JsonObject, projected: JsonObject): EncodedEntry {
   snapshots.set(value.etag, value)
   retainedBytes += bytes
   for (const [key, item] of snapshots) {
-    if (snapshots.size <= 2 && retainedBytes <= MAX_CONTENT_BYTES) break
+    if (snapshots.size <= MAX_CONTENT_ENTRIES && retainedBytes <= MAX_CONTENT_BYTES) break
     snapshots.delete(key)
     retainedBytes -= item.bytes
   }
@@ -81,7 +83,7 @@ export function entryContentReference(entry: JsonObject, projected: JsonObject):
   }
 }
 
-export function entryContentChunk(entry: JsonObject, projected: JsonObject, offset: number, etag?: string): JsonObject {
+export function entryContentChunk(entry: JsonObject, projected: ProjectedEntry, offset: number, etag?: string): JsonObject {
   const value = encoded(entry, projected)
   if (etag && etag !== value.etag)
     throw Object.assign(new Error("entry changed during content read"), { code: "STALE_REVISION" })
