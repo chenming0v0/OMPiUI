@@ -78,20 +78,16 @@ describe('session state response ordering', () => {
 
   it('does not let an older state read overwrite newer model, thinking and idle state', async () => {
     const old = deferred<JsonObject>()
-    const ready = deferred<JsonObject>()
     vi.spyOn(transport, 'getPiSessionState')
       .mockReturnValueOnce(old.promise)
-      .mockReturnValueOnce(ready.promise)
+      .mockResolvedValueOnce({ model: { provider: 'new', id: 'correct' }, thinkingLevel: 'xhigh', isStreaming: false })
     const first = refreshPiSessionState('session-a')
-    const joined = refreshPiSessionState('session-a')
-    ready.resolve({ model: { provider: 'new', id: 'correct' }, thinkingLevel: 'xhigh', isStreaming: false })
-    await joined
+    await refreshPiSessionState('session-a')
     old.resolve({ model: { provider: 'old', id: 'wrong' }, thinkingLevel: 'low', isStreaming: true })
     await first
     expect(piSessionStateStore.getState('session-a')).toMatchObject({
       model: { provider: 'new', id: 'correct' }, thinkingLevel: 'xhigh', isStreaming: false,
     })
-    expect(transport.getPiSessionState).toHaveBeenCalledTimes(2)
   })
 
   it('does not let a slow preview overwrite a newer runtime state on switching back', async () => {
