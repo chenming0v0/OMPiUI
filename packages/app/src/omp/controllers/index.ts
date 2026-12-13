@@ -313,9 +313,14 @@ async function readHistoryPage<T>(
 }
 
 export async function loadPiSessionData(sessionId: string, signal?: AbortSignal): Promise<void> {
-  if (signal) return loadPiSessionDataOnce(sessionId, signal)
   const generation = serverStore.getActiveServerGeneration()
   const flightKey = `${generation}:${sessionId}`
+  if (signal) {
+    // 带信号预览 beginRequest 后旧无信号航班写入必被丢弃：切回不得再合流到它。
+    // 旧航班 finally 按身份删除，摘除记录不会误删后续新航班。
+    sessionRefreshFlights.delete(flightKey)
+    return loadPiSessionDataOnce(sessionId, signal)
+  }
   const existing = sessionRefreshFlights.get(flightKey)
   if (existing) {
     // 同类预览合流只等在途轮，不置 dirty 强制追读；事件驱动的追读由其自身入口发起。
